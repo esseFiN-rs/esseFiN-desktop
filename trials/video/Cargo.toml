@@ -1,0 +1,22 @@
+[package]
+name = "video-spike"
+version = "0.0.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
+raw-window-handle = "0.6"
+libloading = "0.9"
+thiserror = "2"
+log = "0.4"
+serde_json = "1"
+anyhow = "1"
+env_logger = "0.11"
+
+[profile.dev]
+debug = 0
+incremental = false
+[profile.dev.package."*"]
+opt-level = 2
