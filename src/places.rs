@@ -1,0 +1,89 @@
+//! Which page is shown, and the ones to go back to.
+
+use std::collections::VecDeque;
+
+use essefin_engine::jellyfin::route::Route;
+
+pub const HOME: Route = Route::Home { tab: 0 };
+pub const FAVOURITES: Route = Route::Home { tab: 1 };
+
+/// Steps back that are kept.
+const MOST: usize = 100;
+
+pub struct Places {
+    now: Route,
+    before: VecDeque<Route>,
+}
+
+impl Default for Places {
+    fn default() -> Self {
+        Self { now: HOME, before: VecDeque::new() }
+    }
+}
+
+impl Places {
+    pub fn now(&self) -> &Route {
+        &self.now
+    }
+
+    /// False when that page is shown already.
+    pub fn go(&mut self, to: Route) -> bool {
+        if to == self.now {
+            return false;
+        }
+        if self.before.len() == MOST {
+            self.before.pop_front();
+        }
+        self.before.push_back(std::mem::replace(&mut self.now, to));
+        true
+    }
+
+    /// False when there is nowhere to go back to.
+    pub fn back(&mut self) -> bool {
+        let before = self.before.pop_back();
+        before.map(|page| self.now = page).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(n: usize) -> Route {
+        Route::NotFound(n.to_string())
+    }
+
+    #[test]
+    fn back_goes_the_way_one_came() {
+        let mut p = Places::default();
+        assert!(!p.back());
+        assert!(p.go(FAVOURITES) && p.go(page(1)));
+        assert!(p.back());
+        assert_eq!(p.now(), &FAVOURITES);
+        assert!(p.back());
+        assert_eq!(p.now(), &HOME);
+        assert!(!p.back());
+    }
+
+    #[test]
+    fn the_page_that_is_shown_is_not_gone_to_again() {
+        let mut p = Places::default();
+        assert!(!p.go(HOME) && !p.back());
+        p.go(page(1));
+        assert!(!p.go(page(1)));
+        p.back();
+        assert_eq!(p.now(), &HOME);
+    }
+
+    #[test]
+    fn an_evening_of_browsing_does_not_pile_up() {
+        let mut p = Places::default();
+        (0..10_000).for_each(|n| assert!(p.go(page(n))));
+        let mut steps = 0;
+        while p.back() {
+            steps += 1;
+        }
+        assert_eq!(steps, 100);
+        assert_eq!(p.now(), &page(9_899));
+    }
+}

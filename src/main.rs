@@ -1,0 +1,79 @@
+#![recursion_limit = "256"]
+// A released Windows build is a window, not a console program.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod look;
+mod places;
+mod shell;
+mod system;
+
+use essefin_engine::settings::app::AppSettings;
+use essefin_engine::settings::storage::Storage;
+use essefin_engine::settings::ColorStyle;
+use gpui_kit::component::TitleBar;
+use gpui_kit::*;
+
+use look::material;
+use system::profile::{Profile, window_size};
+
+/// The app's name to the operating system.
+const APP_IDENTITY: &str = "io.github.essefin-rs.essefin";
+const NAME: &str = "esseFiN";
+
+/// Have the system's allocator give large blocks of memory back when they are freed.
+///
+/// glibc hands out a block above a threshold as memory of its own, which goes back to the system
+/// when it is freed. But each time such a block is freed it raises that threshold, up to 32 MB,
+/// and blocks below it come out of pools that it keeps for good, one for every thread. A
+/// threshold that has been set stays where it is. At this one an unpacked picture is a block of
+/// its own.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn give_large_blocks_back() {
+    use std::ffi::c_int;
+    const M_MMAP_THRESHOLD: c_int = -3;
+    unsafe extern "C" {
+        fn mallopt(param: c_int, value: c_int) -> c_int;
+    }
+    // SAFETY: it sets one number inside the allocator, before any other thread exists.
+    unsafe {
+        mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    give_large_blocks_back();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let profile = Profile::find()?;
+    // Before anything else of the engine is used.
+    essefin_engine::program::set_up(NAME, env!("CARGO_PKG_VERSION"), profile.folders());
+    let settings = AppSettings::new(Storage::load_from_dir(&profile.config));
+    gpui_kit::application().with_assets(look::assets::AppAssets).run(move |cx| {
+        // Windows wants to know before the first window opens.
+        cx.set_app_identity(APP_IDENTITY, NAME);
+        gpui_kit::init(cx);
+        cx.text_system()
+            .add_fonts(vec![
+                include_bytes!("../assets/fonts/Rubik-Regular.ttf").as_slice().into(),
+                include_bytes!("../assets/fonts/Rubik-Medium.ttf").as_slice().into(),
+                include_bytes!("../assets/fonts/Rubik-SemiBold.ttf").as_slice().into(),
+                include_bytes!("../assets/fonts/Gabarito-Regular.ttf").as_slice().into(),
+                include_bytes!("../assets/fonts/Gabarito-Medium.ttf").as_slice().into(),
+                include_bytes!("../assets/fonts/Gabarito-SemiBold.ttf").as_slice().into(),
+            ])
+            .expect("bundled fonts load");
+        shell::bind_keys(cx);
+        material::set_source(material::PALETTES[0].1, ColorStyle::default(), settings.theme(), None, cx);
+
+        let (width, height) = window_size(std::env::var("ESSEFIN_WINDOW").ok().as_deref());
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(None, size(px(width), px(height)), cx)),
+            window_min_size: Some(size(px(960.), px(600.))),
+            app_id: Some("essefin".into()),
+            titlebar: Some(TitlebarOptions { title: Some(NAME.into()), ..TitleBar::title_bar_options() }),
+            ..TitleBar::window_options()
+        };
+        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(window, cx))).detach_and_log_err(cx);
+    });
+    Ok(())
+}

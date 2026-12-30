@@ -1,0 +1,43 @@
+[package]
+name = "essefin"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Jellyfin, but with finesse"
+license = "GPL-3.0-only"
+repository = "https://github.com/esseFiN-rs/essefin"
+publish = false
+
+[dependencies]
+anyhow = "1"
+dirs = "6"
+env_logger = "0.11"
+# Jellyfin and playback, with no window. By path until it has a place on the net.
+essefin-engine = { path = "../essefin-engine" }
+# GPUI Kit = GPUI + gpui-base + gpui-component + Lucide icons, re-exported as one
+# crate. Pinned exactly; Cargo.lock pins everything else. `gpui-fast` is the GPUI
+# that can show a video between a page and its controls.
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+log = "0.4"
+material-colors = { version = "0.5", features = ["quantize"] }
+serde_json = "1"
+
+# The disk is small: no debug information, no incremental copies.
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+
+# symphh-engine's two changed decoders. A patch counts only in the package that
+# is being built, so they are named here too, though the engines name them.
+[patch.crates-io]
+symphonia-codec-aac = { path = "../symphh-engine-essefin/vendor/symphonia-codec-aac" }
+symphonia = { path = "../symphh-engine-essefin/vendor/symphonia" }

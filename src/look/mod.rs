@@ -1,0 +1,11 @@
+//! How the app looks: sympHH's colours, scrolling, fonts and pieces, so that both feel like one.
+//!
+//! These files are kept as close to sympHH's as can be. Some of what is in them waits for the
+//! pages that use it.
+#![allow(dead_code)]
+
+pub mod assets;
+pub mod backdrop;
+pub mod material;
+pub mod scroll;
+pub mod widgets;
