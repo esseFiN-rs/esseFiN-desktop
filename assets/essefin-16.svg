@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Redrawn for 16 pixels: everything on whole pixels, letters taller, the dot brighter. -->
+  <linearGradient id="dot" gradientUnits="userSpaceOnUse" x1="7.4" y1="3.6" x2="9.6" y2="5.4">
+    <stop stop-color="#D08CF0"/><stop offset="1" stop-color="#2BB8F8"/>
+  </linearGradient>
+  <path d="M0 8C0 .1 .1 0 8 0s8 .1 8 8-.1 8-8 8S0 15.9 0 8Z" fill="#111317"/>
+  <path d="M2 13V3H6V5H4V7H5V9H4V13ZM7 13V7H9L12 10V3H14V13H12L9 10V13Z" fill="#FFF"/>
+  <rect x="7" y="3" width="3" height="3" rx="1.2" fill="url(#dot)"/>
+</svg>

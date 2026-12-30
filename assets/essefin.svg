@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <linearGradient id="dot" gradientUnits="userSpaceOnUse" x1="242" y1="138" x2="302" y2="187">
+    <stop stop-color="#B565D0"/><stop offset="1" stop-color="#00A4DC"/>
+  </linearGradient>
+  <path d="M0 256C0 4 4 0 256 0s256 4 256 256-4 256-256 256S0 508 0 256Z" fill="#111317"/>
+  <!-- F, then an N whose left leg stops short to be the i. -->
+  <path d="M64 384V128H210V188H132V216H182V274H132V384ZM238 384V224H318L380 300.3V128H448V384H368L306 307.7V384Z" fill="#FAF9F6"/>
+  <circle cx="272" cy="162.5" r="37.5" fill="url(#dot)"/>
+</svg>
