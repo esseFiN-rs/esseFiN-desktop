@@ -3,10 +3,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod look;
+mod pages;
 mod places;
 mod shell;
 mod system;
+mod words;
 
+use essefin_engine::jellyfin::session::device_info;
+use essefin_engine::jellyfin::sign_in::{Options, SignIn};
 use essefin_engine::settings::app::AppSettings;
 use essefin_engine::settings::storage::Storage;
 use essefin_engine::settings::ColorStyle;
@@ -14,6 +18,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 use look::material;
+use look::pictures::Gallery;
 use system::profile::{Profile, window_size};
 
 /// The app's name to the operating system.
@@ -47,7 +52,13 @@ fn main() -> anyhow::Result<()> {
     let profile = Profile::find()?;
     // Before anything else of the engine is used.
     essefin_engine::program::set_up(NAME, env!("CARGO_PKG_VERSION"), profile.folders());
-    let settings = AppSettings::new(Storage::load_from_dir(&profile.config));
+    let storage = Storage::load_from_dir(&profile.config);
+    let settings = AppSettings::new(storage.clone());
+    let device = device_info(&storage, NAME, env!("CARGO_PKG_VERSION"));
+    // For trying the app without asking the local network who is there.
+    let look_for_servers = std::env::var_os("ESSEFIN_NO_SEARCH").is_none();
+    let sign_in = SignIn::with(storage, profile.tokens, device, Options { look_for_servers, ..Options::default() });
+    let pictures = profile.cache.join("pictures");
     gpui_kit::application().with_assets(look::assets::AppAssets).run(move |cx| {
         // Windows wants to know before the first window opens.
         cx.set_app_identity(APP_IDENTITY, NAME);
@@ -63,6 +74,7 @@ fn main() -> anyhow::Result<()> {
             ])
             .expect("bundled fonts load");
         shell::bind_keys(cx);
+        Gallery::open(&pictures, cx);
         material::set_source(material::PALETTES[0].1, ColorStyle::default(), settings.theme(), None, cx);
 
         let (width, height) = window_size(std::env::var("ESSEFIN_WINDOW").ok().as_deref());
@@ -73,7 +85,7 @@ fn main() -> anyhow::Result<()> {
             titlebar: Some(TitlebarOptions { title: Some(NAME.into()), ..TitleBar::title_bar_options() }),
             ..TitleBar::window_options()
         };
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(window, cx))).detach_and_log_err(cx);
+        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(settings, sign_in, window, cx))).detach_and_log_err(cx);
     });
     Ok(())
 }

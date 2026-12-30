@@ -1,0 +1,207 @@
+//! Pictures of a server: a blurred stand-in until they are here, then a short fade.
+
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use essefin_engine::api::Client;
+use essefin_engine::jellyfin::images::blurhash_pixels;
+use essefin_engine::jellyfin::pictures::{Picture, Pictures};
+use essefin_engine::runtime;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::ledger::Ledger;
+
+/// How much the unpacked pictures may take together.
+const BUDGET: usize = 300 * 1024 * 1024;
+const FADE: Duration = Duration::from_millis(200);
+/// One that could not be had is asked for again when it is drawn after this.
+const AGAIN: Duration = Duration::from_secs(30);
+
+/// Where a picture is, and how wide it is wanted at most.
+#[derive(Clone)]
+pub struct Source {
+    pub client: Client,
+    pub url: String,
+    pub width: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Key {
+    Url(String, u32),
+    Blurhash(String),
+}
+
+enum Held {
+    /// On its way, for these parts of the window.
+    Coming(HashSet<EntityId>),
+    Here(Arc<RenderImage>, Instant),
+    Missing(Instant),
+}
+
+/// All pictures in memory.
+pub struct Gallery {
+    loader: Pictures,
+    ledger: Ledger<Key, EntityId>,
+    held: HashMap<Key, Held>,
+}
+
+impl Global for Gallery {}
+
+impl Gallery {
+    /// Those fetched are kept in this folder too.
+    pub fn open(folder: &Path, cx: &mut App) {
+        cx.set_global(Self { loader: Pictures::new(folder.to_owned()), ledger: Ledger::new(BUDGET), held: HashMap::new() });
+    }
+
+    /// A view that shows pictures says this first thing each time it is drawn. What it asks for
+    /// after that is what it shows until the next time, and stays.
+    pub fn redrawn<T: 'static>(cx: &mut Context<T>) {
+        let part = cx.entity_id();
+        cx.global_mut::<Self>().ledger.redrawn(part);
+    }
+
+    /// Said once by each such view when it is made.
+    pub fn until_closed<T: 'static>(cx: &mut Context<T>) {
+        let part = cx.entity_id();
+        cx.on_release(move |_, cx| {
+            cx.global_mut::<Self>().ledger.closed(&part);
+            Self::tidy(cx);
+        })
+        .detach();
+    }
+
+    fn ask(source: &Source, part: EntityId, cx: &mut App) -> Option<(Arc<RenderImage>, Instant)> {
+        let key = Key::Url(source.url.clone(), source.width);
+        let this = cx.global_mut::<Self>();
+        this.ledger.asked(&key, &part);
+        match this.held.get_mut(&key) {
+            Some(Held::Here(image, since)) => return Some((image.clone(), *since)),
+            Some(Held::Coming(parts)) => {
+                parts.insert(part);
+                return None;
+            }
+            Some(Held::Missing(since)) if since.elapsed() < AGAIN => return None,
+            _ => {}
+        }
+        this.held.insert(key.clone(), Held::Coming(HashSet::from([part])));
+        let (loader, Source { client, url, width }) = (this.loader.clone(), source.clone());
+        let load = runtime::handle().spawn(async move { loader.load(client, url, width).await.map(|p| to_draw(&p)) });
+        cx.spawn(async move |cx| {
+            let image = load.await.ok().flatten();
+            cx.update(|cx| Self::arrived(key, image, cx));
+        })
+        .detach();
+        None
+    }
+
+    fn arrived(key: Key, image: Option<Arc<RenderImage>>, cx: &mut App) {
+        let this = cx.global_mut::<Self>();
+        let now = Instant::now();
+        this.ledger.sized(&key, image.as_ref().map_or(1, |i| bytes_of(i)));
+        let held = image.map_or(Held::Missing(now), |i| Held::Here(i, now));
+        if let Some(Held::Coming(parts)) = this.held.insert(key, held) {
+            parts.into_iter().for_each(|part| cx.notify(part));
+        }
+        Self::tidy(cx);
+    }
+
+    /// The stand-in for a picture.
+    fn blurred(hash: &str, part: EntityId, cx: &mut App) -> Option<Arc<RenderImage>> {
+        let key = Key::Blurhash(hash.to_owned());
+        let this = cx.global_mut::<Self>();
+        this.ledger.asked(&key, &part);
+        match this.held.get(&key) {
+            Some(Held::Here(image, _)) => return Some(image.clone()),
+            Some(_) => return None,
+            None => {}
+        }
+        let image = blurhash_pixels(hash).map(|p| to_draw(&p));
+        this.ledger.sized(&key, image.as_ref().map_or(1, |i| bytes_of(i)));
+        let now = Instant::now();
+        this.held.insert(key, image.clone().map_or(Held::Missing(now), |i| Held::Here(i, now)));
+        image
+    }
+
+    /// Lets go of what is too much.
+    fn tidy(cx: &mut App) {
+        let this = cx.global_mut::<Self>();
+        let gone: Vec<_> = this.ledger.surplus().into_iter().filter_map(|key| this.held.remove(&key)).collect();
+        for held in gone {
+            // The windows have their own copies for drawing, which go too.
+            if let Held::Here(image, _) = held {
+                cx.drop_image(image, None);
+            }
+        }
+    }
+}
+
+fn bytes_of(image: &RenderImage) -> usize {
+    (0..image.frame_count()).filter_map(|frame| image.as_bytes(frame)).map(<[u8]>::len).sum::<usize>().max(1)
+}
+
+/// In the order GPUI wants its colours: blue first.
+fn to_draw(picture: &Picture) -> Arc<RenderImage> {
+    let mut pixels = picture.rgba.clone();
+    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
+    let image = image::RgbaImage::from_raw(picture.width, picture.height, pixels).unwrap_or_default();
+    Arc::new(RenderImage::new(vec![image::Frame::new(image)]))
+}
+
+/// Fills what it is put in, which rounds its corners the same way.
+#[derive(IntoElement)]
+pub struct Shown {
+    source: Option<Source>,
+    blurhash: Option<String>,
+    fit: ObjectFit,
+    radius: Pixels,
+}
+
+pub fn picture(source: Option<Source>, blurhash: Option<String>) -> Shown {
+    Shown { source, blurhash, fit: ObjectFit::Cover, radius: px(0.) }
+}
+
+impl Shown {
+    pub fn fit(self, fit: ObjectFit) -> Self {
+        Self { fit, ..self }
+    }
+    pub fn corners(self, radius: Pixels) -> Self {
+        Self { radius, ..self }
+    }
+}
+
+impl RenderOnce for Shown {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let part = window.current_view();
+        let (fit, radius) = (self.fit, self.radius);
+        let filling = move |image, fit| img(ImageSource::Render(image)).absolute().size_full().rounded(radius).object_fit(fit);
+        let here = self.source.as_ref().and_then(|source| Gallery::ask(source, part, cx).map(|got| (source, got)));
+        let fading = here.as_ref().is_none_or(|(_, (_, since))| since.elapsed() < FADE);
+        let blurred = self.blurhash.filter(|_| fading).and_then(|hash| Gallery::blurred(&hash, part, cx));
+        let shown = here.map(|(source, (image, since))| {
+            let image = filling(image, fit);
+            if since.elapsed() >= FADE || cx.reduce_motion() {
+                return image.into_any_element();
+            }
+            let mut name = DefaultHasher::new();
+            source.url.hash(&mut name);
+            image.with_animation(("fade", name.finish()), Animation::new(FADE), |image, t| image.opacity(t)).into_any_element()
+        });
+        div().relative().size_full().children(blurred.map(|image| filling(image, ObjectFit::Fill))).children(shown)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Picture, to_draw};
+
+    #[test]
+    fn colours_are_in_the_order_they_are_drawn_in() {
+        let red_and_half_blue = vec![255, 0, 0, 255, 0, 0, 255, 128];
+        let drawn = to_draw(&Picture { width: 2, height: 1, rgba: red_and_half_blue });
+        assert_eq!(drawn.as_bytes(0).unwrap(), [0, 0, 255, 255, 255, 0, 0, 128]);
+    }
+}

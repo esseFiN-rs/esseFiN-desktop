@@ -201,12 +201,12 @@ pub fn setting_row(label: impl IntoElement, detail: impl IntoElement, control: i
         .child(control)
 }
 
-pub fn section(title: &'static str, content: impl IntoElement) -> impl IntoElement {
+pub fn section(title: impl Into<SharedString>, content: impl IntoElement) -> impl IntoElement {
     v_flex()
         .w_full()
         .min_w_0()
         .gap_3()
-        .child(div().font_family(DISPLAY_FONT).text_lg().font_weight(FontWeight::MEDIUM).child(title))
+        .child(div().font_family(DISPLAY_FONT).text_lg().font_weight(FontWeight::MEDIUM).child(title.into()))
         .child(content)
 }
 
