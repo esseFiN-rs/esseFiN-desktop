@@ -1,0 +1,105 @@
+//! What the controls show, and what they are asked for. Both sets of controls draw the same
+//! [`Osd`] and send the same [`Ask`], so neither can lack something the other has.
+
+use std::sync::Arc;
+
+use gpui_kit::{RenderImage, SharedString};
+
+use super::fit::Has;
+
+/// Everything that is on the controls, ready to be drawn.
+#[derive(Clone, Default)]
+pub struct Osd {
+    pub title: SharedString,
+    pub sub: SharedString,
+    /// A line of its own under the title.
+    pub secondary: SharedString,
+    /// While something is fetched for this title.
+    pub fetching: SharedString,
+    /// None: this title cannot be a favourite.
+    pub favourite: Option<bool>,
+    pub paused: bool,
+    pub can_seek: bool,
+    /// How far it is, 0 to 1. None: nobody knows how long it is.
+    pub at: Option<f32>,
+    pub position: SharedString,
+    /// How long it is, or how much is left.
+    pub duration: SharedString,
+    pub show_remaining: bool,
+    pub ends_at: SharedString,
+    pub chapter: SharedString,
+    /// Where chapters begin, 0 to 1.
+    pub chapters: Vec<f32>,
+    pub segments: Vec<(f32, f32)>,
+    pub buffered: Vec<(f32, f32)>,
+    /// What there is to say about the place under the pointer.
+    pub bubble: Bubble,
+    /// 0 to 100, or more where it may be louder than the file.
+    pub volume: f64,
+    pub volume_max: f64,
+    pub muted: bool,
+    pub skip_back: u32,
+    pub skip_forward: u32,
+    pub has: Has,
+    pub subtitles_on: bool,
+    pub fullscreen: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Bubble {
+    pub time: SharedString,
+    /// What is left from there.
+    pub remaining: SharedString,
+    pub chapter: SharedString,
+    /// Its room is kept before it is there.
+    pub expects_picture: bool,
+    pub picture: Option<Tile>,
+    /// Height by width of the pictures. None: not known yet.
+    pub aspect: Option<f32>,
+}
+
+/// A picture, or one of many in a sheet.
+#[derive(Clone)]
+pub struct Tile {
+    pub sheet: Arc<RenderImage>,
+    /// Column, row, and how many of both the sheet has.
+    pub place: (u32, u32, u32, u32),
+}
+
+/// What somebody wants of the player.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask {
+    PlayPause,
+    /// Ends it and goes back.
+    Stop,
+    /// To this part of the whole.
+    SeekTo(f32),
+    /// By the skip length, back or forward.
+    Skip(Side),
+    Previous,
+    Next,
+    ToggleMute,
+    /// A place on the slider, 0 to 1.
+    Volume(f32),
+    /// One notch.
+    Louder(bool),
+    ToggleRemaining,
+    ToggleFavourite,
+    ToggleSubtitles,
+    /// A menu whose right edge stands here.
+    Tracks(f32),
+    Settings(f32),
+    Reset,
+    Mini,
+    Fullscreen,
+    /// The pointer is over this part of the seek bar, or left it.
+    Look(Option<f32>),
+    /// Nothing, but somebody is there.
+    Active,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Back,
+    Forward,
+}

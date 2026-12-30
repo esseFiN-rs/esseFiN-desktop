@@ -5,6 +5,7 @@
 mod look;
 mod pages;
 mod places;
+mod player;
 mod shell;
 mod system;
 #[cfg(test)]
@@ -74,6 +75,7 @@ fn main() -> anyhow::Result<()> {
                 include_bytes!("../assets/fonts/Gabarito-Regular.ttf").as_slice().into(),
                 include_bytes!("../assets/fonts/Gabarito-Medium.ttf").as_slice().into(),
                 include_bytes!("../assets/fonts/Gabarito-SemiBold.ttf").as_slice().into(),
+                include_bytes!("../assets/fonts/MaterialIcons-Regular.ttf").as_slice().into(),
             ])
             .expect("bundled fonts load");
         shell::bind_keys(cx);

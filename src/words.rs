@@ -27,6 +27,7 @@ mod tests {
         let own = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = vec![own.join("src/shell.rs")];
         find(&own.join("src/pages"), &mut files);
+        find(&own.join("src/player"), &mut files);
         let mut asked = Vec::new();
         for file in files {
             let code = std::fs::read_to_string(file).unwrap();
