@@ -65,6 +65,7 @@ fn main() -> anyhow::Result<()> {
     let sign_in = SignIn::with(storage, profile.tokens, device, Options { look_for_servers, ..Options::default() });
     let pictures = profile.cache.join("pictures");
     let desk = player::Desk {
+        app: settings.clone(),
         settings: DesktopSettings::load_from_dir(&profile.config)?,
         folder: profile.data.clone(),
         cache: profile.cache.join("video"),

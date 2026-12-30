@@ -13,7 +13,7 @@ use super::minimal::width_of;
 use super::osd::Ask;
 use super::over::{Over, Rest, What, surface};
 use super::scroll_bar::{Scroll, WIDE};
-use super::style;
+use super::style::Style;
 use crate::words::tr;
 
 /// What the panel shows.
@@ -368,6 +368,7 @@ impl Controls {
 
     /// It, and how wide it is.
     pub(super) fn tracks_panel(&mut self, fit: &Fit, window: &Window, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
+        let st = self.style;
         let t = &self.osd.tracks;
         let panel = panel(&mut self.over_all)?;
         let shape = Shape::new(t, &panel.level, fit, window);
@@ -385,7 +386,7 @@ impl Controls {
         let opened = t.opened(&panel.level);
         let sound = shape.audio.map(|(width, height)| {
             let rows = t.audio.iter().enumerate().map(|(n, row)| self.track(panel, row, true, n, width, false, window, cx)).collect();
-            (width, height, head("audio-head", tr("Audio"), "".into()), rows)
+            (width, height, head("audio-head", tr("Audio"), "".into(), st), rows)
         });
         let width = shape.subtitles.0;
         let back = Line { id: "tracks-back".into(), name: tr("Subtitles"), icon: "arrow_back", ..Default::default() };
@@ -394,14 +395,14 @@ impl Controls {
             None => t.subtitles.iter().chain(&t.more).enumerate().map(|(n, row)| self.track(panel, row, false, n, width, n == t.subtitles.len(), window, cx)).collect(),
         };
         let (name, value) = opened.map_or((tr("Subtitles"), "".into()), |(row, level)| (row.name.clone(), level.value.clone()));
-        let title = head("subtitles-head", name, value);
+        let title = head("subtitles-head", name, value, st);
         let note = opened.filter(|(_, level)| level.low).map(|(_, level)| {
             let note = div().id("level-note").test_support().role(Role::Label).aria_label(level.note.clone());
             let note = note.flex_none().h(px(level.note_height(width, window))).px(px(LEFT)).flex().items_center();
-            note.text_size(px(SMALL)).text_color(style::dim()).child(div().w_full().child(level.note.clone()))
+            note.text_size(px(SMALL)).text_color(st.dim).child(div().w_full().child(level.note.clone()))
         });
 
-        let surface = surface("tracks-panel", Role::Group, tr("PlayerAudioAndSubtitles"), &over.focus)
+        let surface = surface("tracks-panel", Role::Group, tr("PlayerAudioAndSubtitles"), &over.focus, st)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.tracks_keys(e, window, cx)))
             .px(px(SIDES / 2. - 1.))
             .pt(px(7.))
@@ -412,9 +413,9 @@ impl Controls {
             let beside = if id == "audio-list" { -6. } else { -WIDE };
             let rows = div().id(id).size_full().flex().flex_col().overflow_y_scroll().lock_scroll_axis().track_scroll(&scroll.at).children(rows);
             let rows = rows.on_scroll(cx.listener(|this, _, _, cx| this.tracks_lit(cx)));
-            div().relative().flex_none().h(px(height)).child(rows).child(scroll.bar().absolute().top_0().bottom_0().right(px(beside)))
+            div().relative().flex_none().h(px(height)).child(rows).child(scroll.bar(st).absolute().top_0().bottom_0().right(px(beside)))
         };
-        let line = div().flex_none().bg(style::line());
+        let line = div().flex_none().bg(st.line);
         let panel = match sound {
             Some((_, _, sound_head, sound_rows)) if shape.one => {
                 let line = div().flex_none().h(px(HEAD + LINE)).child(line.h(px(1.)).mx(px(8.)).mt(px(4.)).mb(px(4.))).child(title);
@@ -438,13 +439,14 @@ impl Controls {
     /// `parted`: a line stands above it.
     #[expect(clippy::too_many_arguments)]
     fn track(&self, panel: &Panel, row: &Line, sound: bool, n: usize, width: f32, parted: bool, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let st = self.style;
         let lit = (panel.sound, panel.lit) == (sound, Some(n));
         let icon = if row.icon.is_empty() && row.chosen { "check" } else { row.icon };
         let whole = (lit && panel.whole && row.is_cut(width, window)).then(|| {
             // Its text begins where the text of the row does.
             let (name, most) = (row.whole(" · "), f32::from(window.viewport_size().width) - 16.);
             let long = width_of(&name, SMALL, window) + 20. > most;
-            let bubble = bubble(name, long.then_some(most));
+            let bubble = bubble(name, long.then_some(most), st);
             deferred(div().absolute().left(px(LEFT + ICON + GAP - 18.)).top(px(ROW / 2.)).w(px(0.)).child(hung(Anchor::LeftCenter, 0., bubble)))
         });
         let face = h_flex()
@@ -460,9 +462,9 @@ impl Controls {
             .pl(px(LEFT))
             .pr(px(RIGHT))
             .gap(px(GAP))
-            .rounded(px(6.))
+            .rounded(px(st.row_corner))
             .cursor_pointer()
-            .when(lit, |d| d.bg(style::hover()))
+            .when(lit, |d| d.bg(st.hover))
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| this.tracks_pointer(sound, n, e.position, cx)))
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| this.tracks_click(sound, n, e.position(), cx)))
             .child(
@@ -470,29 +472,29 @@ impl Controls {
                     .size_full()
                     .gap(px(GAP))
                     .when(row.dim, |d| d.opacity(0.55))
-                    .child(div().flex_none().size(px(ICON)).when(!icon.is_empty(), |d| d.child(glyph(icon, ICON, style::text()))))
+                    .child(div().flex_none().size(px(ICON)).when(!icon.is_empty(), |d| d.child(glyph(icon, ICON, st.text))))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_color(if row.chosen || lit { style::text() } else { style::text().opacity(0.82) })
+                            .text_color(if row.chosen || lit { st.text } else { st.text.opacity(0.82) })
                             .when(row.chosen, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(row.name.clone()),
                     )
                     .when(!row.detail.is_empty(), |d| {
-                        d.child(div().flex_none().max_w(px(DETAIL)).truncate().text_size(px(SMALL)).text_color(style::dim()).child(row.detail.clone()))
+                        d.child(div().flex_none().max_w(px(DETAIL)).truncate().text_size(px(SMALL)).text_color(st.dim).child(row.detail.clone()))
                     })
-                    .when(row.opens(), |d| d.child(glyph("chevron_right", ICON, style::dim()))),
+                    .when(row.opens(), |d| d.child(glyph("chevron_right", ICON, st.dim))),
             )
             .children(whole);
-        let line = parted.then(|| div().absolute().top(px(3.)).left(px(8.)).right(px(8.)).h(px(1.)).bg(style::line()));
+        let line = parted.then(|| div().absolute().top(px(3.)).left(px(8.)).right(px(8.)).h(px(1.)).bg(st.line));
         div().relative().flex_none().h(px(if parted { STEP + LINE } else { STEP })).when(parted, |d| d.pt(px(LINE))).children(line).child(face).into_any_element()
     }
 }
 
 /// The name of a list, and what is set.
-fn head(id: &'static str, name: SharedString, value: SharedString) -> impl IntoElement {
+fn head(id: &'static str, name: SharedString, value: SharedString, st: Style) -> impl IntoElement {
     let label = if value.is_empty() { name.clone() } else { format!("{name}, {value}").into() };
     h_flex()
         .id(id)
@@ -507,9 +509,9 @@ fn head(id: &'static str, name: SharedString, value: SharedString) -> impl IntoE
         .gap(px(8.))
         .text_size(px(SMALL))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(style::dim())
+        .text_color(st.dim)
         .child(name)
-        .child(div().text_color(style::text()).child(value))
+        .child(div().text_color(st.text).child(value))
 }
 
 #[cfg(test)]

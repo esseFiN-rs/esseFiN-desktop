@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::style;
+use super::style::Style;
 
 pub(super) const WIDE: f32 = 10.;
 
@@ -25,7 +25,7 @@ const SHORTEST: f32 = 32.;
 
 impl Scroll {
     /// As high as what it is laid in, after the list in the order of drawing.
-    pub fn bar(&self) -> impl Styled + IntoElement + use<> {
+    pub fn bar(&self, st: Style) -> impl Styled + IntoElement + use<> {
         let (list, held) = (self.at.clone(), self.held.clone());
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -40,7 +40,7 @@ impl Scroll {
                 let top = bounds.top() + way * (-list.offset().y / far).clamp(0., 1.);
 
                 let over = held.get().is_some() || hitbox.is_hovered(window);
-                let (wide, colour) = if over { (LINE.1, style::buffered()) } else { (LINE.0, style::track()) };
+                let (wide, colour) = if over { (LINE.1, st.buffered) } else { (LINE.0, st.track) };
                 let line = Bounds::new(point(bounds.center().x - px(wide / 2.), top), size(px(wide), long));
                 window.paint_quad(fill(line, colour).corner_radii(px(wide / 2.)));
 

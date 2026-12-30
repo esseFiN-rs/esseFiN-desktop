@@ -37,6 +37,13 @@ pub struct Here {
     pub drop: Option<Drop>,
 }
 
+impl Here {
+    /// How wide the picture behind a title is asked for.
+    pub fn width(&self) -> u32 {
+        self.screen.clamp(640., 1920.) as u32
+    }
+}
+
 pub fn osd(state: &PlayerState, position: &Position, here: &Here) -> Osd {
     let none = engine::Playing::default();
     let p = state.playing.as_deref().unwrap_or(&none);
@@ -51,7 +58,7 @@ pub fn osd(state: &PlayerState, position: &Position, here: &Here) -> Osd {
         fetching: state.tracks.fetching.clone().unwrap_or_default().into(),
         favourite: p.can_rate.then_some(p.favorite),
         cover: state.cover.as_ref().map(|c| Cover {
-            backdrop: source(&c.backdrop, here.screen.clamp(640., 1920.) as u32),
+            backdrop: source(&c.backdrop, here.width()),
             blurhash: c.blurhash.clone(),
             text: c.text.clone().unwrap_or_default().into(),
         }),

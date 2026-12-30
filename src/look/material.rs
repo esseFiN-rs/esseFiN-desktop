@@ -31,6 +31,7 @@ pub const TEXT_FONT: &str = "Rubik";
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub primary: Hsla,
+    pub on_primary: Hsla,
     pub secondary_container: Hsla,
     pub on_secondary_container: Hsla,
     pub surface: Hsla,
@@ -49,6 +50,7 @@ impl Palette {
         let c = |v: Rgb| -> Hsla { rgb(hex(v)).into() };
         Self {
             primary: c(s.primary),
+            on_primary: c(s.on_primary),
             secondary_container: c(s.secondary_container),
             on_secondary_container: c(s.on_secondary_container),
             surface: c(s.surface),
@@ -425,33 +427,49 @@ fn theme_config(name: &str, mode: &str, s: &material_colors::scheme::Scheme) -> 
     serde_json::from_value(json).expect("built-in theme matches the theme schema")
 }
 
+fn schemes(source: u32, style: ColorStyle) -> Schemes {
+    use material_colors::dynamic_color::Variant;
+    let variant = match style {
+        ColorStyle::Tonal => Variant::TonalSpot,
+        ColorStyle::Vibrant => Variant::Vibrant,
+        ColorStyle::Expressive => Variant::Expressive,
+        ColorStyle::Faithful => Variant::Fidelity,
+        ColorStyle::Mono => Variant::Monochrome,
+    };
+    let theme = ThemeBuilder::with_source(Rgb::from_u32(source)).variant(variant).build();
+    let (light, mut dark) = (theme.schemes.light, theme.schemes.dark);
+    if style == ColorStyle::Faithful {
+        // Material lightens a dark theme's accent to a pastel, which turns
+        // a cover's red into salmon. Faithful keeps the colour itself:
+        // same hue, as strong as it comes, light enough to read on dark.
+        use material_colors::hct::Hct;
+        let from = Hct::new(Rgb::from_u32(source));
+        if from.get_chroma() >= 40. {
+            dark.primary = Hct::from(from.get_hue(), from.get_chroma().max(80.), 58.).into();
+            dark.on_primary = Hct::from(from.get_hue(), 30., 6.).into();
+        }
+    }
+    (light, dark)
+}
+
+/// What lies over a video is drawn in these: the dark colours of `source` (0xRRGGBB), whatever the
+/// theme of the app is.
+pub fn on_video(source: u32, style: ColorStyle) -> Palette {
+    Palette::from(&schemes(source, style).1)
+}
+
+/// The colour everything is made from right now.
+pub fn source(cx: &App) -> u32 {
+    cx.global::<State>().source
+}
+
 /// Generate the scheme for `source` (0xRRGGBB) in `style` and apply it everywhere.
 pub fn set_source(source: u32, style: ColorStyle, choice: ThemeChoice, window: Option<&Window>, cx: &mut App) {
     let black = choice == ThemeChoice::Black;
     let unchanged =
         cx.try_global::<State>().is_some_and(|s| s.source == source && s.style == style && s.black == black);
     if !unchanged {
-        use material_colors::dynamic_color::Variant;
-        let variant = match style {
-            ColorStyle::Tonal => Variant::TonalSpot,
-            ColorStyle::Vibrant => Variant::Vibrant,
-            ColorStyle::Expressive => Variant::Expressive,
-            ColorStyle::Faithful => Variant::Fidelity,
-            ColorStyle::Mono => Variant::Monochrome,
-        };
-        let theme = ThemeBuilder::with_source(Rgb::from_u32(source)).variant(variant).build();
-        let (light, mut dark) = (theme.schemes.light, theme.schemes.dark);
-        if style == ColorStyle::Faithful {
-            // Material lightens a dark theme's accent to a pastel, which turns
-            // a cover's red into salmon. Faithful keeps the colour itself:
-            // same hue, as strong as it comes, light enough to read on dark.
-            use material_colors::hct::Hct;
-            let from = Hct::new(Rgb::from_u32(source));
-            if from.get_chroma() >= 40. {
-                dark.primary = Hct::from(from.get_hue(), from.get_chroma().max(80.), 58.).into();
-                dark.on_primary = Hct::from(from.get_hue(), 30., 6.).into();
-            }
-        }
+        let (light, mut dark) = schemes(source, style);
         if black {
             // True black behind everything; raised surfaces stay barely lifted.
             dark.surface = Rgb::new(0, 0, 0);

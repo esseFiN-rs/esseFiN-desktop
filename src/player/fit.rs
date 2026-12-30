@@ -13,9 +13,13 @@ pub struct Fit {
     /// No slider for the volume and no chapter.
     pub narrow: bool,
     pub tiny: bool,
+    /// The controls are on a panel of their own, and `gutter` is where it begins.
+    pub panel: bool,
 }
 
 pub const BUTTON: f32 = 44.;
+/// The panel is no wider, before it grows with the window.
+const WIDEST: f32 = 1120.;
 const SEEK_BAR: f32 = 20.;
 const ROW: f32 = 48.;
 /// What slides out beside the volume button.
@@ -53,11 +57,51 @@ pub struct Row {
 impl Fit {
     pub fn new(width: f32, height: f32) -> Self {
         let s = (1. + ((width / 1280.).min(height / 720.) - 1.) * 0.67).clamp(1., 1.6);
-        Self { width, height, s, gutter: if width < 900. { 16. } else { 24. }, narrow: width < 640., tiny: width < 480. }
+        Self { width, height, s, gutter: if width < 900. { 16. } else { 24. }, narrow: width < 640., tiny: width < 480., panel: false }
+    }
+
+    /// The same window with a panel in it.
+    pub fn with_panel(width: f32, height: f32) -> Self {
+        let fit = Self { panel: true, ..Self::new(width, height) };
+        Self { gutter: ((width - WIDEST * fit.s) / 2.).max(fit.margin()), ..fit }
     }
 
     pub fn button(&self) -> f32 {
-        BUTTON * self.s
+        if self.panel { 40. * self.s } else { BUTTON * self.s }
+    }
+
+    /// Between the panel and the edge of the window.
+    pub fn margin(&self) -> f32 {
+        match self.width {
+            _ if !self.panel => 0.,
+            w if w < 480. => 4.,
+            w if w < 900. => 10.,
+            _ => 16.,
+        }
+    }
+
+    /// Between the sides of the panel and what is on it.
+    pub fn pad(&self) -> f32 {
+        if self.tiny { 8. } else { 20. * self.s }
+    }
+
+    /// The panel has a line for the title. Otherwise it is at the top of the window.
+    pub fn has_head(&self) -> bool {
+        self.panel && !self.tiny && self.height >= 340.
+    }
+
+    pub fn head(&self) -> f32 {
+        if self.has_head() { 44. * self.s } else { 0. }
+    }
+
+    /// Over what is on the panel, and under it.
+    pub fn ends(&self) -> (f32, f32) {
+        if self.tiny { (2., 2.) } else { (6. * self.s, 10. * self.s) }
+    }
+
+    /// How wide and high the button is that plays, and how much of the row it takes.
+    pub fn play(&self) -> (f32, f32) {
+        if self.narrow { (48. * self.s, 40. * self.s) } else { (76. * self.s, 48. * self.s) }
     }
 
     /// Left and right of the row of buttons: the ink stands at the gutter, not the box around it.
@@ -71,16 +115,19 @@ impl Fit {
     }
 
     pub fn seek_bar(&self) -> f32 {
-        SEEK_BAR * self.s
+        if self.panel && !self.tiny { 28. * self.s } else { SEEK_BAR * self.s }
     }
 
     pub fn row_height(&self) -> f32 {
-        ROW * self.s
+        match self.panel {
+            false => ROW * self.s,
+            true => if self.tiny { 42. } else { 52. * self.s },
+        }
     }
 
     /// Under the row.
     pub fn foot(&self) -> f32 {
-        if self.tiny { 2. } else { 6. * self.s }
+        if self.panel { self.ends().1 + self.margin() } else if self.tiny { 2. } else { 6. * self.s }
     }
 
     /// How high the top bar is.
@@ -90,13 +137,15 @@ impl Fit {
 
     /// Where the controls at the foot of the window begin.
     pub fn controls_top(&self) -> f32 {
-        self.height - self.seek_bar() - self.row_height() - self.foot()
+        let over = if self.panel { self.ends().0 + self.head() } else { 0. };
+        self.height - over - self.seek_bar() - self.row_height() - self.foot()
     }
 
     /// `time`: how wide the time is with its padding, and how wide without the length.
     pub fn row(&self, (time, short): (f32, f32), has: Has) -> Row {
         let (left, right) = self.row_edges();
-        let (room, button) = (self.width - left - right, self.button());
+        let button = self.button();
+        let room = if self.panel { self.width - 2. * (self.gutter + self.pad()) - (self.play().0 - button) } else { self.width - left - right };
         // Kurara's row would run out of the window from here on.
         let length = time + button * if has.tracks { 4. } else { 3. } <= room;
         let tracks = has.tracks && (length || short + button * 4. <= room);

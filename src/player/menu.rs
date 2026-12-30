@@ -11,7 +11,6 @@ use super::fit::Fit;
 use super::osd::Ask;
 use super::over::{Rest, What, surface};
 use super::scroll_bar::Scroll;
-use super::style;
 
 const ROW: f32 = 40.;
 
@@ -188,6 +187,7 @@ impl Controls {
 
     /// It, and how wide it is.
     pub(super) fn menu_panel(&self, fit: &Fit, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
+        let st = self.style;
         let over = self.over_all.as_ref()?;
         let What::Menu(menu) = &over.what else { return None };
         let width = menu.width(over.from == "settings").min(fit.width - 2. * fit.gutter);
@@ -202,8 +202,8 @@ impl Controls {
                 .pr(px(16.))
                 .gap(px(12.))
                 .cursor_pointer()
-                .when(!menu.rest.rests(), |d| d.hover(|d| d.bg(style::hover())))
-                .child(glyph("arrow_back", 22., style::dim()))
+                .when(!menu.rest.rests(), |d| d.hover(|d| d.bg(st.hover)))
+                .child(glyph("arrow_back", 22., st.dim))
                 .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
                 .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.menu_pointer(None, e.position, cx)))
                 .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
@@ -223,8 +223,8 @@ impl Controls {
             .flex_col()
             .min_h_0()
             .child(div().id("list").flex().flex_col().min_h_0().overflow_y_scroll().lock_scroll_axis().track_scroll(&menu.scroll.at).children(rows))
-            .child(menu.scroll.bar().absolute().top_0().bottom_0().right(px(1.)));
-        let panel = surface("menu", Role::Menu, menu.title.clone(), &over.focus)
+            .child(menu.scroll.bar(st).absolute().top_0().bottom_0().right(px(1.)));
+        let panel = surface("menu", Role::Menu, menu.title.clone(), &over.focus, st)
             .py(px(6.))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.menu_keys(e, window, cx)))
             .children(title)
@@ -235,12 +235,13 @@ impl Controls {
 
     /// `whole`: names take the lines they need.
     fn menu_row(&self, menu: &Menu, n: usize, whole: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let st = self.style;
         let row = &menu.rows[n];
         let lit = menu.lit == Some(n);
         let icon = match row.icon {
-            "" if row.chosen => Some(glyph("check", 20., style::accent())),
+            "" if row.chosen => Some(glyph("check", 20., st.accent)),
             "" => None,
-            icon => Some(glyph(icon, 20., if lit { style::text() } else { style::dim() })),
+            icon => Some(glyph(icon, 20., if lit { st.text } else { st.dim })),
         };
         let group = SharedString::from(row.id.clone());
         div()
@@ -262,10 +263,10 @@ impl Controls {
                     .pl(px(10.))
                     .pr(px(12.))
                     .gap(px(12.))
-                    .rounded(px(6.))
-                    .when(lit, |d| d.bg(style::hover()))
+                    .rounded(px(st.row_corner))
+                    .when(lit, |d| d.bg(st.hover))
                     .when(row.disabled, |d| d.opacity(0.45))
-                    .when(!row.disabled, |d| d.cursor_pointer().group_active(group, |d| d.bg(style::press())))
+                    .when(!row.disabled, |d| d.cursor_pointer().group_active(group, |d| d.bg(st.press)))
                     .child(div().flex_none().size(px(20.)).children(icon))
                     .child(
                         div()
@@ -276,10 +277,10 @@ impl Controls {
                             .child(row.name.clone()),
                     )
                     .when(!row.aside.is_empty(), |d| {
-                        d.child(div().flex_none().text_size(px(13.)).text_color(style::dim()).child(row.aside.clone()))
+                        d.child(div().flex_none().text_size(px(13.)).text_color(st.dim).child(row.aside.clone()))
                     })
-                    .when(row.chosen && !row.icon.is_empty(), |d| d.child(glyph("check", 18., style::accent())))
-                    .when(row.opens, |d| d.child(glyph("chevron_right", 20., style::dim()))),
+                    .when(row.chosen && !row.icon.is_empty(), |d| d.child(glyph("check", 18., st.accent)))
+                    .when(row.opens, |d| d.child(glyph("chevron_right", 20., st.dim))),
             )
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| this.menu_pointer(Some(n), e.position, cx)))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {

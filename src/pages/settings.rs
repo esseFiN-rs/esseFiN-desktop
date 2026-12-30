@@ -1,6 +1,6 @@
-//! Settings: so far how the app looks.
+//! Settings: so far how the app looks, and its player.
 
-use essefin_engine::settings::app::AppSettings;
+use essefin_engine::settings::app::{AppSettings, PlayerControls};
 use essefin_engine::settings::{ColorStyle, ThemeChoice};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -24,6 +24,9 @@ const STYLES: [(ColorStyle, &str); 5] = [
     (ColorStyle::Faithful, "ColorStyleFaithful"),
     (ColorStyle::Mono, "ColorStyleMono"),
 ];
+
+const CONTROLS: [(PlayerControls, &str); 2] =
+    [(PlayerControls::Material, "PlayerControlsMaterial"), (PlayerControls::Minimal, "PlayerControlsMinimal")];
 
 /// The colours were changed, and everything has to be drawn in them.
 pub struct Recolour;
@@ -71,15 +74,42 @@ impl Render for SettingsPage {
         let p = cx.m3();
         let theme = self.choice("theme", &THEMES, self.settings.theme(), AppSettings::set_theme, cx);
         let style = self.choice("color-style", &STYLES, self.settings.color_style(), AppSettings::set_color_style, cx);
-        scroll_page("settings", &self.scroll).child(headline(tr("Settings"))).child(
-            v_flex()
-                .p_5()
-                .gap_5()
-                .rounded(px(16.))
-                .bg(p.surface_container_low)
-                .child(h_flex().font_family(DISPLAY_FONT).text_lg().font_weight(FontWeight::MEDIUM).child(tr("HeaderAppearance")))
-                .child(setting_row(tr("LabelTheme"), tr("LabelThemeHelp"), theme, p))
-                .child(setting_row(tr("LabelColorStyle"), tr("LabelColorStyleHelp"), style, p)),
-        )
+        let controls = self.choice("player-controls", &CONTROLS, self.settings.player_controls(), AppSettings::set_player_controls, cx);
+        let card = |name: &str| {
+            let name = h_flex().font_family(DISPLAY_FONT).text_lg().font_weight(FontWeight::MEDIUM).child(tr(name));
+            v_flex().p_5().gap_5().rounded(px(16.)).bg(p.surface_container_low).child(name)
+        };
+        scroll_page("settings", &self.scroll)
+            .child(headline(tr("Settings")))
+            .child(
+                card("HeaderAppearance")
+                    .child(setting_row(tr("LabelTheme"), tr("LabelThemeHelp"), theme, p))
+                    .child(setting_row(tr("LabelColorStyle"), tr("LabelColorStyleHelp"), style, p)),
+            )
+            .child(card("TitlePlayback").child(setting_row(tr("LabelPlayerControls"), tr("LabelPlayerControlsHelp"), controls, p)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use essefin_engine::settings::app::PlayerControls;
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt as _;
+
+    use super::SettingsPage;
+    use crate::trial;
+
+    /// Material until somebody wants the other one.
+    #[gpui_kit::test]
+    fn the_look_of_the_player_can_be_chosen(cx: &mut TestAppContext) {
+        let settings = trial::settings();
+        let shown = settings.clone();
+        let t = trial::page(cx, |_, _| SettingsPage::new(shown));
+        assert_eq!(settings.player_controls(), PlayerControls::Material);
+        for (n, look) in [(1, PlayerControls::Minimal), (0, PlayerControls::Material)] {
+            t.cx.update(|window, cx| window.click(("player-controls", n as usize), cx));
+            t.cx.run_until_parked();
+            assert_eq!(settings.player_controls(), look);
+        }
     }
 }

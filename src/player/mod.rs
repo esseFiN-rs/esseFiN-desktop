@@ -7,6 +7,7 @@ mod ends;
 mod fit;
 mod glide;
 mod glyphs;
+mod material;
 mod menu;
 mod minimal;
 mod offers;

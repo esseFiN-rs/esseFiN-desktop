@@ -14,7 +14,7 @@ use super::controls::Controls;
 use super::fit::Fit;
 use super::glide::Glide;
 use super::osd::{Osd, Side};
-use super::style;
+use super::style::Style;
 use crate::look::pictures::{Source, picture};
 use crate::words::tr;
 
@@ -160,32 +160,32 @@ fn centred(what: impl IntoElement) -> Div {
     div().absolute().size_full().px(px(8.)).flex().items_center().justify_center().child(what)
 }
 
-fn disc(id: &'static str, size: f32, shade: f32) -> ObservedElement<Stateful<Div>> {
+fn disc(id: &'static str, size: f32, shade: f32, st: Style) -> ObservedElement<Stateful<Div>> {
     div()
         .id(id)
         .test_support()
         .flex_none()
         .size(px(size))
         .rounded_full()
-        .bg(style::ground().opacity(shade))
+        .bg(st.ground.opacity(shade))
         .flex()
         .items_center()
         .justify_center()
 }
 
-fn pill(id: &'static str, name: SharedString) -> ObservedElement<Stateful<Div>> {
+fn pill(id: &'static str, name: SharedString, st: Style) -> ObservedElement<Stateful<Div>> {
     div()
         .id(id)
         .test_support()
         .role(Role::Status)
         .aria_label(name)
         .rounded(px(24.))
-        .bg(style::pill())
-        .shadow(vec![BoxShadow { color: style::shadow(), offset: point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false }])
+        .bg(st.pill)
+        .shadow(vec![BoxShadow { color: st.shadow, offset: point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false }])
 }
 
 /// A ring with an arc on it that grows and shrinks while it turns (PLY-140).
-fn ring(size: f32, now: Instant, still: bool) -> impl IntoElement {
+fn ring(size: f32, now: Instant, still: bool, st: Style) -> impl IntoElement {
     static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
     let t = if still { 400. } else { now.saturating_duration_since(*BEGAN).as_secs_f64() * 1000. };
     let (cycle, phase) = ((t / 1333.).floor(), (t % 1333.) / 1333.);
@@ -205,11 +205,11 @@ fn ring(size: f32, now: Instant, still: bool) -> impl IntoElement {
             arc.move_to(at(start));
             arc.arc_to(point(px(radius), px(radius)), px(0.), sweep > 180., true, at(start + sweep));
             if let Ok(arc) = arc.build() {
-                window.paint_path(arc, style::accent());
+                window.paint_path(arc, st.accent);
             }
             for end in [start, start + sweep] {
                 let end = Bounds::centered_at(at(end), gpui_kit::size(px(thick), px(thick)));
-                window.paint_quad(fill(end, style::accent()).corner_radii(px(thick / 2.)));
+                window.paint_quad(fill(end, st.accent).corner_radii(px(thick / 2.)));
             }
         },
     )
@@ -217,7 +217,7 @@ fn ring(size: f32, now: Instant, still: bool) -> impl IntoElement {
 }
 
 /// Three arrowheads that light up one after another in the direction of the skip.
-fn arrows(side: Side, k: f32, passed: Option<Duration>) -> impl IntoElement {
+fn arrows(side: Side, k: f32, passed: Option<Duration>, st: Style) -> impl IntoElement {
     let (wide, high, apart) = (17. * k, 20. * k, 3. * k);
     let lit = move |n: usize| {
         let Some(passed) = passed else { return 1. };
@@ -243,7 +243,7 @@ fn arrows(side: Side, k: f32, passed: Option<Duration>) -> impl IntoElement {
                 };
                 let light = 0.46 + 0.54 * lit(n);
                 head(1.5, black().opacity(0.5 * light));
-                head(0., style::text().opacity(light));
+                head(0., st.text.opacity(light));
             }
         },
     )
@@ -274,6 +274,7 @@ impl Controls {
 
     /// What lies right on the video: under the controls.
     pub(super) fn signs_under(&self, fit: &Fit, cx: &Context<Self>) -> Vec<AnyElement> {
+        let st = self.style;
         let (signs, now, still) = (&self.signs, cx.background_executor().now(), cx.reduce_motion());
         let mut all: Vec<_> = self.offers_dim(now).into_iter().collect();
         let covers = signs.covers.at(now);
@@ -301,11 +302,11 @@ impl Controls {
                     .test_support()
                     .absolute()
                     .size_full()
-                    .bg(style::ground())
+                    .bg(st.ground)
                     .opacity(covers)
                     .child(div().absolute().size_full().child(picture(cover.backdrop.clone(), cover.blurhash.clone())))
-                    .child(div().absolute().size_full().bg(style::ground().opacity(0.45)))
-                    .child(centred(disc("cover-ring", 96., 0.55).child(ring(64., now, still))))
+                    .child(div().absolute().size_full().bg(st.ground.opacity(0.45)))
+                    .child(centred(disc("cover-ring", 96., 0.55, st).child(ring(64., now, still, st))))
                     .children(text)
                     .into_any_element(),
             );
@@ -315,14 +316,14 @@ impl Controls {
             all.push(div().absolute().size_full().bg(black().opacity(dim)).into_any_element());
         }
         if signs.waits.is_some_and(|since| now.saturating_duration_since(since) >= WAIT) {
-            all.push(centred(disc("buffering", 80., 0.5).child(ring(52., now, still))).into_any_element());
+            all.push(centred(disc("buffering", 80., 0.5, st).child(ring(52., now, still, st))).into_any_element());
         }
         if let Some(((icon, text), shown)) = signs.flash.at(now) {
-            let sign = |size| (!icon.is_empty()).then(|| glyph(icon, size, style::text()));
+            let sign = |size| (!icon.is_empty()).then(|| glyph(icon, size, st.text));
             let flash = if text.is_empty() {
-                disc("flash", 88., 0.5).children(sign(52.)).into_any_element()
+                disc("flash", 88., 0.5, st).children(sign(52.)).into_any_element()
             } else {
-                pill("flash", text.clone())
+                pill("flash", text.clone(), st)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -337,13 +338,14 @@ impl Controls {
             all.push(centred(flash).opacity(shown).into_any_element());
         }
         if let Some((level, _)) = signs.level.at(now) {
-            all.push(centred(level_pill(level)).into_any_element());
+            all.push(centred(level_pill(level, st)).into_any_element());
         }
         all
     }
 
     /// Over the controls: it stands at the side.
     pub(super) fn skip_sign(&self, fit: &Fit, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let st = self.style;
         let now = cx.background_executor().now();
         let ((side, text), shown) = self.signs.skip.at(now)?;
         let Place { centre, radius, k } = skip_place(fit, *side, (0., 0.));
@@ -360,30 +362,30 @@ impl Controls {
                 .top(px(fit.height / 2. - radius))
                 .size(px(2. * radius))
                 .rounded_full()
-                .bg(style::ground().opacity(0.55))
+                .bg(st.ground.opacity(0.55))
                 .opacity(shown)
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap(px(7. * k))
-                .child(arrows(*side, k, passed))
-                .child(div().relative().child(words(black().opacity(0.5)).absolute().top(px(1.5))).child(words(style::text()))),
+                .child(arrows(*side, k, passed, st))
+                .child(div().relative().child(words(black().opacity(0.5)).absolute().top(px(1.5))).child(words(st.text))),
         )
     }
 }
 
-fn level_pill(level: &Level) -> impl IntoElement + use<> {
+fn level_pill(level: &Level, st: Style) -> impl IntoElement + use<> {
     let louder = level.mark.is_some() && level.percent > 100. && !level.dimmed;
     let value: SharedString = format!("{}%", level.percent.round()).into();
-    let (played, colour) = if level.dimmed { (style::dim().opacity(0.55), style::dim()) } else { (style::accent(), style::text()) };
+    let (played, colour) = if level.dimmed { (st.dim.opacity(0.55), st.dim) } else { (st.accent, st.text) };
     let part = level.at.clamp(0., 1.);
-    let bar = div().relative().flex_1().h(px(4.)).rounded(px(2.)).bg(style::track());
+    let bar = div().relative().flex_1().h(px(4.)).rounded(px(2.)).bg(st.track);
     let bar = bar.child(div().absolute().left_0().h_full().w(relative(part)).rounded(px(2.)).bg(played)).children(level.mark.map(|mark| {
-        div().absolute().left(relative(mark)).ml(px(-1.)).top(px(-2.)).w(px(2.)).h(px(8.)).rounded(px(1.)).bg(style::text().opacity(0.45))
+        div().absolute().left(relative(mark)).ml(px(-1.)).top(px(-2.)).w(px(2.)).h(px(8.)).rounded(px(1.)).bg(st.text.opacity(0.45))
     }));
     let small = |colour: Hsla| div().text_size(px(13.)).text_color(colour);
-    pill("level", value.clone())
+    pill("level", value.clone(), st)
         .min_w(px(232.))
         .h(px(if louder { 68. } else { 48. }))
         .child(
@@ -394,11 +396,11 @@ fn level_pill(level: &Level) -> impl IntoElement + use<> {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .child(glyph(level.icon, 22., style::text()))
+                .child(glyph(level.icon, 22., st.text))
                 .child(bar)
                 .child(small(colour).flex_none().min_w(px(26.)).text_right().font_weight(FontWeight::SEMIBOLD).child(value)),
         )
-        .children(louder.then(|| small(style::dim()).mt(px(-6.)).px(px(20.)).text_center().whitespace_nowrap().child(tr("VolumeLouder"))))
+        .children(louder.then(|| small(st.dim).mt(px(-6.)).px(px(20.)).text_center().whitespace_nowrap().child(tr("VolumeLouder"))))
 }
 
 #[cfg(test)]

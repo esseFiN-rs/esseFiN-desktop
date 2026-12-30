@@ -7,7 +7,7 @@ use gpui_kit::*;
 use super::controls::{Controls, TEXT};
 use super::fit::Fit;
 use super::menu::Menu;
-use super::style;
+use super::style::Style;
 use super::tracks::Panel;
 
 /// The least height that is of any use.
@@ -54,7 +54,7 @@ pub(super) fn room(fit: &Fit) -> (f32, f32) {
 }
 
 /// What a menu and the tracks are drawn on. Nothing gets through it.
-pub(super) fn surface(id: &'static str, role: Role, name: SharedString, focus: &FocusHandle) -> ObservedElement<Stateful<Div>> {
+pub(super) fn surface(id: &'static str, role: Role, name: SharedString, focus: &FocusHandle, st: Style) -> ObservedElement<Stateful<Div>> {
     div()
         .id(id)
         .test_support()
@@ -64,10 +64,10 @@ pub(super) fn surface(id: &'static str, role: Role, name: SharedString, focus: &
         .flex()
         .flex_col()
         .min_h_0()
-        .rounded(px(12.))
+        .rounded(px(st.corner))
         .border_1()
-        .border_color(style::line())
-        .bg(style::panel())
+        .border_color(st.line)
+        .bg(st.panel)
         .shadow(vec![BoxShadow { color: black().opacity(0.5), offset: point(px(0.), px(10.)), blur_radius: px(28.), spread_radius: px(0.), inset: false }])
         .text_size(px(15.))
         .line_height(relative(TEXT))

@@ -24,7 +24,7 @@ struct Watching<'a> {
 
 fn watch(cx: &mut TestAppContext) -> Watching<'_> {
     let fake = trial::server();
-    let (session, desk) = (trial::session(&fake), trial::desk());
+    let (session, desk) = (trial::session(&fake), trial::desk(trial::settings()));
     let t = trial::page(cx, move |window, cx| PlayerPage::new(session, desk, window, cx));
     let said = Rc::new(RefCell::new(Vec::new()));
     let (page, heard) = (t.page.clone(), said.clone());
@@ -34,7 +34,9 @@ fn watch(cx: &mut TestAppContext) -> Watching<'_> {
 
 impl Watching<'_> {
     fn film(&mut self, n: u32) -> BaseItemDto {
-        let film = trial::film(&self.fake, n, 60);
+        self.play(trial::film(&self.fake, n, 60))
+    }
+    fn play(&mut self, film: BaseItemDto) -> BaseItemDto {
         let start = Start::from(film.clone());
         self.t.page.update(self.t.cx, |p, _| p.play(start));
         self.until("the film", |s| s.cover.is_none() && s.playing.is_some());
@@ -224,4 +226,38 @@ fn only_subtitles_can_be_dropped() {
     let files = |names: &[&str]| dropped(&names.iter().map(PathBuf::from).collect::<Vec<_>>()).usable;
     assert!(files(&["a.srt"]) && files(&["b.jpg", "a.ass"]));
     assert!(!files(&["b.jpg"]) && !files(&[]));
+}
+
+/// The panel is what everybody gets first; the gear changes it at once, and it stays.
+#[gpui_kit::test]
+fn the_look_is_changed_in_the_gears_menu(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    let material = |w: &mut Watching| w.controls().read_with(w.t.cx, |c, _| c.style.material);
+    assert!(material(&mut w));
+    w.t.cx.update(|window, cx| window.click("settings", cx));
+    w.t.until("the row", |cx| cx.update(|window, _| window.try_find("look").is_some()));
+    w.t.cx.update(|window, cx| window.click("look", cx));
+    w.t.cx.run_until_parked();
+    w.after(500);
+    w.t.cx.update(|window, cx| window.click("look/minimal", cx));
+    w.t.cx.run_until_parked();
+    assert!(!material(&mut w));
+    // The next film has it too.
+    w.ask(Ask::Stop);
+    w.closes();
+    w.film(2);
+    assert!(!material(&mut w));
+    w.ask(Ask::Choose("look/material".into()));
+    assert!(material(&mut w));
+}
+
+#[gpui_kit::test]
+fn the_panel_takes_the_colours_of_the_video(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let plain = w.controls().read_with(w.t.cx, |c, _| c.style);
+    let film = BaseItemDto { backdrop_image_tags: Some(vec!["behind".into()]), ..trial::film(&w.fake, 1, 60) };
+    w.play(film);
+    let controls = w.controls();
+    w.t.until("the colours", |cx| controls.read_with(cx, |c, _| c.style.material && c.style.accent != plain.accent));
 }

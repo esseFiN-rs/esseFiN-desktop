@@ -10,6 +10,7 @@ use std::time::Duration;
 use essefin_engine::jellyfin::route::Route;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::Start;
+use essefin_engine::settings::app::{AppSettings, PlayerControls};
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::{Around, Frame, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
 use essefin_engine::video::user_mpv::forward::Key;
@@ -25,18 +26,26 @@ use super::menu::Row;
 use super::offers::Drop;
 use super::osd::{Ask, Osd, Side};
 use super::shown::{self, Here, PANEL};
+use super::style::Style;
 use super::video::Video;
+use crate::look::material::{self, on_video};
 use crate::look::pictures::{Gallery, Source};
 use crate::words::{TEXTS, tr, tr_with};
 
 /// A click waits this long: it may be the first of two.
 const TWO_CLICKS: Duration = Duration::from_millis(250);
+/// The rows of the gear's menu that are the window's own.
+const LOOK: &str = "look";
+const LOOKS: [(&str, PlayerControls, &str); 2] =
+    [("look/material", PlayerControls::Material, "PlayerControlsMaterial"), ("look/minimal", PlayerControls::Minimal, "PlayerControlsMinimal")];
 /// So many sheets of small pictures are kept.
 const SHEETS: usize = 6;
 
 /// What the program gives the player.
 #[derive(Clone)]
 pub struct Desk {
+    /// The app's own settings: which look the controls have.
+    pub app: AppSettings,
     pub settings: DesktopSettings,
     /// Its own folder: remembered shows, added subtitles, and `mpv/` with the user's own settings.
     pub folder: PathBuf,
@@ -57,6 +66,10 @@ pub enum Said {
 pub struct PlayerPage {
     player: Player,
     controls: Entity<Controls>,
+    app: AppSettings,
+    /// Taken from the picture behind what plays, and the address of that.
+    colour: Option<u32>,
+    behind: Option<String>,
     state: PlayerState,
     position: Position,
     here: Here,
@@ -71,6 +84,7 @@ pub struct PlayerPage {
     told: Around,
     _click: Task<()>,
     _sheet: Task<()>,
+    _colour: Task<()>,
     _following: [Task<()>; 3],
     _subscriptions: Vec<Subscription>,
 }
@@ -164,6 +178,9 @@ impl PlayerPage {
         Self {
             player,
             controls,
+            app: desk.app,
+            colour: None,
+            behind: None,
             state: PlayerState::default(),
             position: Position::default(),
             here: Here { client: Some(client), locale: TEXTS.datetime_locale(), ..Default::default() },
@@ -175,6 +192,7 @@ impl PlayerPage {
             told: Around::default(),
             _click: Task::ready(()),
             _sheet: Task::ready(()),
+            _colour: Task::ready(()),
             _following,
             _subscriptions,
         }
@@ -224,11 +242,54 @@ impl PlayerPage {
         } else if before.open && !self.state.open {
             self.leave_screen(window, cx);
         }
+        self.follow_colour(cx);
         if let Some(why) = self.state.missing.as_ref().filter(|_| before.missing.is_none()) {
             log::error!("nothing can be played: {why}");
         }
         self.show(cx);
         cx.notify();
+    }
+
+    /// Another title, other colours. Those of the one before stay until the new ones are known.
+    fn follow_colour(&mut self, cx: &mut Context<Self>) {
+        let Some(cover) = self.state.cover.clone().filter(|cover| cover.item.is_some()) else { return };
+        if cover.backdrop == self.behind {
+            return;
+        }
+        self.behind = cover.backdrop.clone();
+        let source = self.here.client.clone().zip(self.behind.clone()).map(|(client, url)| Source { client, url, width: self.here.width() });
+        let Some(source) = source else {
+            self.colour = None;
+            return self.dress(cx);
+        };
+        let colour = Gallery::colour(source, cx);
+        self._colour = cx.spawn(async move |this, cx| {
+            let colour = colour.await;
+            _ = this.update(cx, |this, cx| {
+                this.colour = colour;
+                this.dress(cx);
+            });
+        });
+    }
+
+    /// The look that was chosen, and in Material the colours of the video.
+    fn dress(&mut self, cx: &mut Context<Self>) {
+        let style = match self.app.player_controls() {
+            PlayerControls::Minimal => Style::minimal(),
+            PlayerControls::Material => Style::material(&on_video(self.colour.unwrap_or_else(|| material::source(cx)), self.app.color_style())),
+        };
+        self.controls.update(cx, |c, cx| c.dress(style, cx));
+    }
+
+    /// What the gear's menu has beside the rows of the engine, before the keys.
+    fn look_rows(&self, rows: &mut Vec<Row>) {
+        let now = self.app.player_controls();
+        let name = |key: &str| tr(key).to_string();
+        let aside = LOOKS.iter().find(|(_, look, _)| *look == now).map(|(.., key)| name(key)).unwrap_or_default();
+        let own = Row { id: LOOK.into(), name: name("LabelPlayerControls"), aside, icon: "palette", opens: true, ..Default::default() };
+        let looks = LOOKS.map(|(id, look, key)| Row { id: id.into(), name: name(key), chosen: look == now, parent: LOOK.into(), ..Default::default() });
+        let at = rows.iter().position(|r| r.id == "shortcuts").unwrap_or(rows.len());
+        rows.splice(at..at, std::iter::once(own).chain(looks));
     }
 
     fn enter_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -252,6 +313,8 @@ impl PlayerPage {
             self.here.screen = wide;
             self.player.set_screen_width(wide as i32);
         }
+        // It may have been changed in the settings meanwhile.
+        self.dress(cx);
         let focus = self.controls.focus_handle(cx);
         window.focus(&focus, cx);
         self.controls.update(cx, |c, cx| c.activity(cx));
@@ -316,6 +379,8 @@ impl PlayerPage {
             }
             PlayerEvent::Closed { played, last } => cx.emit(Said::Closed { played, last }),
             PlayerEvent::Wants(what) => self.wanted(what, window, cx),
+            // What shows them comes with the panels for subtitles.
+            PlayerEvent::SubtitlesMoved { .. } | PlayerEvent::SubtitlesChanged { .. } => {}
             // The pages hear of it from the server.
             PlayerEvent::Started { .. } | PlayerEvent::Stopped { .. } => {}
         }
@@ -402,16 +467,21 @@ impl PlayerPage {
             Ask::Settings(right) => {
                 let (right, player) = (*right, p.clone());
                 cx.spawn_in(window, async move |this, cx| {
-                    let rows = player.menu(Menu::Settings).await.into_iter().map(row).collect();
+                    let mut rows: Vec<Row> = player.menu(Menu::Settings).await.into_iter().map(row).collect();
                     _ = this.update_in(cx, |this, window, cx| {
+                        this.look_rows(&mut rows);
                         this.controls.update(cx, |c, cx| c.open_menu(tr("Settings"), rows, "settings", right, window, cx));
                     });
                 })
                 .detach();
             }
-            Ask::Choose(id) => match id.strip_prefix(PANEL) {
-                Some(id) => self.chosen(id, window, cx),
-                None => p.choose(id.to_string()),
+            Ask::Choose(id) => match (id.strip_prefix(PANEL), LOOKS.iter().find(|(look, ..)| *look == id.as_ref())) {
+                (Some(id), _) => self.chosen(id, window, cx),
+                (_, Some((_, look, _))) => {
+                    self.app.set_player_controls(*look);
+                    self.dress(cx);
+                }
+                _ => p.choose(id.to_string()),
             },
             Ask::SkipSegment => p.skip_segment(),
             Ask::PlayNext => p.up_next_now(),
@@ -547,6 +617,7 @@ impl PlayerPage {
             mini: self.here.mini,
             touch: false,
             statistics: false,
+            timing: false,
         };
         if now != self.told {
             self.told = now;

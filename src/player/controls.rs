@@ -1,9 +1,10 @@
-//! The controls over a video: what the pointer does on them. How they look is in `minimal`.
+//! The controls over a video: what the pointer does on them. How they look is in `minimal` and
+//! `material`.
 
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -17,6 +18,7 @@ use super::over::{Over, What};
 use super::presence::Presence;
 use super::rail::Rail;
 use super::signs::Signs;
+use super::style::Style;
 
 /// How high a line of text is, beside its size.
 pub(super) const TEXT: f32 = 1.36;
@@ -25,6 +27,7 @@ const TIP: Duration = Duration::from_millis(500);
 
 pub struct Controls {
     pub(super) osd: Osd,
+    pub(super) style: Style,
     /// Which bar is held, and where.
     held: Option<(Rail, f32)>,
     /// Where the pointer is over the seek bar.
@@ -43,6 +46,8 @@ pub struct Controls {
     pub(super) bar: Glide,
     /// The volume slides out of its button.
     pub(super) volume: Glide,
+    /// The played part is a wave while the video runs.
+    pub(super) wave: Glide,
     /// Where buttons end on the right, for the menus that open from them.
     edges: HashMap<&'static str, Rc<Cell<f32>>>,
     /// The menu or panel over them.
@@ -61,6 +66,7 @@ impl Controls {
             above: px(0.),
             room: (0., 0.),
             osd,
+            style: Style::minimal(),
             held: None,
             over_bar: None,
             over: None,
@@ -69,11 +75,20 @@ impl Controls {
             keys_volume: false,
             bar: Glide::new(Duration::from_millis(120)),
             volume: Glide::new(Duration::from_millis(200)),
+            wave: Glide::new(Duration::from_millis(300)),
             edges: ["tracks", "settings"].map(|id| (id, Rc::default())).into(),
             over_all: None,
             signs: Signs::default(),
             offers: Offers::default(),
             _resting: Task::ready(()),
+        }
+    }
+
+    /// Another look, or other colours.
+    pub fn dress(&mut self, style: Style, cx: &mut Context<Self>) {
+        if self.style != style {
+            self.style = style;
+            cx.notify();
         }
     }
 
@@ -99,9 +114,13 @@ impl Controls {
         }
     }
 
+    fn fit(&self) -> Fit {
+        if self.style.material { Fit::with_panel(self.room.0, self.room.1) } else { Fit::new(self.room.0, self.room.1) }
+    }
+
     /// How much of the lower edge is taken, of how much there is: the subtitles stay above it.
     pub fn clearance(&self) -> (f64, f64) {
-        let fit = Fit::new(self.room.0, self.room.1);
+        let fit = self.fit();
         let controls = if self.shown() { fit.height - fit.controls_top() } else { 0. };
         (f64::from(controls.max(self.offers_top(&fit))), f64::from(fit.height))
     }
@@ -128,12 +147,18 @@ impl Controls {
     /// Where it is, and how long or how much is left; and the first alone. While the bar is held: at
     /// that place.
     pub(super) fn time(&self) -> (SharedString, SharedString) {
+        let (position, rest) = self.times();
+        let whole = if rest.is_empty() { position.clone() } else { format!("{position} / {rest}").into() };
+        (whole, position)
+    }
+
+    /// Where it is, and how long or how much is left.
+    pub(super) fn times(&self) -> (SharedString, SharedString) {
         let (osd, held) = (&self.osd, self.held(Rail::Seek).is_some());
         let there = |there: &SharedString, now: &SharedString| if held && !there.is_empty() { there.clone() } else { now.clone() };
         let position = there(&osd.bubble.time, &osd.position);
         let rest = if osd.show_remaining { there(&osd.bubble.remaining, &osd.duration) } else { osd.duration.clone() };
-        let whole = if rest.is_empty() { position.clone() } else { format!("{position} / {rest}").into() };
-        (whole, position)
+        (position, rest)
     }
 
     pub(super) fn hover(&mut self, id: &'static str, over: bool, cx: &mut Context<Self>) {
@@ -228,6 +253,13 @@ impl Controls {
         self.turn(cx);
     }
 
+    /// True: it moves, and somebody sees it.
+    fn follow_wave(&mut self, now: Instant, cx: &App) -> bool {
+        let runs = !self.osd.paused && !self.osd.buffering && self.osd.cover.is_none() && !self.holds();
+        self.wave.turn(runs, now);
+        self.style.material && self.shown() && (self.wave.moves(now) || runs && !cx.reduce_motion())
+    }
+
     fn look(&mut self, at: Option<f32>, cx: &mut Context<Self>) {
         if self.over_bar != at {
             self.over_bar = at;
@@ -255,13 +287,14 @@ impl Render for Controls {
         let (signs, menu) = (self.signs.follow(&self.osd, now), self.has_menu());
         let offers = self.offers.follow(&self.osd, menu, self.shown(), now);
         self.follow_offer(window, cx);
-        if presence || signs || offers || self.bar.moves(now) || self.volume.moves(now) {
+        let waves = self.follow_wave(now, cx);
+        if presence || signs || offers || waves || self.bar.moves(now) || self.volume.moves(now) {
             window.request_animation_frame();
         }
         let view = window.viewport_size();
         self.room = (f32::from(view.width), f32::from(view.height - self.above));
-        let fit = Fit::new(self.room.0, self.room.1);
-        let all = self.minimal(&fit, window, cx);
+        let fit = self.fit();
+        let all = self.all(&fit, window, cx);
         self.surface(fit, all.into_any_element(), cx)
     }
 }

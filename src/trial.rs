@@ -129,14 +129,14 @@ pub fn session(fake: &Fake) -> Arc<Session> {
 }
 
 /// A player that shows and sounds nothing.
-pub fn desk() -> Desk {
+pub fn desk(app: AppSettings) -> Desk {
     let folder = Folder::new();
     std::fs::create_dir_all(folder.0.join("mpv")).unwrap();
     let (here, cache) = (folder.0.clone(), folder.0.join("cache"));
     // It may still write when the test is over; the next run begins with an empty one.
     std::mem::forget(folder);
     let mpv = [("vo", "null"), ("ao", "null")].map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec();
-    Desk { settings: DesktopSettings::in_memory(), folder: here, cache, pictures: None, drawn: false, mpv }
+    Desk { app, settings: DesktopSettings::in_memory(), folder: here, cache, pictures: None, drawn: false, mpv }
 }
 
 /// A film of so many seconds on this server, with two sound tracks and two of subtitles.
@@ -179,6 +179,11 @@ pub fn begun(fake: &Fake, film: BaseItemDto, secs: i64) {
     fake.rule(Rule { path: "/UserItems/Resume".into(), answer, ..Default::default() });
 }
 
+/// Settings that nobody changed yet.
+pub fn settings() -> AppSettings {
+    AppSettings::new(Storage::in_memory())
+}
+
 /// What every page needs from the program: the toolkit, colours and pictures.
 fn set_up(settings: &AppSettings, cx: &mut TestAppContext) -> Folder {
     // The engine works on threads of its own.
@@ -195,7 +200,7 @@ fn set_up(settings: &AppSettings, cx: &mut TestAppContext) -> Folder {
 
 /// One page in a window of its own.
 pub fn page<'a, V: Render>(cx: &'a mut TestAppContext, build: impl FnOnce(&mut Window, &mut Context<V>) -> V) -> Trial<'a, V> {
-    let _pictures = set_up(&AppSettings::new(Storage::in_memory()), cx);
+    let _pictures = set_up(&settings(), cx);
     show(_pictures, cx, build)
 }
 
@@ -217,7 +222,7 @@ pub fn open(storage: Storage, tokens: Arc<dyn TokenStore>, cx: &mut TestAppConte
     let _pictures = set_up(&settings, cx);
     let sign_in = SignIn::with(storage, tokens, device(), options());
     cx.update(|cx| shell::finish_at_the_end(sign_in.clone(), cx));
-    show(_pictures, cx, |window, cx| Shell::new(settings, sign_in, desk(), window, cx))
+    show(_pictures, cx, |window, cx| Shell::new(settings.clone(), sign_in, desk(settings), window, cx))
 }
 
 impl<V> Trial<'_, V> {

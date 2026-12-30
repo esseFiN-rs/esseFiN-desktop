@@ -15,7 +15,7 @@ use super::glide::Glide;
 use super::minimal::width_of;
 use super::osd::{Ask, Osd};
 use super::over::surface;
-use super::style;
+use super::style::Style;
 use crate::look::pictures::{Source, picture};
 use crate::words::tr;
 
@@ -194,9 +194,9 @@ impl Choice {
         width_of(&self.text, TEXT, window) + if self.icon.is_empty() { 36. } else { 62. }
     }
 
-    fn draw(self, focus: FocusHandle, cx: &Context<Controls>) -> impl IntoElement + use<> {
+    fn draw(self, focus: FocusHandle, st: Style, cx: &Context<Controls>) -> impl IntoElement + use<> {
         let main = self.main.is_some();
-        let colour = if main { style::on_accent() } else { style::text() };
+        let colour = if main { st.on_accent } else { st.on_plain };
         let ask = self.ask;
         div()
             .id(self.id)
@@ -212,16 +212,16 @@ impl Choice {
             .flex()
             .items_center()
             .gap(px(8.))
-            .rounded(px(6.))
+            .rounded(px(st.button_corner))
             .overflow_hidden()
             .cursor_pointer()
-            .bg(if main { style::accent() } else { white().opacity(0.12) })
-            .map(|d| if main { d.hover(|d| d.bg(rgb(0xededed))).active(|d| d.bg(rgb(0xdbdbdb))) } else { d.hover(|d| d.bg(white().opacity(0.2))) })
+            .bg(if main { st.accent } else { st.plain })
+            .map(|d| if main { d.hover(|d| d.bg(st.accent_hover)).active(|d| d.bg(st.accent_press)) } else { d.hover(|d| d.bg(st.plain_hover)) })
             .children(self.main.filter(|part| *part > 0.).map(|part| div().absolute().left_0().top_0().h_full().w(relative(part.min(1.))).bg(black().opacity(0.12))))
             .children((!self.icon.is_empty()).then(|| glyph(self.icon, 22., colour)))
             .child(div().min_w_0().truncate().text_size(px(TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(colour).child(self.text))
             .track_focus(&focus)
-            .focus_visible(|d| d.border_2().border_color(if main { style::on_accent() } else { style::accent() }))
+            .focus_visible(|d| d.border_2().border_color(if main { st.on_accent } else { st.accent }))
             // The keys stay where they are.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -257,8 +257,9 @@ impl Controls {
 
     /// The video is darker behind a countdown.
     pub(super) fn offers_dim(&self, now: Instant) -> Option<AnyElement> {
+        let st = self.style;
         let dark = 0.32 * self.offers.dims.at(now);
-        (dark > 0.).then(|| div().absolute().size_full().bg(style::ground().opacity(dark)).into_any_element())
+        (dark > 0.).then(|| div().absolute().size_full().bg(st.ground.opacity(dark)).into_any_element())
     }
 
     /// What stands over the controls: a note in the middle, and at the right the skip button or the
@@ -319,7 +320,7 @@ impl Controls {
 
     fn choice(&self, choice: Choice, cx: &Context<Self>) -> impl IntoElement + use<> {
         let id = if matches!(choice.id, "play-next" | "undo-stop") { OFFER } else { choice.id };
-        choice.draw(self.handle(id, cx), cx)
+        choice.draw(self.handle(id, cx), self.style, cx)
     }
 
     /// What is offered takes the keys from the picture, so that Enter does it, and gives them back.
@@ -341,6 +342,7 @@ impl Controls {
     }
 
     fn skip_button(&self, fit: &Fit, window: &Window, cx: &Context<Self>) -> (AnyElement, f32) {
+        let st = self.style;
         let (offers, s, now) = (&self.offers, fit.s, cx.background_executor().now());
         let text = offers.skip.text.clone();
         let words = width_of(&text, TEXT * s, window);
@@ -357,18 +359,18 @@ impl Controls {
             .flex()
             .items_center()
             .gap(px(10. * s))
-            .rounded(px(4.))
+            .rounded(px(st.offer_corner * if st.material { s } else { 1. }))
             .overflow_hidden()
-            .bg(style::ground().opacity(0.62))
+            .bg(st.offer)
             .border_1()
-            .border_color(white().opacity(0.7));
+            .border_color(st.offer_line);
         let label = div().whitespace_nowrap().text_size(px(TEXT * s)).font_weight(FontWeight::SEMIBOLD).child(text);
         if offers.done {
             let button = button.role(Role::Status).child(label).occlude().on_click(|_, _, cx| cx.stop_propagation());
             return (button.into_any_element(), words + 40. * s);
         }
         let filled = offers.filled(now);
-        let dark = |d: StyleRefinement| d.text_color(style::ground());
+        let dark = |d: StyleRefinement| d.text_color(st.ground);
         let button = button
             .role(Role::Button)
             .when_some(filled, |d, part| {
@@ -376,11 +378,11 @@ impl Controls {
                     .child(div().absolute().left_0().top_0().h_full().w(relative(part)).bg(white().opacity(0.12)).group_hover("skip", |d| d.opacity(0.)))
             })
             // Turned round under the pointer.
-            .hover(|d| d.bg(style::text()).border_color(style::text()))
+            .hover(|d| d.bg(st.text).border_color(st.text))
             .child(label.group_hover("skip", dark))
             .child(div().group_hover("skip", dark).child(glyph_like_text("skip_next", 22. * s)))
             .track_focus(&self.handle(OFFER, cx))
-            .focus_visible(|d| d.border_2().border_color(style::accent()))
+            .focus_visible(|d| d.border_2().border_color(st.accent))
             .cursor_pointer()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -393,6 +395,7 @@ impl Controls {
 
     /// The card, how wide it is, and how high at least.
     fn next_card(&self, fit: &Fit, window: &Window, cx: &Context<Self>) -> (AnyElement, f32, f32) {
+        let st = self.style;
         let next = &self.offers.next;
         let count = self.offers.counted(cx.background_executor().now());
         let width = (fit.width - 2. * fit.gutter).min(440.);
@@ -420,9 +423,9 @@ impl Controls {
                 .flex_col()
                 .gap(px(4.))
                 .pb(px(8.))
-                .child(line(&next.heading, SMALL, style::dim()).id("next-heading").test_support().font_weight(FontWeight::SEMIBOLD).truncate())
-                .child(line(&title, TEXT, style::text()).font_weight(FontWeight::SEMIBOLD).map(|d| if low { d.truncate() } else { d.line_clamp(2).text_ellipsis() }))
-                .when(!next.info.is_empty() && !next.stopping && !low, |d| d.child(line(&next.info, SMALL, style::dim()).truncate()))
+                .child(line(&next.heading, SMALL, st.dim).id("next-heading").test_support().font_weight(FontWeight::SEMIBOLD).truncate())
+                .child(line(&title, TEXT, st.text).font_weight(FontWeight::SEMIBOLD).map(|d| if low { d.truncate() } else { d.line_clamp(2).text_ellipsis() }))
+                .when(!next.info.is_empty() && !next.stopping && !low, |d| d.child(line(&next.info, SMALL, st.dim).truncate()))
         });
         let preview = (!narrow).then(|| {
             div()
@@ -437,7 +440,7 @@ impl Controls {
                 .h(px(94.5))
                 .rounded(px(6.))
                 .overflow_hidden()
-                .bg(style::spot())
+                .bg(st.spot)
                 .cursor_pointer()
                 .child(picture(next.picture.clone(), None).corners(px(6.)))
                 .child(
@@ -446,12 +449,12 @@ impl Controls {
                         .size_full()
                         .rounded(px(6.))
                         .border_1()
-                        .border_color(style::line())
+                        .border_color(st.line)
                         .flex()
                         .items_center()
                         .justify_center()
                         .child(div().absolute().size_full().rounded(px(6.)).bg(black().opacity(0.35)).opacity(0.).group_hover("next-picture", |d| d.opacity(1.)))
-                        .child(div().relative().opacity(0.).group_hover("next-picture", |d| d.opacity(1.)).child(glyph("play_arrow", 40., style::text()))),
+                        .child(div().relative().opacity(0.).group_hover("next-picture", |d| d.opacity(1.)).child(glyph("play_arrow", 40., st.text))),
                 )
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(cx.listener(|_, _, _, cx| {
@@ -470,10 +473,10 @@ impl Controls {
             .flex()
             .items_center()
             .gap(px(14.))
-            .rounded(px(12.))
+            .rounded(px(st.corner))
             .border_1()
-            .border_color(style::line())
-            .bg(style::panel())
+            .border_color(st.line)
+            .bg(st.panel)
             .shadow(vec![BoxShadow { color: black().opacity(0.5), offset: point(px(0.), px(10.)), blur_radius: px(28.), spread_radius: px(0.), inset: false }])
             .occlude()
             .on_click(cx.listener(|_, _, _, cx| {
@@ -487,6 +490,7 @@ impl Controls {
 
     /// The line, and how wide it is.
     fn note_line(&self, note: &Note, fit: &Fit, window: &Window, cx: &Context<Self>) -> (AnyElement, f32) {
+        let st = self.style;
         let button = (!note.button.is_empty()).then(|| Choice::plain("note-button", note.button.clone(), Ask::NoteChosen));
         let most = fit.width - 2. * fit.gutter;
         let width = (width_of(&note.text, TEXT, window) + button.as_ref().map_or(36., |b| b.width(window) + 38.)).min(most);
@@ -502,9 +506,9 @@ impl Controls {
             .flex()
             .items_center()
             .gap(px(14.))
-            .rounded(px(12.))
-            .bg(style::pill())
-            .shadow(vec![BoxShadow { color: style::shadow(), offset: point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false }])
+            .rounded(px(st.corner))
+            .bg(st.pill)
+            .shadow(vec![BoxShadow { color: st.shadow, offset: point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false }])
             // A click beside the button is not meant for the video.
             .occlude()
             .on_click(cx.listener(|_, _, _, cx| {
@@ -518,6 +522,7 @@ impl Controls {
 
     /// The question lies over everything, and nothing gets through to what is under it.
     pub(super) fn question(&self, fit: &Fit, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let st = self.style;
         let (question, (_, focus, _)) = (self.osd.question.as_ref()?, self.offers.asks.as_ref()?);
         let id = question.id;
         let small = fit.height < 340. || fit.width < 400.;
@@ -531,12 +536,12 @@ impl Controls {
             .flex_col()
             .gap(px(8.))
             .when(!question.title.is_empty(), |d| d.child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(question.title.clone())))
-            .child(div().text_color(style::dim()).child(question.text.clone()));
+            .child(div().text_color(st.dim).child(question.text.clone()));
         let yes = Choice { id: "answer-yes", icon: "", text: question.yes.clone(), main: Some(0.), ask: Ask::Answer(id, true) };
         let no = (!question.no.is_empty()).then(|| Choice::plain("answer-no", question.no.clone(), Ask::Answer(id, false)));
         let name = if question.title.is_empty() { question.text.clone() } else { question.title.clone() };
         let own = focus.clone();
-        let card = surface("question", Role::Dialog, name, focus)
+        let card = surface("question", Role::Dialog, name, focus, st)
             .w(px((fit.width - 16.).min(420.)))
             .max_h(px(fit.height - 16.))
             .p(px(pad))
@@ -558,7 +563,7 @@ impl Controls {
                 .id("under-question")
                 .absolute()
                 .size_full()
-                .bg(style::ground().opacity(0.45))
+                .bg(st.ground.opacity(0.45))
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .on_click(|_, _, cx| cx.stop_propagation())
@@ -571,8 +576,9 @@ impl Controls {
 
     /// While a file hangs over the window.
     pub(super) fn drop_frame(&self, fit: &Fit) -> Option<impl IntoElement + use<>> {
+        let st = self.style;
         let drop = self.osd.drop.as_ref()?;
-        let colour = if drop.usable { style::text() } else { style::dim() };
+        let colour = if drop.usable { st.text } else { st.dim };
         Some(
             div()
                 .id("drop")
@@ -581,11 +587,11 @@ impl Controls {
                 .aria_label(drop.text.clone())
                 .absolute()
                 .size_full()
-                .bg(style::ground().opacity(0.5))
+                .bg(st.ground.opacity(0.5))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(div().absolute().top(px(16.)).left(px(16.)).right(px(16.)).bottom(px(16.)).rounded(px(12.)).border_2().border_color(colour))
+                .child(div().absolute().top(px(16.)).left(px(16.)).right(px(16.)).bottom(px(16.)).rounded(px(st.corner)).border_2().border_color(colour))
                 .child(
                     div()
                         .id("drop-text")
@@ -593,8 +599,8 @@ impl Controls {
                         .max_w(px(fit.width - 64.))
                         .px(px(20.))
                         .py(px(12.))
-                        .rounded(px(12.))
-                        .bg(style::pill())
+                        .rounded(px(st.corner))
+                        .bg(st.pill)
                         .text_center()
                         .text_size(px(18.))
                         .font_weight(FontWeight::SEMIBOLD)
