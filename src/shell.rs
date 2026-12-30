@@ -9,6 +9,7 @@ use essefin_engine::jellyfin::images::{library_icon, user_image_url};
 use essefin_engine::jellyfin::route::{Route, route_for_item};
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::sign_in::{SignIn, SignInState};
+use essefin_engine::jellyfin::start::Start;
 use essefin_engine::settings::app::AppSettings;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -28,6 +29,7 @@ use crate::pages::home::{HomePage, Said};
 use crate::pages::servers::{List, Servers};
 use crate::pages::settings::SettingsPage;
 use crate::pages::sign_in::{Desk, Login, cannot_connect};
+use crate::player::{self, Desk as PlayerDesk, PlayerPage};
 use crate::places::{FAVOURITES, HOME, Places, SETTINGS};
 use crate::words::tr;
 
@@ -49,6 +51,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", GoBack, Some("Shell && !Input")),
         KeyBinding::new("alt-left", GoBack, Some("Shell")),
         KeyBinding::new("f11", ToggleFullscreen, Some("Shell")),
+        // Over a video the other two are the player's own.
+        KeyBinding::new("alt-left", GoBack, Some("Watching")),
     ]);
     crate::player::bind_keys(cx);
 }
@@ -57,7 +61,8 @@ pub fn bind_keys(cx: &mut App) {
 /// last. The windows are closed by then.
 pub fn finish_at_the_end(sign_in: SignIn, cx: &mut App) {
     // (Here and not in the future: that one is not waited for this long.)
-    cx.on_app_quit(move |_| {
+    cx.on_app_quit(move |cx| {
+        player::finish(cx);
         if !sign_in.finish(LAST_WORDS) {
             log::warn!("the keychain or the server did not answer before the end");
         }
@@ -85,6 +90,9 @@ pub struct Shell {
     source: Option<u32>,
     search: Entity<InputState>,
     settings_page: Entity<SettingsPage>,
+    /// What the player of a session needs, and that player while somebody is signed in.
+    desk: PlayerDesk,
+    player: Option<Entity<PlayerPage>>,
     focus: FocusHandle,
     momentum: Momentum,
     _following: Task<()>,
@@ -92,7 +100,7 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(settings: AppSettings, sign_in: SignIn, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(settings: AppSettings, sign_in: SignIn, desk: PlayerDesk, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Gallery::until_closed(cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -131,6 +139,8 @@ impl Shell {
             source: None,
             search,
             settings_page,
+            desk,
+            player: None,
             focus,
             momentum,
             _following,
@@ -179,12 +189,26 @@ impl Shell {
             (SignInState::CannotConnect { server, kind }, _) => Stage::CannotConnect(Box::new(server), kind),
             (SignInState::SignedIn(session), _) => {
                 self.places = Places::default();
+                self.no_player(window, cx);
+                let (played, desk) = (session.clone(), self.desk.clone());
+                let player = cx.new(|cx| PlayerPage::new(played, desk, window, cx));
+                cx.observe_in(&player, window, |this, player, window, cx| {
+                    let title = player.read(cx).title().unwrap_or_else(|| crate::NAME.into());
+                    window.set_window_title(&title);
+                    // The keys go back to the page.
+                    if !player.read(cx).open() && window.focused(cx).is_none_or(|f| player.focus_handle(cx).contains(&f, window)) {
+                        this.focus.focus(window, cx);
+                    }
+                    cx.notify();
+                })
+                .detach();
+                self.player = Some(player);
                 let home = cx.new(|cx| HomePage::new(session.clone(), window, cx));
                 // The rail has the libraries that home finds.
                 cx.observe(&home, |_, _, cx| cx.notify()).detach();
                 cx.subscribe_in(&home, window, |this, _, said: &Said, window, cx| match said {
                     Said::Open(route) => this.open(route.as_ref().clone(), window, cx),
-                    Said::Play => window.push_notification(tr("MessageNotBuiltYet"), cx),
+                    Said::Play(start) => this.play(start.as_ref().clone(), cx),
                     Said::Colour(colour) => this.colour(*colour, window, cx),
                 })
                 .detach();
@@ -193,9 +217,23 @@ impl Shell {
         };
         if !matches!(stage, Stage::SignedIn(..)) {
             self.colour(None, window, cx);
+            self.no_player(window, cx);
         }
         self.stage = stage;
         self.shown_afresh(cx);
+    }
+
+    /// Whoever was signed in is not any more.
+    fn no_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(player) = self.player.take() {
+            player.update(cx, |player, cx| player.end(window, cx));
+        }
+    }
+
+    fn play(&mut self, start: Start, cx: &mut Context<Self>) {
+        if let Some(player) = &self.player {
+            player.read(cx).play(start);
+        }
     }
 
     /// The colours everything is in; none: the usual ones.
@@ -225,6 +263,33 @@ impl Shell {
         if self.places.go(to) {
             self.shown_afresh(cx);
         }
+    }
+
+    /// The player, when it has the window.
+    fn watching(&self, cx: &App) -> Option<Entity<PlayerPage>> {
+        self.player.clone().filter(|player| player.read(cx).open())
+    }
+
+    /// The window while a video is in it: a bar as every window has it, and the video.
+    fn stage_of_the_video(&self, player: Entity<PlayerPage>, p: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
+        let above = if window.is_fullscreen() { px(0.) } else { px(TITLE_BAR) };
+        let title = player.read(cx).title();
+        player.update(cx, |player, cx| player.set_above(above, cx));
+        let bar = (above > px(0.)).then(|| {
+            let name = div().min_w_0().truncate().text_color(p.on_surface_variant).children(title);
+            TitleBar::new().h(px(TITLE_BAR)).child(h_flex().flex_1().min_w_0().gap_2().child(logo(px(26.), p)).child(name))
+        });
+        v_flex()
+            .key_context("Watching")
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| {
+                if let Some(player) = &this.player {
+                    player.update(cx, |player, cx| player.back(false, window, cx));
+                }
+            }))
+            .size_full()
+            .bg(black())
+            .children(bar)
+            .child(div().flex_1().min_h_0().w_full().child(player))
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
@@ -486,6 +551,9 @@ impl Render for Shell {
         }
         Gallery::redrawn(cx);
         let p = cx.m3();
+        if let Some(player) = self.watching(cx) {
+            return self.stage_of_the_video(player, p, window, cx).into_any_element();
+        }
         let inside = matches!(self.stage, Stage::SignedIn(..));
         // Shortcuts need focus somewhere inside the window.
         if window.focused(cx).is_none() {
@@ -521,6 +589,7 @@ impl Render for Shell {
                         .child(corner_cover(true, PANEL_CORNER, p.surface_container)),
                 ),
             )
+            .into_any_element()
     }
 }
 
@@ -655,5 +724,27 @@ mod tests {
         assert_eq!(fitting(600., 9), 4);
         assert_eq!(fitting(600., 5), 5);
         assert_eq!(fitting(100., 5), 0);
+    }
+
+    /// A film starts from the home page, has the window to itself, and leads back to it.
+    #[gpui_kit::test]
+    fn play_on_the_home_page_plays(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        trial::begun(&fake, trial::film(&fake, 1, 60), 10);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("the large button", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
+        t.cx.update(|window, cx| window.click("banner-play", cx));
+        t.until("the player", |cx| cx.update(|window, _| window.try_find("play").is_some() && window.try_find("banner-play").is_none()));
+        // The controls are under the title bar, not behind it.
+        let top = t.cx.update(|window, _| window.find("go-back").bounds().top());
+        assert!(top >= gpui_kit::px(super::TITLE_BAR), "{top:?}");
+        t.cx.simulate_keystrokes("escape");
+        t.until("home", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
+        // And its keys work again.
+        t.cx.update(|window, cx| window.click("settings", cx));
+        t.cx.simulate_keystrokes("escape");
+        t.until("home once more", |cx| shell.read_with(cx, |shell, _| *shell.places.now() == crate::places::HOME));
     }
 }

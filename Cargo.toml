@@ -13,6 +13,7 @@ anyhow = "1"
 chrono = "0.4"
 dirs = "6"
 env_logger = "0.11"
+futures-channel = "0.3"
 # Jellyfin and playback, with no window.
 essefin-engine = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "85c2488070f65fe85838e4d4533882bc89809cd8" }
 # GPUI Kit = GPUI + gpui-base + gpui-component + Lucide icons, re-exported as one
@@ -23,6 +24,11 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 log = "0.4"
 material-colors = { version = "0.5", features = ["quantize"] }
 serde_json = "1"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+# OpenGL for the video, found when the program runs.
+libloading = "0.8"
+raw-window-handle = "0.6"
 
 [dev-dependencies]
 # The pretend Jellyfin server of the engine's own tests.

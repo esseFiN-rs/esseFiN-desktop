@@ -1,0 +1,591 @@
+//! The player in the window: the video, the controls over it, and what they ask of the engine.
+
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use essefin_engine::jellyfin::route::Route;
+use essefin_engine::jellyfin::session::Session;
+use essefin_engine::jellyfin::start::Start;
+use essefin_engine::settings::desktop::DesktopSettings;
+use essefin_engine::video::player::{Around, Frame, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
+use essefin_engine::video::user_mpv::forward::Key;
+use essefin_engine::video::user_mpv::keys::{KeyMods, Mouse};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::controls::Controls;
+use super::menu::Row;
+use super::offers::Drop;
+use super::osd::{Ask, Osd, Side};
+use super::shown::{self, Here, PANEL};
+use super::video::Video;
+use crate::look::pictures::{Gallery, Source};
+use crate::words::{TEXTS, tr, tr_with};
+
+/// A click waits this long: it may be the first of two.
+const TWO_CLICKS: Duration = Duration::from_millis(250);
+/// So many sheets of small pictures are kept.
+const SHEETS: usize = 6;
+
+/// What the program gives the player.
+#[derive(Clone)]
+pub struct Desk {
+    pub settings: DesktopSettings,
+    /// Its own folder: remembered shows, added subtitles, and `mpv/` with the user's own settings.
+    pub folder: PathBuf,
+    pub cache: PathBuf,
+    /// Where the pictures of the user are.
+    pub pictures: Option<PathBuf>,
+    /// The window shows the video. Otherwise mpv does what `mpv` says.
+    pub drawn: bool,
+    pub mpv: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Said {
+    /// The video is over, or somebody left it. It showed these items, the last one on this page.
+    Closed { played: Vec<String>, last: Option<Route> },
+}
+
+pub struct PlayerPage {
+    player: Player,
+    controls: Entity<Controls>,
+    state: PlayerState,
+    position: Position,
+    here: Here,
+    /// Small pictures for the seek bar, the latest last.
+    sheets: Vec<(String, Arc<RenderImage>)>,
+    drawn: bool,
+    video: Option<Video>,
+    /// The window was not full before.
+    entered: bool,
+    /// It was Backspace that asked to go back.
+    backspace: bool,
+    told: Around,
+    _click: Task<()>,
+    _sheet: Task<()>,
+    _following: [Task<()>; 3],
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<Said> for PlayerPage {}
+
+fn mods(m: &Modifiers) -> KeyMods {
+    KeyMods { shift: m.shift, ctrl: m.control, alt: m.alt, meta: m.platform }
+}
+
+/// What the key types; for the others, and for shortcuts, its name.
+fn name(key: &Keystroke) -> &str {
+    let typed = key.key_char.as_deref().filter(|c| c.chars().count() == 1 && !c.chars().any(char::is_control));
+    typed.filter(|_| !(key.modifiers.control || key.modifiers.alt || key.modifiers.platform)).unwrap_or(&key.key)
+}
+
+/// What the frame says while these files hang over the window.
+pub(super) fn dropped<P: AsRef<Path>>(files: &[P]) -> Drop {
+    let usable = files.iter().any(|f| takes(f.as_ref()));
+    Drop { text: tr(if usable { "SubDrop" } else { "SubDropBad" }), usable }
+}
+
+fn takes(file: &Path) -> bool {
+    file.file_name().is_some_and(|name| Player::takes_subtitles(&name.to_string_lossy()))
+}
+
+fn row(r: essefin_engine::video::player::Row) -> Row {
+    let essefin_engine::video::player::Row { id, name, aside, icon, chosen, disabled, parent, opens } = r;
+    Row { id, name, aside, icon, chosen, disabled, parent, opens }
+}
+
+impl PlayerPage {
+    pub fn new(session: Arc<Session>, desk: Desk, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let client = session.client.clone();
+        let options = Options {
+            settings: desk.settings,
+            folder: desk.folder,
+            cache: desk.cache,
+            pictures: desk.pictures,
+            texts: &TEXTS,
+            drawn: desk.drawn,
+            display: None,
+            name: crate::NAME.into(),
+            mpv: desk.mpv,
+        };
+        let player = Player::new(session, options);
+        let controls = cx.new(|cx| Controls::new(Osd::default(), cx));
+        let (mut state, mut position, mut events) = (player.watch(), player.position(), player.events());
+        let _following = [
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    let now = state.borrow_and_update().clone();
+                    if this.update_in(cx, |this, window, cx| this.follow(now, window, cx)).is_err() || state.changed().await.is_err() {
+                        break;
+                    }
+                }
+            }),
+            cx.spawn(async move |this, cx| {
+                while position.changed().await.is_ok() {
+                    let now = position.borrow_and_update().clone();
+                    if this.update(cx, |this, cx| this.moved(now, cx)).is_err() {
+                        break;
+                    }
+                }
+            }),
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    // (Some may be missed when the window hangs; then there are newer ones.)
+                    let Ok(event) = events.recv().await else {
+                        if events.is_closed() { break } else { continue }
+                    };
+                    if this.update_in(cx, |this, window, cx| this.heard(event, window, cx)).is_err() {
+                        break;
+                    }
+                }
+            }),
+        ];
+        let _subscriptions = vec![
+            cx.subscribe_in(&controls, window, |this, _, ask: &Ask, window, cx| this.asked(ask, window, cx)),
+            cx.observe_in(&controls, window, |this, _, window, cx| this.tell_around(window, cx)),
+            cx.observe_window_activation(window, |this, window, _| {
+                if !window.is_window_active() {
+                    this.player.release_keys();
+                }
+            }),
+            cx.on_release(|this, cx| {
+                this.sheets.drain(..).for_each(|(_, sheet)| cx.drop_image(sheet, None));
+                super::ends::close(this.player.clone(), cx);
+            }),
+        ];
+        Self {
+            player,
+            controls,
+            state: PlayerState::default(),
+            position: Position::default(),
+            here: Here { client: Some(client), locale: TEXTS.datetime_locale(), ..Default::default() },
+            sheets: Vec::new(),
+            drawn: desk.drawn,
+            video: None,
+            entered: false,
+            backspace: false,
+            told: Around::default(),
+            _click: Task::ready(()),
+            _sheet: Task::ready(()),
+            _following,
+            _subscriptions,
+        }
+    }
+
+    pub fn play(&self, start: Start) {
+        let Start { items, index, at, resume, shuffle, source, audio, subtitle } = start;
+        self.player.play(items, PlayOptions {
+            start_index: index,
+            start_ticks: at,
+            resume,
+            shuffle,
+            media_source_id: source,
+            audio_stream_index: audio,
+            subtitle_stream_index: subtitle,
+            ..Default::default()
+        });
+    }
+
+    /// It belongs on the screen.
+    pub fn open(&self) -> bool {
+        self.state.open
+    }
+
+    /// What plays, for the title of the window.
+    pub fn title(&self) -> Option<SharedString> {
+        let playing = self.state.playing.as_ref().filter(|_| self.state.open)?;
+        (!playing.title.is_empty()).then(|| playing.title.clone().into())
+    }
+
+    /// So much of the window is above it.
+    pub fn set_above(&mut self, above: Pixels, cx: &mut Context<Self>) {
+        self.controls.update(cx, |c, cx| c.set_above(above, cx));
+    }
+
+    /// The window goes on without it.
+    pub fn end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_screen(window, cx);
+    }
+
+    // ------------------------------------------------------------------ what the engine says
+
+    fn follow(&mut self, state: PlayerState, window: &mut Window, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.state, state);
+        if self.state.open && !before.open {
+            self.enter_screen(window, cx);
+        } else if before.open && !self.state.open {
+            self.leave_screen(window, cx);
+        }
+        if let Some(why) = self.state.missing.as_ref().filter(|_| before.missing.is_none()) {
+            log::error!("nothing can be played: {why}");
+        }
+        self.show(cx);
+        cx.notify();
+    }
+
+    fn enter_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drawn && self.video.is_none() {
+            let failed = cx.weak_entity();
+            match Video::new(&self.player, window) {
+                Ok((video, problem)) => {
+                    self.video = Some(video);
+                    cx.spawn_in(window, async move |_, cx| {
+                        if let Ok(why) = problem.await {
+                            _ = failed.update_in(cx, |_, window, cx| Self::no_picture(&why, window, cx));
+                        }
+                    })
+                    .detach();
+                }
+                Err(e) => Self::no_picture(&format!("{e:#}"), window, cx),
+            }
+        }
+        if let Some(display) = window.display(cx) {
+            let wide = f64::from(f32::from(display.bounds().size.width) * window.scale_factor());
+            self.here.screen = wide;
+            self.player.set_screen_width(wide as i32);
+        }
+        let focus = self.controls.focus_handle(cx);
+        window.focus(&focus, cx);
+        self.controls.update(cx, |c, cx| c.activity(cx));
+    }
+
+    /// The sound goes on without it.
+    fn no_picture(why: &str, window: &mut Window, cx: &mut Context<Self>) {
+        log::error!("the video cannot be shown: {why}");
+        window.push_notification(Notification::error(tr("PlaybackError.PLAYER_ERROR")), cx);
+    }
+
+    fn leave_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(video) = self.video.take() {
+            video.end(window, cx);
+        }
+        if std::mem::take(&mut self.entered) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        self._click = Task::ready(());
+        self.controls.update(cx, |c, cx| if c.has_menu() { c.close_menu(window, cx) });
+        self.player.release_keys();
+    }
+
+    /// The time runs. While nobody sees the controls nothing is drawn for that.
+    fn moved(&mut self, position: Position, cx: &mut Context<Self>) {
+        self.position = position;
+        let osd = shown::osd(&self.state, &self.position, &self.here);
+        self.controls.update(cx, |c, cx| if c.shown() { c.show(osd, cx) } else { c.keep(osd) });
+    }
+
+    fn show(&mut self, cx: &mut Context<Self>) {
+        let osd = shown::osd(&self.state, &self.position, &self.here);
+        self.controls.update(cx, |c, cx| c.show(osd, cx));
+    }
+
+    fn heard(&mut self, event: PlayerEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mut say = |text: String| window.push_notification(Notification::info(text), cx);
+        match event {
+            PlayerEvent::Flash { icon, text, for_time } => self.controls.update(cx, |c, cx| c.flash(icon, text.into(), for_time, cx)),
+            PlayerEvent::Level(level) => self.controls.update(cx, |c, cx| c.level(shown::loudness(level), cx)),
+            PlayerEvent::Skipped { back, secs, for_time } => {
+                let side = if back { Side::Back } else { Side::Forward };
+                let text = if secs == 1 { tr("ValueOneSecond") } else { tr_with("ValueSeconds", &[&secs.to_string()]) };
+                self.controls.update(cx, |c, cx| c.skipped(side, text, for_time, cx));
+            }
+            PlayerEvent::Say(text) | PlayerEvent::FrameSaved { text, .. } => say(text),
+            PlayerEvent::Failed(text) => window.push_notification(Notification::error(text), cx),
+            PlayerEvent::FrameCopied { text, frame } => {
+                say(text);
+                self.copy(frame, cx);
+            }
+            PlayerEvent::Forgotten { text, undo, .. } => {
+                let player = self.player.clone();
+                let note = Notification::info(text).action(move |_, _, cx| {
+                    let player = player.clone();
+                    Button::new("undo").label(undo.clone()).on_click(cx.listener(move |note, _, window, cx| {
+                        player.remember_show_again();
+                        note.dismiss(window, cx);
+                    }))
+                });
+                window.push_notification(note, cx);
+            }
+            PlayerEvent::Closed { played, last } => cx.emit(Said::Closed { played, last }),
+            PlayerEvent::Wants(what) => self.wanted(what, window, cx),
+            // The pages hear of it from the server.
+            PlayerEvent::Started { .. } | PlayerEvent::Stopped { .. } => {}
+        }
+    }
+
+    fn copy(&self, frame: Frame, cx: &mut Context<Self>) {
+        let png = cx.background_spawn(async move {
+            match frame {
+                Frame::File(file) => std::fs::read(file).ok(),
+                Frame::Pixels { width, height, rgba } => {
+                    let pixels = image::RgbaImage::from_raw(width, height, rgba.to_vec())?;
+                    let mut png = std::io::Cursor::new(Vec::new());
+                    pixels.write_to(&mut png, image::ImageFormat::Png).ok()?;
+                    Some(png.into_inner())
+                }
+            }
+        });
+        cx.spawn(async move |_, cx| {
+            if let Some(png) = png.await {
+                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png))));
+            }
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------------ what keys and rows want
+
+    fn wanted(&mut self, what: Wants, window: &mut Window, cx: &mut Context<Self>) {
+        match what {
+            Wants::Back => {
+                let whole = std::mem::take(&mut self.backspace);
+                self.back(whole, window, cx);
+            }
+            Wants::Controls => self.controls.update(cx, |c, cx| c.activity(cx)),
+            Wants::Fullscreen => self.fullscreen(window, cx),
+            Wants::Browser(address) => cx.open_url(&address),
+            Wants::Folder(folder) => cx.open_with_system(&folder),
+            Wants::Shortcuts
+            | Wants::LockTouch
+            | Wants::MiniPlayer
+            | Wants::FindSubtitles
+            | Wants::Statistics
+            | Wants::StatisticsSize
+            | Wants::StatisticsPage(_) => window.push_notification(tr("MessageNotBuiltYet"), cx),
+        }
+    }
+
+    /// One step: what is open closes, then full screen, then the player. `whole`: not full screen.
+    pub fn back(&mut self, whole: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.controls.update(cx, |c, cx| c.step_back(window, cx)) {
+            return;
+        }
+        if !whole && self.entered && window.is_fullscreen() {
+            return self.fullscreen(window, cx);
+        }
+        self.player.leave();
+    }
+
+    fn fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.entered = !window.is_fullscreen();
+        window.toggle_fullscreen();
+        cx.notify();
+    }
+
+    fn asked(&mut self, ask: &Ask, window: &mut Window, cx: &mut Context<Self>) {
+        let p = &self.player;
+        match ask {
+            Ask::PlayPause => p.play_pause(false),
+            Ask::Stop => p.leave(),
+            Ask::SeekTo(at) => p.seek_part(f64::from(*at)),
+            Ask::Skip(side) => p.skip(if *side == Side::Back { -1 } else { 1 }),
+            Ask::Previous => p.previous_track(),
+            Ask::Next => p.next_track(),
+            Ask::ToggleMute => p.toggle_mute(),
+            Ask::Volume(at) => p.set_volume_slider(*at),
+            Ask::Louder(up) => p.turn_volume(*up),
+            Ask::ToggleRemaining => p.toggle_remaining(),
+            Ask::ToggleFavourite => p.toggle_favorite(),
+            Ask::ToggleSubtitles => p.press(essefin_engine::video::player::keys::PlayerKey::Subtitles, false),
+            Ask::Tracks(right) => {
+                let right = *right;
+                self.controls.update(cx, |c, cx| c.open_tracks(right, window, cx));
+            }
+            Ask::Settings(right) => {
+                let (right, player) = (*right, p.clone());
+                cx.spawn_in(window, async move |this, cx| {
+                    let rows = player.menu(Menu::Settings).await.into_iter().map(row).collect();
+                    _ = this.update_in(cx, |this, window, cx| {
+                        this.controls.update(cx, |c, cx| c.open_menu(tr("Settings"), rows, "settings", right, window, cx));
+                    });
+                })
+                .detach();
+            }
+            Ask::Choose(id) => match id.strip_prefix(PANEL) {
+                Some(id) => self.chosen(id, window, cx),
+                None => p.choose(id.to_string()),
+            },
+            Ask::SkipSegment => p.skip_segment(),
+            Ask::PlayNext => p.up_next_now(),
+            Ask::HideNext => p.hide_up_next(),
+            Ask::StopAfter => p.stop_after_this(true),
+            Ask::UndoStop => p.stop_after_this(false),
+            Ask::NoteChosen => p.sleep_not_yet(),
+            Ask::Answer(id, yes) => p.answer(*id, *yes),
+            Ask::Reset => p.reset(),
+            Ask::Mini => self.wanted(Wants::MiniPlayer, window, cx),
+            Ask::Fullscreen => self.fullscreen(window, cx),
+            Ask::Look(at) => self.look(*at, cx),
+            Ask::Mouse { button, double, keys } => self.mouse(*button, *double, keys, window, cx),
+            Ask::Wheel { x, y, steps, keys } => {
+                if !p.wheel(*x, *y, mods(keys)) {
+                    (0..steps.abs()).for_each(|_| p.turn_volume(*steps > 0));
+                }
+            }
+            Ask::Active => p.touched(),
+        }
+    }
+
+    /// A row of the tracks panel.
+    fn chosen(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (kind, value) = id.split_once('/').unwrap_or((id, ""));
+        let (p, index) = (&self.player, value.parse::<i32>());
+        match (kind, value, index) {
+            ("audio", _, Ok(index)) => p.set_audio(index),
+            ("subtitle", _, Ok(index)) => p.set_subtitle(index),
+            ("second", _, Ok(index)) => p.set_second_subtitle(index),
+            ("timing", "earlier", _) => p.set_subtitle_delay(self.state.delay.secs - 0.1),
+            ("timing", "later", _) => p.set_subtitle_delay(self.state.delay.secs + 0.1),
+            ("timing", "original", _) => p.set_subtitle_delay(0.),
+            ("timing", "hand", _) => p.open_delay_bar(true),
+            ("find", ..) => self.wanted(Wants::FindSubtitles, window, cx),
+            ("add", ..) => self.pick_subtitles(cx),
+            _ => log::warn!("nothing is called {id}"),
+        }
+    }
+
+    fn pick_subtitles(&self, cx: &mut Context<Self>) {
+        let options = PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr("SubAddFile")) };
+        let (picked, player) = (cx.prompt_for_paths(options), self.player.clone());
+        cx.spawn(async move |_, _| {
+            if let Ok(Ok(Some(files))) = picked.await {
+                files.into_iter().for_each(|file| player.add_subtitles(file));
+            }
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------------ mouse and keys
+
+    fn mouse(&mut self, button: MouseButton, double: bool, keys: &Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        let its = match button {
+            MouseButton::Left => Mouse::Left,
+            MouseButton::Right => Mouse::Right,
+            MouseButton::Middle => Mouse::Middle,
+            MouseButton::Navigate(NavigationDirection::Back) => Mouse::Back,
+            MouseButton::Navigate(NavigationDirection::Forward) => Mouse::Forward,
+        };
+        self._click = Task::ready(());
+        if self.player.mouse(its, double, mods(keys)) {
+            return;
+        }
+        match (its, double) {
+            (Mouse::Left, true) => self.fullscreen(window, cx),
+            (Mouse::Left, false) => {
+                self._click = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(TWO_CLICKS).await;
+                    _ = this.update(cx, |this, _| this.player.play_pause(true));
+                });
+            }
+            (Mouse::Back, _) => self.back(false, window, cx),
+            _ => {}
+        }
+    }
+
+    fn key(&mut self, e: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+        let (name, control_focused) = (name(&e.keystroke), !self.controls.focus_handle(cx).is_focused(window));
+        self.backspace = name == "backspace";
+        if self.player.key_down(Key { name, mods: mods(&e.keystroke.modifiers), repeat: e.is_held, control_focused }, false) {
+            cx.stop_propagation();
+        }
+    }
+
+    // ------------------------------------------------------------------ pictures and files
+
+    /// The pointer is over this part of the seek bar.
+    fn look(&mut self, at: Option<f32>, cx: &mut Context<Self>) {
+        self.here.look = at;
+        let preview = shown::preview(&self.state, &self.here);
+        let kept = preview.as_ref().and_then(|p| self.sheets.iter().find(|(url, _)| *url == p.url).cloned());
+        let missing = preview.filter(|_| kept.is_none());
+        self.here.sheet = kept;
+        self.show(cx);
+        let (Some(p), Some(client)) = (missing, self.here.client.clone()) else { return };
+        let picture = Gallery::whole(Source { client, url: p.url.clone(), width: p.width }, cx);
+        self._sheet = cx.spawn(async move |this, cx| {
+            let Some(sheet) = picture.await else { return };
+            _ = this.update(cx, |this, cx| {
+                this.sheets.push((p.url, sheet));
+                if this.sheets.len() > SHEETS {
+                    cx.drop_image(this.sheets.remove(0).1, None);
+                }
+                this.look(this.here.look, cx);
+            });
+        });
+    }
+
+    fn hangs(&mut self, files: &ExternalPaths, cx: &mut Context<Self>) {
+        if self.here.drop.is_none() {
+            self.here.drop = Some(dropped(files.paths()));
+            self.show(cx);
+        }
+    }
+
+    fn falls(&mut self, files: &ExternalPaths, cx: &mut Context<Self>) {
+        files.paths().iter().filter(|f| takes(f)).for_each(|f| self.player.add_subtitles(f.clone()));
+        self.here.drop = None;
+        self.show(cx);
+    }
+
+    // ------------------------------------------------------------------ what the engine is to know
+
+    fn tell_around(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let c = self.controls.read(cx);
+        let now = Around {
+            fullscreen: window.is_fullscreen(),
+            controls: c.shown(),
+            clearance: c.clearance(),
+            menu: c.has_menu(),
+            mini: self.here.mini,
+            touch: false,
+            statistics: false,
+        };
+        if now != self.told {
+            self.told = now;
+            self.player.around(now);
+        }
+    }
+}
+
+impl Render for PlayerPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let gone = self.here.drop.is_some() && !cx.has_active_drag();
+        if gone || self.here.fullscreen != window.is_fullscreen() {
+            self.here.fullscreen = window.is_fullscreen();
+            self.here.drop = self.here.drop.take().filter(|_| !gone);
+            // (Not from within the drawing: it would never end.)
+            let this = cx.weak_entity();
+            cx.defer(move |cx| _ = this.update(cx, |this, cx| this.show(cx)));
+        }
+        div()
+            .id("player-page")
+            .relative()
+            .size_full()
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.key(e, window, cx)))
+            .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
+                if this.player.key_up(name(&e.keystroke), mods(&e.keystroke.modifiers)) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ExternalPaths>, _, cx| {
+                let files = e.drag(cx).clone();
+                this.hangs(&files, cx);
+            }))
+            .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| this.falls(files, cx)))
+            .when(self.state.open, |d| d.children(self.video.as_ref().map(Video::place)).child(deferred(div().size_full().child(self.controls.clone()))))
+    }
+}
+
+impl Focusable for PlayerPage {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.controls.focus_handle(cx)
+    }
+}

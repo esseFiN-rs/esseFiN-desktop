@@ -1,10 +1,9 @@
 //! The player as people see it. The video, and everything that is decided about it, are the engine's.
-//!
-//! Nothing opens it yet.
 #![allow(dead_code, unused_imports)]
 
 mod button;
 mod controls;
+mod ends;
 mod fit;
 mod glide;
 mod glyphs;
@@ -13,19 +12,24 @@ mod minimal;
 mod offers;
 mod osd;
 mod over;
+mod page;
 mod presence;
 mod rail;
 mod scroll_bar;
 #[cfg(test)]
 mod seen;
+mod shown;
 mod signs;
 mod style;
 mod tracks;
+mod video;
 
 pub use controls::Controls;
+pub use ends::finish;
 pub use fit::Has;
 pub use menu::Row;
 pub use offers::{Drop, Note, Question, Skip, UpNext};
+pub use page::{Desk, PlayerPage, Said};
 pub use osd::{Ask, Bubble, Osd, Side, Tile};
 pub use presence::bind_keys;
 pub use signs::{Cover, Level as Loudness};

@@ -15,6 +15,7 @@ mod words;
 use essefin_engine::jellyfin::session::device_info;
 use essefin_engine::jellyfin::sign_in::{Options, SignIn};
 use essefin_engine::settings::app::AppSettings;
+use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::settings::storage::Storage;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
@@ -63,6 +64,14 @@ fn main() -> anyhow::Result<()> {
     let look_for_servers = std::env::var_os("ESSEFIN_NO_SEARCH").is_none();
     let sign_in = SignIn::with(storage, profile.tokens, device, Options { look_for_servers, ..Options::default() });
     let pictures = profile.cache.join("pictures");
+    let desk = player::Desk {
+        settings: DesktopSettings::load_from_dir(&profile.config)?,
+        folder: profile.data.clone(),
+        cache: profile.cache.join("video"),
+        pictures: dirs::picture_dir(),
+        drawn: true,
+        mpv: Vec::new(),
+    };
     gpui_kit::application().with_assets(look::assets::AppAssets).run(move |cx| {
         // Windows wants to know before the first window opens.
         cx.set_app_identity(APP_IDENTITY, NAME);
@@ -91,7 +100,7 @@ fn main() -> anyhow::Result<()> {
             titlebar: Some(TitlebarOptions { title: Some(NAME.into()), ..TitleBar::title_bar_options() }),
             ..TitleBar::window_options()
         };
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(settings, sign_in, window, cx))).detach_and_log_err(cx);
+        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(settings, sign_in, desk, window, cx))).detach_and_log_err(cx);
     });
     Ok(())
 }

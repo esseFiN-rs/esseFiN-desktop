@@ -7,18 +7,22 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use essefin_engine::api::DeviceInfo;
+use essefin_engine::api::models::{BaseItemDto, BaseItemKind, MediaType};
 use essefin_engine::jellyfin::connection::{ConnectionMode, ServerInfo};
 use essefin_engine::jellyfin::session::{Session, save_server};
 use essefin_engine::jellyfin::sign_in::{Options, SignIn, SignInState};
 use essefin_engine::jellyfin::tokens::{MemoryTokens, TokenStore};
 use essefin_engine::runtime;
 use essefin_engine::settings::app::AppSettings;
+use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::settings::storage::Storage;
-use fake_server::{Fake, SERVER_ID, TOKEN, USER_ID};
+use fake_server::film::Film;
+use fake_server::{Answer, Fake, Rule, SERVER_ID, TOKEN, USER_ID};
 use gpui_kit::{AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window, px, size};
 
 use crate::look::material;
 use crate::look::pictures::Gallery;
+use crate::player::Desk;
 use crate::shell::{self, Shell};
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -124,6 +128,57 @@ pub fn session(fake: &Fake) -> Arc<Session> {
     }
 }
 
+/// A player that shows and sounds nothing.
+pub fn desk() -> Desk {
+    let folder = Folder::new();
+    std::fs::create_dir_all(folder.0.join("mpv")).unwrap();
+    let (here, cache) = (folder.0.clone(), folder.0.join("cache"));
+    // It may still write when the test is over; the next run begins with an empty one.
+    std::mem::forget(folder);
+    let mpv = [("vo", "null"), ("ao", "null")].map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec();
+    Desk { settings: DesktopSettings::in_memory(), folder: here, cache, pictures: None, drawn: false, mpv }
+}
+
+/// A film of so many seconds on this server, with two sound tracks and two of subtitles.
+pub fn film(fake: &Fake, n: u32, secs: usize) -> BaseItemDto {
+    let id = format!("{n:032x}");
+    source(fake, &id, secs);
+    BaseItemDto {
+        id: Some(id),
+        name: Some(format!("Film {n}")),
+        r#type: Some(BaseItemKind::Movie),
+        media_type: Some(MediaType::Video),
+        production_year: Some(2020),
+        run_time_ticks: Some(secs as i64 * 10_000_000),
+        ..Default::default()
+    }
+}
+
+/// The same as what is played of this item.
+pub fn source(fake: &Fake, id: &str, secs: usize) {
+    let film = Film::with_sound(secs);
+    let stream = |index, kind: &str, codec: &str, title: &str| serde_json::json!({ "Index": index, "Type": kind, "Codec": codec, "DisplayTitle": title });
+    let source = serde_json::json!({
+        "Id": id, "Protocol": "Http", "IsRemote": true, "Path": film.url, "Container": "avi", "Name": "Film",
+        "SupportsDirectPlay": true, "SupportsDirectStream": true, "SupportsTranscoding": true,
+        "DefaultAudioStreamIndex": 1, "DefaultSubtitleStreamIndex": -1,
+        "MediaStreams": [
+            stream(0, "Video", "rawvideo", "Video"), stream(1, "Audio", "pcm_s16le", "English"), stream(2, "Audio", "pcm_s16le", "French"),
+            stream(3, "Subtitle", "srt", "English"), stream(4, "Subtitle", "srt", "German"),
+        ]
+    });
+    let answer = Answer::Json(serde_json::json!({ "MediaSources": [source], "PlaySessionId": "s" }));
+    fake.rule(Rule { path: format!("/Items/{id}/PlaybackInfo"), answer, ..Default::default() });
+}
+
+/// The only thing to go on watching: so many seconds of this film were seen.
+pub fn begun(fake: &Fake, film: BaseItemDto, secs: i64) {
+    let mut film = serde_json::to_value(film).unwrap();
+    film["UserData"] = serde_json::json!({ "PlaybackPositionTicks": secs * 10_000_000, "PlayedPercentage": 16.0 });
+    let answer = Answer::Json(serde_json::json!({ "Items": [film], "TotalRecordCount": 1 }));
+    fake.rule(Rule { path: "/UserItems/Resume".into(), answer, ..Default::default() });
+}
+
 /// What every page needs from the program: the toolkit, colours and pictures.
 fn set_up(settings: &AppSettings, cx: &mut TestAppContext) -> Folder {
     // The engine works on threads of its own.
@@ -162,7 +217,7 @@ pub fn open(storage: Storage, tokens: Arc<dyn TokenStore>, cx: &mut TestAppConte
     let _pictures = set_up(&settings, cx);
     let sign_in = SignIn::with(storage, tokens, device(), options());
     cx.update(|cx| shell::finish_at_the_end(sign_in.clone(), cx));
-    show(_pictures, cx, |window, cx| Shell::new(settings, sign_in, window, cx))
+    show(_pictures, cx, |window, cx| Shell::new(settings, sign_in, desk(), window, cx))
 }
 
 impl<V> Trial<'_, V> {

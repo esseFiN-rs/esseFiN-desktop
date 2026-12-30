@@ -36,6 +36,9 @@ pub struct Controls {
     /// The keyboard is on it.
     keys_volume: bool,
     pub(super) presence: Presence,
+    /// How much of the window is above them, and how large they were drawn last.
+    above: Pixels,
+    room: (f32, f32),
     /// The seek bar grows under the pointer.
     pub(super) bar: Glide,
     /// The volume slides out of its button.
@@ -55,6 +58,8 @@ impl Controls {
     pub fn new(osd: Osd, cx: &mut Context<Self>) -> Self {
         Self {
             presence: Presence::new(osd.cover.is_some(), cx),
+            above: px(0.),
+            room: (0., 0.),
             osd,
             held: None,
             over_bar: None,
@@ -72,6 +77,10 @@ impl Controls {
         }
     }
 
+    pub fn osd(&self) -> &Osd {
+        &self.osd
+    }
+
     pub fn show(&mut self, osd: Osd, cx: &mut Context<Self>) {
         // Its card is large, and whoever wants them brings them back.
         let comes = osd.up_next.is_some() && self.osd.up_next.is_none();
@@ -80,6 +89,26 @@ impl Controls {
             self.sleep(cx);
         }
         cx.notify();
+    }
+
+    /// So much of the window is not theirs: a bar over them.
+    pub fn set_above(&mut self, above: Pixels, cx: &mut Context<Self>) {
+        if self.above != above {
+            self.above = above;
+            cx.notify();
+        }
+    }
+
+    /// How much of the lower edge is taken, of how much there is: the subtitles stay above it.
+    pub fn clearance(&self) -> (f64, f64) {
+        let fit = Fit::new(self.room.0, self.room.1);
+        let controls = if self.shown() { fit.height - fit.controls_top() } else { 0. };
+        (f64::from(controls.max(self.offers_top(&fit))), f64::from(fit.height))
+    }
+
+    /// The same while nobody sees them: nothing is drawn for it.
+    pub fn keep(&mut self, osd: Osd) {
+        self.osd = osd;
     }
 
     /// Opens a menu whose right edge stands at `right`. `from`: the button it belongs to.
@@ -230,7 +259,8 @@ impl Render for Controls {
             window.request_animation_frame();
         }
         let view = window.viewport_size();
-        let fit = Fit::new(f32::from(view.width), f32::from(view.height));
+        self.room = (f32::from(view.width), f32::from(view.height - self.above));
+        let fit = Fit::new(self.room.0, self.room.1);
         let all = self.minimal(&fit, window, cx);
         self.surface(fit, all.into_any_element(), cx)
     }

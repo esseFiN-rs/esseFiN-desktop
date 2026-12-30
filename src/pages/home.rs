@@ -13,6 +13,7 @@ use essefin_engine::jellyfin::images::{CardShape, backdrop_image_url, backdrop_m
 use essefin_engine::jellyfin::mediainfo;
 use essefin_engine::jellyfin::route::{Route, route_for_item};
 use essefin_engine::jellyfin::session::Session;
+use essefin_engine::jellyfin::start::Start;
 use essefin_engine::rules::play::duration;
 use essefin_engine::rules::problem::LoadProblem;
 use gpui_kit::assets::IconName as Lucide;
@@ -42,7 +43,7 @@ const BETWEEN: f32 = 8.;
 
 pub enum Said {
     Open(Box<Route>),
-    Play,
+    Play(Box<Start>),
     /// The colour of what is at the top; none: the usual one.
     Colour(Option<u32>),
 }
@@ -280,6 +281,8 @@ impl HomePage {
     fn banner(&self, b: &Banner, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let pill = |id: &'static str| Button::new(id).rounded(ButtonRounded::Size(px(20.)));
         let open = route_for_item(&b.top.item, None);
+        // What was not watched yet begins at its beginning.
+        let start = Start::resume(b.top.item.clone());
         let corner = px(24.);
         div()
             .relative()
@@ -345,7 +348,7 @@ impl HomePage {
                                             .primary()
                                             .icon(Icon::new(Lucide::Play))
                                             .label(b.play.clone())
-                                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Said::Play))),
+                                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Said::Play(Box::new(start.clone()))))),
                                     )
                                     .child(pill("banner-details").outline().label(tr("ButtonDetails")).on_click(opens(&open, cx))),
                             ),

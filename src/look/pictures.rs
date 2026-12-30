@@ -109,6 +109,13 @@ impl Gallery {
         async move { taken.await.ok().flatten() }
     }
 
+    /// A picture for whoever draws it himself, and lets go of it himself.
+    pub fn whole(source: Source, cx: &App) -> impl Future<Output = Option<Arc<RenderImage>>> + use<> {
+        let loader = cx.global::<Self>().loader.clone();
+        let load = runtime::handle().spawn(async move { loader.load(source.client, source.url, source.width).await.map(|p| to_draw(&p)) });
+        async move { load.await.ok().flatten() }
+    }
+
     fn arrived(key: Key, image: Option<Arc<RenderImage>>, cx: &mut App) {
         let this = cx.global_mut::<Self>();
         let now = Instant::now();

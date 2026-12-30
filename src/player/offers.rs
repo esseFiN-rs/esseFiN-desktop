@@ -2,6 +2,7 @@
 //! line that says what is about to happen, a question, and a file held over the window
 //! (PLY-153 to 180).
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
@@ -87,6 +88,8 @@ pub(super) struct Offers {
     skips: Glide,
     next: UpNext,
     nexts: Glide,
+    /// How high its card was last.
+    high: Cell<f32>,
     dims: Glide,
     /// The countdown: from here to there, since then.
     count: (f32, f32, Option<Instant>),
@@ -105,6 +108,7 @@ impl Default for Offers {
             skips: glide(200),
             next: UpNext::default(),
             nexts: glide(200),
+            high: Cell::default(),
             dims: glide(400),
             count: (0., 0., None),
             asks: None,
@@ -259,6 +263,20 @@ impl Controls {
 
     /// What stands over the controls: a note in the middle, and at the right the skip button or the
     /// next title. The note goes above them where they would touch.
+    /// How far up from the foot of the window the offers reach.
+    pub(super) fn offers_top(&self, fit: &Fit) -> f32 {
+        let (skip, next) = (44. * fit.s, self.offers.high.get());
+        let side = if self.offers.nexts.on() {
+            Some(next)
+        } else {
+            self.offers.skips.on().then_some(skip)
+        };
+        let side = side.map(|height| foot_of(fit, height) + height);
+        let note = self.osd.note.as_ref().filter(|n| !n.text.is_empty() && self.osd.cover.is_none());
+        let note = note.map(|_| if self.shown() { foot_of(fit, NOTE) + NOTE } else { 28. * fit.s + NOTE });
+        side.into_iter().chain(note).fold(0., f32::max)
+    }
+
     pub(super) fn offers_layer(&self, fit: &Fit, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
         let now = cx.background_executor().now();
         let mut all = Vec::new();
@@ -266,6 +284,7 @@ impl Controls {
         // Its width, its least height, and itself.
         let mut side = if nexts > 0. {
             let (card, width, height) = self.next_card(fit, window, cx);
+            self.offers.high.set(height);
             Some((width, height, div().relative().top(px(16. * (1. - nexts))).opacity(nexts).child(card)))
         } else if skips > 0. {
             let (button, width) = self.skip_button(fit, window, cx);
