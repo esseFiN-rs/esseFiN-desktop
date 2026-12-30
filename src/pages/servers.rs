@@ -59,6 +59,10 @@ impl Servers {
         cx.notify();
     }
 
+    pub fn busy(&self) -> bool {
+        self.list.busy
+    }
+
     fn connect(&mut self, cx: &mut Context<Self>) {
         let address = self.address.read(cx).value().trim().to_owned();
         if !address.is_empty() && !self.list.busy {

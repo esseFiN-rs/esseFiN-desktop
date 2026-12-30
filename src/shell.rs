@@ -1,6 +1,7 @@
 //! The window: title bar, rail, and the panel the pages are shown in.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use essefin_engine::jellyfin::connection::{ErrorKind, ServerInfo};
 use essefin_engine::api::models::BaseItemDto;
@@ -39,6 +40,9 @@ const RAIL_TAB: f32 = 55.;
 const RAIL_GAP: f32 = 16.;
 /// Under the rail and the panel.
 const FOOT: f32 = 12.;
+/// After this long at the start there is a button to another server.
+const LONG_START: Duration = Duration::from_secs(3);
+const LAST_WORDS: Duration = Duration::from_secs(3);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -48,9 +52,23 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// When the program ends, the keychain and the server are given a moment for what they were told
+/// last. The windows are closed by then.
+pub fn finish_at_the_end(sign_in: SignIn, cx: &mut App) {
+    // (Here and not in the future: that one is not waited for this long.)
+    cx.on_app_quit(move |_| {
+        if !sign_in.finish(LAST_WORDS) {
+            log::warn!("the keychain or the server did not answer before the end");
+        }
+        async {}
+    })
+    .detach();
+}
+
 /// What the window is for right now.
 enum Stage {
-    Starting,
+    /// Whether it takes long, and what finds that out.
+    Starting { long: bool, _clock: Task<()> },
     Servers(Entity<Servers>),
     Login(Entity<Login>),
     CannotConnect(Box<ServerInfo>, ErrorKind),
@@ -107,7 +125,7 @@ impl Shell {
         Self {
             settings,
             sign_in,
-            stage: Stage::Starting,
+            stage: Self::starting(window, cx),
             places,
             source: None,
             search,
@@ -119,11 +137,24 @@ impl Shell {
         }
     }
 
+    fn starting(window: &mut Window, cx: &mut Context<Self>) -> Stage {
+        let _clock = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(LONG_START).await;
+            _ = this.update(cx, |this, cx| {
+                if let Stage::Starting { long, .. } = &mut this.stage {
+                    *long = true;
+                    cx.notify();
+                }
+            });
+        });
+        Stage::Starting { long: false, _clock }
+    }
+
     /// Shows what the sign-in service says. A page that is there already stays, with what was
     /// typed into it.
     fn follow(&mut self, state: SignInState, window: &mut Window, cx: &mut Context<Self>) {
         let stage = match (state, &self.stage) {
-            (SignInState::Starting, _) => Stage::Starting,
+            (SignInState::Starting, _) => Self::starting(window, cx),
             (SignInState::Servers { saved, found, busy, problem }, stage) => {
                 let list = List { saved, found, busy, problem };
                 if let Stage::Servers(page) = stage {
@@ -199,7 +230,8 @@ impl Shell {
         match &self.stage {
             Stage::SignedIn(..) if self.places.back() => self.shown_afresh(cx),
             Stage::Login(page) if page.read(cx).waits_for_code() => self.sign_in.cancel_quick_connect(),
-            Stage::Login(_) | Stage::CannotConnect(..) => self.sign_in.show_servers(),
+            Stage::Servers(page) if page.read(cx).busy() => self.sign_in.show_servers(),
+            Stage::Starting { .. } | Stage::Login(_) | Stage::CannotConnect(..) => self.sign_in.show_servers(),
             _ => {}
         }
     }
@@ -338,7 +370,7 @@ impl Shell {
 
     fn page(&self, p: Palette, cx: &App) -> AnyElement {
         match &self.stage {
-            Stage::Starting => v_flex().flex_1().items_center().justify_center().child(Spinner::new().large()).into_any_element(),
+            Stage::Starting { long, .. } => self.start_page(*long).into_any_element(),
             Stage::Servers(page) => page.clone().into_any_element(),
             Stage::Login(page) => page.clone().into_any_element(),
             Stage::CannotConnect(server, kind) => cannot_connect(&self.sign_in, server, *kind, p).into_any_element(),
@@ -348,11 +380,34 @@ impl Shell {
         }
     }
 
+    /// The button has its place from the first, so that nothing jumps when it comes.
+    fn start_page(&self, long: bool) -> Div {
+        let sign_in = self.sign_in.clone();
+        let other = Button::new("other-server")
+            .ghost()
+            .rounded(ButtonRounded::Size(px(20.)))
+            .label(tr("OtherServer"))
+            .on_click(move |_, _, _| sign_in.show_servers());
+        v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_6()
+            .child(Spinner::new().large())
+            .child(div().h(px(40.)).when(long, |d| d.child(other)))
+    }
+
+    /// What a page is called. A library can be gone while it is shown.
+    fn title(&self, of: &Route, cx: &App) -> SharedString {
+        let library = self.libraries(cx).into_iter().find(|l| l.route == *of);
+        library.map_or_else(|| tr(if *of == FAVOURITES { "Favorites" } else { "HeaderPageNotFound" }), |l| l.name)
+    }
+
     /// A page that is not built yet.
     fn place(&self, p: Palette, cx: &App) -> impl IntoElement + use<> {
         let now = self.places.now();
-        let library = self.libraries(cx).into_iter().find(|l| l.route == *now);
-        let (title, icon) = library.map_or_else(|| (tr("Favorites"), Lucide::Heart), |l| (l.name, l.icon));
+        let icon = self.libraries(cx).into_iter().find(|l| l.route == *now).map_or(Lucide::Heart, |l| l.icon);
+        let title = self.title(now, cx);
         v_flex()
             .flex_1()
             .min_h_0()
@@ -470,7 +525,124 @@ impl Render for Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::fitting;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use essefin_engine::jellyfin::sign_in::{QuickConnect, SignInState};
+    use essefin_engine::jellyfin::tokens::TokenStore as _;
+    use fake_server::{Answer, Rule, SERVER_ID};
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt as _;
+
+    use super::{Stage, fitting};
+    use crate::trial::{self, Asking, Slow};
+
+    /// The keychain or the server may take their time. Then there is a way out, but not at once:
+    /// it would flash by at every start.
+    #[gpui_kit::test]
+    fn a_start_that_takes_long_can_be_left(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let mut t = trial::open(trial::again(&fake).0, Arc::new(Asking), cx);
+        assert!(t.cx.update(|window, _| window.try_find("other-server").is_none()));
+        t.cx.executor().advance_clock(Duration::from_secs(4));
+        t.until("the way out", |cx| cx.update(|window, _| window.try_find("other-server").is_some()));
+        t.cx.update(|window, cx| window.click("other-server", cx));
+        t.until("the servers", |cx| cx.update(|window, _| window.try_find("connect").is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn back_leaves_a_start_too(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let mut t = trial::open(trial::again(&fake).0, Arc::new(Asking), cx);
+        t.cx.update(|window, cx| window.press("escape", cx));
+        let shell = t.page.clone();
+        t.until("the servers", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::Servers(_))));
+    }
+
+    /// A server that says nothing must not keep the list of servers.
+    #[gpui_kit::test]
+    fn back_ends_waiting_for_a_chosen_server(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.rule(Rule { path: "/System/Info/Public".into(), answer: Answer::Never, ..Default::default() });
+        let mut t = trial::open(trial::again(&fake).0, Arc::new(Asking), cx);
+        let shell = t.page.clone();
+        shell.update(t.cx, |shell, _| shell.sign_in.choose_server(SERVER_ID));
+        let busy = |shell: &super::Shell, cx: &gpui_kit::App| matches!(&shell.stage, Stage::Servers(page) if page.read(cx).busy());
+        t.until("the server to be asked", |cx| shell.read_with(cx, busy));
+        t.cx.update(|window, cx| window.press("escape", cx));
+        t.until("the end of it", |cx| shell.read_with(cx, |shell, cx| !busy(shell, cx)));
+    }
+
+    /// The tick stands beside the password, but it is about any way in.
+    #[gpui_kit::test]
+    fn quick_connect_without_the_tick_keeps_no_token(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        tokens.remove(SERVER_ID);
+        let mut t = trial::open(storage, tokens.clone(), cx);
+        for button in ["typing", "remember", "quick-connect"] {
+            t.until(button, |cx| cx.update(|window, _| window.try_find(button).is_some()));
+            t.cx.update(|window, cx| window.click(button, cx));
+        }
+        let shell = t.page.clone();
+        let code = |shell: &super::Shell| match &*shell.sign_in.watch().borrow() {
+            SignInState::Login { quick_connect: QuickConnect::Waiting { code }, .. } => Some(code.clone()),
+            _ => None,
+        };
+        t.until("the code", |cx| shell.read_with(cx, |shell, _| code(shell).is_some()));
+        assert!(fake.approve_quick_connect(&shell.read_with(t.cx, |shell, _| code(shell).unwrap())));
+        t.until("home", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::SignedIn(..))));
+        shell.read_with(t.cx, |shell, _| assert!(shell.sign_in.finish(Duration::from_secs(5))));
+        assert_eq!(tokens.get(SERVER_ID), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_sign_in_that_is_taken_back_leads_to_the_sign_in_page(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("the libraries", |cx| shell.read_with(cx, |shell, cx| !shell.libraries(cx).is_empty()));
+        fake.revoke_tokens();
+        let session = shell.read_with(t.cx, |shell, _| match &shell.stage {
+            Stage::SignedIn(session, _) => session.clone(),
+            _ => unreachable!(),
+        });
+        assert!(essefin_engine::runtime::handle().block_on(session.client.get_current_user()).is_err());
+        t.until("the sign-in page", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::Login(_))));
+    }
+
+    /// The keychain may be slow, and the program may be closed at once.
+    #[gpui_kit::test]
+    fn what_the_keychain_is_to_keep_is_kept_before_the_end(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let slow = Arc::new(Slow(tokens.clone()));
+        let mut t = trial::open(storage, slow, cx);
+        let shell = t.page.clone();
+        t.until("home", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::SignedIn(..))));
+        shell.read_with(t.cx, |shell, _| shell.sign_in.sign_out());
+        assert!(tokens.get(SERVER_ID).is_some());
+        t.cx.quit();
+        assert_eq!(tokens.get(SERVER_ID), None);
+    }
+
+    /// The libraries of the rail lead somewhere, and what a page is called is what was clicked.
+    #[gpui_kit::test]
+    fn a_library_that_is_gone_is_not_called_favourites(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("the libraries", |cx| shell.read_with(cx, |shell, cx| !shell.libraries(cx).is_empty()));
+        shell.update(t.cx, |shell, cx| {
+            let library = shell.libraries(cx)[0].route.clone();
+            assert_eq!(shell.title(&library, cx).as_ref(), "Movies");
+            assert_eq!(shell.title(&super::FAVOURITES, cx).as_ref(), "Favorites");
+            let gone = super::Route::NotFound("gone".into());
+            assert_eq!(shell.title(&gone, cx).as_ref(), "Page not found");
+        });
+    }
 
     #[test]
     fn the_rail_shows_the_libraries_it_has_room_for() {

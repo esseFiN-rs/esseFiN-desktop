@@ -216,7 +216,7 @@ impl Login {
             .justify_center()
             .gap_2()
             .when(self.desk.quick_connect == QuickConnect::Offered, |d| {
-                d.child(button("quick-connect", "ButtonUseQuickConnect").on_click(cx.listener(|this, _, _, _| this.sign_in.quick_connect())))
+                d.child(button("quick-connect", "ButtonUseQuickConnect").on_click(cx.listener(|this, _, _, _| this.sign_in.quick_connect(this.remember))))
             })
             .when(!self.desk.users.is_empty(), |d| {
                 let key = if typing { "ShowUsers" } else { "ButtonManualLogin" };

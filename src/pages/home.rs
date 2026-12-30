@@ -166,6 +166,11 @@ impl HomePage {
         &self.state.libraries
     }
 
+    /// Whether places are kept for rows.
+    fn rows_to_come(&self) -> bool {
+        self.state.loading && self.rows.is_empty()
+    }
+
     fn follow(&mut self, state: HomeState, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.banner.take();
         self.banner = state.spotlight.clone().map(|top| self.banner_of(top, window));
@@ -662,7 +667,7 @@ impl Render for HomePage {
                 .child(head)
                 .children(banner)
                 .children(problem)
-                .children(self.rows.is_empty().then(|| waiting(p)).into_iter().flatten())
+                .children(self.rows_to_come().then(|| waiting(p)).into_iter().flatten())
                 .children(rows),
         )
     }
@@ -670,7 +675,10 @@ impl Render for HomePage {
 
 #[cfg(test)]
 mod tests {
-    use super::{SpotlightInfo, banner_line, column, tiles_in_a_row, turned};
+    use gpui_kit::TestAppContext;
+
+    use super::{HomePage, SpotlightInfo, banner_line, column, tiles_in_a_row, turned};
+    use crate::trial;
 
     fn info(subtitle: &str, meta: &[&str], left: Option<i64>) -> SpotlightInfo {
         SpotlightInfo {
@@ -679,6 +687,19 @@ mod tests {
             remaining_ticks: left.map(|minutes| minutes * 600_000_000),
             ..Default::default()
         }
+    }
+
+    /// A server may have something for the banner and nothing for the rows.
+    #[gpui_kit::test]
+    fn places_for_rows_are_kept_only_until_all_is_loaded(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let session = trial::session(&fake);
+        let mut t = trial::page(cx, |window, cx| HomePage::new(session, window, cx));
+        let home = t.page.clone();
+        assert!(home.read_with(t.cx, |home, _| home.rows_to_come()));
+        t.until("home", |cx| home.read_with(cx, |home, _| !home.state.loading && home.banner.is_some()));
+        home.update(t.cx, |home, _| home.rows.clear());
+        assert!(!home.read_with(t.cx, |home, _| home.rows_to_come()));
     }
 
     #[test]

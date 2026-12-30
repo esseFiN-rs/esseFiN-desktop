@@ -7,6 +7,8 @@ mod pages;
 mod places;
 mod shell;
 mod system;
+#[cfg(test)]
+mod trial;
 mod words;
 
 use essefin_engine::jellyfin::session::device_info;
@@ -48,6 +50,8 @@ fn main() -> anyhow::Result<()> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     give_large_blocks_back();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // Below this the web socket writes down every word of its greeting, the access token too.
+    log::set_max_level(log::max_level().min(log::LevelFilter::Debug));
     let profile = Profile::find()?;
     // Before anything else of the engine is used.
     essefin_engine::program::set_up(NAME, env!("CARGO_PKG_VERSION"), profile.folders());
@@ -75,6 +79,7 @@ fn main() -> anyhow::Result<()> {
         shell::bind_keys(cx);
         Gallery::open(&pictures, cx);
         material::set_source(material::PALETTES[0].1, settings.color_style(), settings.theme(), None, cx);
+        shell::finish_at_the_end(sign_in.clone(), cx);
 
         let (width, height) = window_size(std::env::var("ESSEFIN_WINDOW").ok().as_deref());
         let options = WindowOptions {
