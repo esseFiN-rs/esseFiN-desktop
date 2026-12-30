@@ -23,6 +23,7 @@ pub fn osd() -> Osd {
         at: Some(0.5),
         position: "12:05".into(),
         duration: "24:10".into(),
+        whole: "24:10".into(),
         chapter: "The Forest".into(),
         bubble: Bubble { time: "6:02".into(), remaining: "-18:08".into(), ..Default::default() },
         volume: 80.,

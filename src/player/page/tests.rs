@@ -16,13 +16,13 @@ use super::{PlayerPage, Said, dropped};
 use crate::player::{Ask, Controls};
 use crate::trial::{self, Trial};
 
-struct Watching<'a> {
-    t: Trial<'a, PlayerPage>,
-    fake: Fake,
-    said: Rc<RefCell<Vec<Said>>>,
+pub struct Watching<'a> {
+    pub t: Trial<'a, PlayerPage>,
+    pub fake: Fake,
+    pub said: Rc<RefCell<Vec<Said>>>,
 }
 
-fn watch(cx: &mut TestAppContext) -> Watching<'_> {
+pub fn watch(cx: &mut TestAppContext) -> Watching<'_> {
     let fake = trial::server();
     let (session, desk) = (trial::session(&fake), trial::desk(trial::settings()));
     let t = trial::page(cx, move |window, cx| PlayerPage::new(session, desk, window, cx));
@@ -33,40 +33,41 @@ fn watch(cx: &mut TestAppContext) -> Watching<'_> {
 }
 
 impl Watching<'_> {
-    fn film(&mut self, n: u32) -> BaseItemDto {
+    pub fn film(&mut self, n: u32) -> BaseItemDto {
         self.play(trial::film(&self.fake, n, 60))
     }
-    fn play(&mut self, film: BaseItemDto) -> BaseItemDto {
+    pub fn play(&mut self, film: BaseItemDto) -> BaseItemDto {
         let start = Start::from(film.clone());
-        self.t.page.update(self.t.cx, |p, _| p.play(start));
+        let page = self.t.page.clone();
+        self.t.cx.update(|window, cx| page.update(cx, |p, cx| p.play(start, window, cx)));
         self.until("the film", |s| s.cover.is_none() && s.playing.is_some());
         film
     }
-    fn state(&mut self) -> PlayerState {
+    pub fn state(&mut self) -> PlayerState {
         self.t.page.read_with(self.t.cx, |p, _| p.state.clone())
     }
-    fn until(&mut self, what: &str, is_so: impl Fn(&PlayerState) -> bool) {
+    pub fn until(&mut self, what: &str, is_so: impl Fn(&PlayerState) -> bool) {
         let page = self.t.page.clone();
         self.t.until(what, |cx| page.read_with(cx, |p, _| is_so(&p.state)));
     }
-    fn controls(&mut self) -> Entity<Controls> {
+    pub fn controls(&mut self) -> Entity<Controls> {
         self.t.page.read_with(self.t.cx, |p, _| p.controls.clone())
     }
-    fn ask(&mut self, ask: Ask) {
+    pub fn ask(&mut self, ask: Ask) {
         self.controls().update(self.t.cx, |_, cx| cx.emit(ask));
         self.t.cx.run_until_parked();
     }
-    fn after(&mut self, ms: u64) {
+    pub fn after(&mut self, ms: u64) {
         self.t.cx.executor().advance_clock(Duration::from_millis(ms));
         self.t.cx.run_until_parked();
     }
-    fn full(&mut self) -> bool {
+    pub fn full(&mut self) -> bool {
         self.t.cx.update(|window, _| window.is_fullscreen())
     }
-    fn there(&mut self, id: &'static str) -> bool {
+    pub fn there(&mut self, id: &'static str) -> bool {
         self.t.cx.update(|window, _| window.try_find(id).is_some())
     }
-    fn closes(&mut self) {
+    pub fn closes(&mut self) {
         self.until("the end", |s| !s.open);
         let said = self.said.clone();
         self.t.until("word of it", |_| said.borrow().iter().any(|s| matches!(s, Said::Closed { .. })));

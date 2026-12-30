@@ -34,6 +34,8 @@ pub struct Osd {
     pub position: SharedString,
     /// How long it is, or how much is left.
     pub duration: SharedString,
+    /// How long it is, whatever `duration` says.
+    pub whole: SharedString,
     pub show_remaining: bool,
     pub ends_at: SharedString,
     pub chapter: SharedString,

@@ -2097,6 +2097,7 @@ dependencies = [
  "material-colors",
  "raw-window-handle",
  "serde_json",
+ "x11rb",
 ]
 
 [[package]]

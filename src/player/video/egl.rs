@@ -84,13 +84,47 @@ impl Drop for Sized {
     }
 }
 
+/// What is drawn on.
+pub struct On {
+    surface: Ptr,
+    display: Ptr,
+    destroy: unsafe extern "C" fn(Ptr, Ptr) -> u32,
+    // (After the surface that is made of it.)
+    sized: Option<Sized>,
+}
+
+impl On {
+    /// # Safety
+    /// What the target names is alive, and so are the display and the configuration.
+    unsafe fn new(c: &Calls, display: Ptr, config: Ptr, target: Target, size: (i32, i32)) -> anyhow::Result<Self> {
+        // SAFETY: as in `Egl::new`.
+        unsafe {
+            let (sized, mut window) = match target {
+                Target::Wayland { surface, .. } => (Some(Sized::new(surface, size)?), 0),
+                Target::Xcb { window, .. } => (None, window),
+            };
+            let on = sized.as_ref().map_or(std::ptr::from_mut(&mut window).cast(), |s| s.window);
+            let surface = (c.eglCreatePlatformWindowSurface)(display, config, on, null());
+            ensure!(!surface.is_null(), "nothing to draw on ({:#x})", (c.eglGetError)());
+            Ok(Self { surface, display, destroy: c.eglDestroySurface, sized })
+        }
+    }
+}
+
+impl Drop for On {
+    fn drop(&mut self) {
+        // SAFETY: made in `new`, and gone after this.
+        unsafe { (self.destroy)(self.display, self.surface) };
+    }
+}
+
 /// An OpenGL context on the thread that made it, and what it draws on.
 pub struct Egl {
     calls: Calls,
     display: Ptr,
+    config: Ptr,
     context: Ptr,
-    surface: Ptr,
-    sized: Option<Sized>,
+    on: On,
     // (Last: the calls are in it.)
     _library: Library,
 }
@@ -134,31 +168,47 @@ impl Egl {
                 _ => all.iter().find(|c| is(**c, 0x3021, 0)).or(all.first()),
             };
             let config = *config.context("OpenGL cannot draw on this window")?;
-            let sized = match target {
-                Target::Wayland { surface, .. } => Some(Sized::new(surface, size)?),
-                Target::Xcb { .. } => None,
-            };
+            let on = On::new(&c, display, config, target, size)?;
             let context = (c.eglCreateContext)(display, config, null_mut(), [0x3098, 3, 0x30FB, 3, 0x3038].as_ptr());
             ensure!(!context.is_null(), "no OpenGL 3.3 ({:#x})", (c.eglGetError)());
-            let mut made = Self { calls: c, display, context, surface: null_mut(), sized, _library: library };
-            let c = &made.calls;
-            let mut window = if let Target::Xcb { window, .. } = target { window } else { 0 };
-            let on = made.sized.as_ref().map_or(std::ptr::from_mut(&mut window).cast(), |s| s.window);
-            let surface = (c.eglCreatePlatformWindowSurface)(display, config, on, null());
-            ensure!(!surface.is_null(), "nothing to draw on ({:#x})", (c.eglGetError)());
-            let current = (c.eglMakeCurrent)(display, surface, surface, context) != 0;
-            let error = (c.eglGetError)();
-            // Never waits for a window that nobody sees.
-            (c.eglSwapInterval)(display, 0);
-            made.surface = surface;
-            ensure!(current, "OpenGL does not come to this window ({error:#x})");
+            let made = Self { calls: c, display, config, context, on, _library: library };
+            made.current()?;
             Ok(made)
         }
     }
 
+    fn current(&self) -> anyhow::Result<()> {
+        let c = &self.calls;
+        // SAFETY: all of them are alive, and belong to this thread.
+        unsafe {
+            let current = (c.eglMakeCurrent)(self.display, self.on.surface, self.on.surface, self.context) != 0;
+            ensure!(current, "OpenGL does not come to this window ({:#x})", (c.eglGetError)());
+            // Never waits for a window that nobody sees.
+            (c.eglSwapInterval)(self.display, 0);
+        }
+        Ok(())
+    }
+
+    /// Draws on something else from now on, and gives back what it drew on: that shows its last
+    /// picture until it is dropped. After a failure nothing has changed.
+    ///
+    /// # Safety
+    /// As for `new`; and it is on the same connection.
+    pub unsafe fn turn(&mut self, target: Target, size: (i32, i32)) -> anyhow::Result<On> {
+        // SAFETY: as in `new`.
+        let on = unsafe { On::new(&self.calls, self.display, self.config, target, size)? };
+        let before = std::mem::replace(&mut self.on, on);
+        if let Err(e) = self.current() {
+            self.on = before;
+            self.current()?;
+            return Err(e);
+        }
+        Ok(before)
+    }
+
     /// Under X11 it follows the window by itself.
     pub fn resize(&self, (w, h): (i32, i32)) {
-        if let Some(s) = &self.sized {
+        if let Some(s) = &self.on.sized {
             // SAFETY: the window is alive.
             unsafe { (s.resize)(s.window, w, h, 0, 0) }
         }
@@ -168,7 +218,7 @@ impl Egl {
     pub fn swap(&self) -> anyhow::Result<()> {
         // SAFETY: both are alive, and current on this thread.
         unsafe {
-            ensure!((self.calls.eglSwapBuffers)(self.display, self.surface) != 0, "a picture was not shown ({:#x})", (self.calls.eglGetError)());
+            ensure!((self.calls.eglSwapBuffers)(self.display, self.on.surface) != 0, "a picture was not shown ({:#x})", (self.calls.eglGetError)());
         }
         Ok(())
     }
@@ -186,9 +236,6 @@ impl Drop for Egl {
         // SAFETY: made in `new`, and gone after this. (The display is shared, and stays.)
         unsafe {
             (c.eglMakeCurrent)(self.display, null_mut(), null_mut(), null_mut());
-            if !self.surface.is_null() {
-                (c.eglDestroySurface)(self.display, self.surface);
-            }
             (c.eglDestroyContext)(self.display, self.context);
         }
     }

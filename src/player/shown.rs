@@ -69,6 +69,7 @@ pub fn osd(state: &PlayerState, position: &Position, here: &Here) -> Osd {
         at: long.then(|| part(position.at)),
         position: position.time.clone().into(),
         duration: if state.show_remaining { &position.remaining } else { &position.whole }.clone().into(),
+        whole: position.whole.clone().into(),
         show_remaining: state.show_remaining,
         ends_at: position.ends_at.clone().into(),
         chapter: position.chapter.clone().into(),

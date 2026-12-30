@@ -1,5 +1,10 @@
 //! The player in the window: the video, the controls over it, and what they ask of the engine.
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod above;
+mod small;
+#[cfg(test)]
+mod small_tests;
 #[cfg(test)]
 mod tests;
 
@@ -27,7 +32,8 @@ use super::offers::Drop;
 use super::osd::{Ask, Osd, Side};
 use super::shown::{self, Here, PANEL};
 use super::style::Style;
-use super::video::Video;
+use super::video::{Spot, Video};
+use small::Small;
 use crate::look::material::{self, on_video};
 use crate::look::pictures::{Gallery, Source};
 use crate::words::{TEXTS, tr, tr_with};
@@ -71,6 +77,9 @@ pub struct PlayerPage {
     /// Something of the window is over it.
     covered: bool,
     app: AppSettings,
+    settings: DesktopSettings,
+    small: Option<Small>,
+    style: Style,
     /// Taken from the picture behind what plays, and the address of that.
     colour: Option<u32>,
     behind: Option<String>,
@@ -81,11 +90,14 @@ pub struct PlayerPage {
     sheets: Vec<(String, Arc<RenderImage>)>,
     drawn: bool,
     video: Option<Video>,
+    /// Its place in this window.
+    spot: Option<Spot>,
     /// The window was not full before.
     entered: bool,
     /// It was Backspace that asked to go back.
     backspace: bool,
     told: Around,
+    _moves: Task<()>,
     _click: Task<()>,
     _sheet: Task<()>,
     _colour: Task<()>,
@@ -100,7 +112,7 @@ fn mods(m: &Modifiers) -> KeyMods {
 }
 
 /// What the key types; for the others, and for shortcuts, its name.
-fn name(key: &Keystroke) -> &str {
+pub(super) fn name(key: &Keystroke) -> &str {
     let typed = key.key_char.as_deref().filter(|c| c.chars().count() == 1 && !c.chars().any(char::is_control));
     typed.filter(|_| !(key.modifiers.control || key.modifiers.alt || key.modifiers.platform)).unwrap_or(&key.key)
 }
@@ -123,6 +135,7 @@ fn row(r: essefin_engine::video::player::Row) -> Row {
 impl PlayerPage {
     pub fn new(session: Arc<Session>, desk: Desk, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let client = session.client.clone();
+        let settings = desk.settings.clone();
         let options = Options {
             settings: desk.settings,
             folder: desk.folder,
@@ -175,6 +188,11 @@ impl PlayerPage {
                 }
             }),
             cx.on_release(|this, cx| {
+                // (First what is drawn on, then the window that has it.)
+                drop(this.video.take());
+                if let Some(small) = this.small.take() {
+                    small::close(small.window, cx);
+                }
                 this.sheets.drain(..).for_each(|(_, sheet)| cx.drop_image(sheet, None));
                 super::ends::close(this.player.clone(), cx);
             }),
@@ -184,6 +202,10 @@ impl PlayerPage {
             controls,
             covered: false,
             app: desk.app,
+            settings,
+            small: None,
+            style: Style::minimal(),
+            _moves: Task::ready(()),
             colour: None,
             behind: None,
             state: PlayerState::default(),
@@ -192,6 +214,7 @@ impl PlayerPage {
             sheets: Vec::new(),
             drawn: desk.drawn,
             video: None,
+            spot: None,
             entered: false,
             backspace: false,
             told: Around::default(),
@@ -203,7 +226,9 @@ impl PlayerPage {
         }
     }
 
-    pub fn play(&self, start: Start) {
+    pub fn play(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
+        // (The pages it comes from are only to be seen beside the small window.)
+        self.grow(true, window, cx);
         let Start { items, index, at, resume, shuffle, source, audio, subtitle } = start;
         self.player.play(items, PlayOptions {
             start_index: index,
@@ -219,12 +244,12 @@ impl PlayerPage {
 
     /// It belongs on the screen.
     pub fn open(&self) -> bool {
-        self.state.open
+        self.state.open && !self.is_small()
     }
 
     /// What plays, for the title of the window.
     pub fn title(&self) -> Option<SharedString> {
-        let playing = self.state.playing.as_ref().filter(|_| self.state.open)?;
+        let playing = self.state.playing.as_ref().filter(|_| self.open())?;
         (!playing.title.is_empty()).then(|| playing.title.clone().into())
     }
 
@@ -242,11 +267,13 @@ impl PlayerPage {
 
     fn follow(&mut self, state: PlayerState, window: &mut Window, cx: &mut Context<Self>) {
         let before = std::mem::replace(&mut self.state, state);
+        self.here.mini = self.offers_small();
         if self.state.open && !before.open {
             self.enter_screen(window, cx);
         } else if before.open && !self.state.open {
             self.leave_screen(window, cx);
         }
+        self.follow_small(window, cx);
         self.follow_colour(cx);
         if let Some(why) = self.state.missing.as_ref().filter(|_| before.missing.is_none()) {
             log::error!("nothing can be played: {why}");
@@ -283,7 +310,11 @@ impl PlayerPage {
             PlayerControls::Minimal => Style::minimal(),
             PlayerControls::Material => Style::material(&on_video(self.colour.unwrap_or_else(|| material::source(cx)), self.app.color_style())),
         };
+        self.style = style;
         self.controls.update(cx, |c, cx| c.dress(style, cx));
+        if let Some(small) = &self.small {
+            small.view.update(cx, |m, cx| m.dress(style, cx));
+        }
     }
 
     /// What the gear's menu has beside the rows of the engine, before the keys.
@@ -302,6 +333,7 @@ impl PlayerPage {
             let failed = cx.weak_entity();
             match Video::new(&self.player, window) {
                 Ok((video, problem)) => {
+                    self.spot = video.spot();
                     self.video = Some(video);
                     cx.spawn_in(window, async move |_, cx| {
                         if let Ok(why) = problem.await {
@@ -333,8 +365,16 @@ impl PlayerPage {
 
     fn leave_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(video) = self.video.take() {
-            video.end(window, cx);
+            self.spot = None;
+            video.end(cx);
         }
+        self._moves = Task::ready(());
+        self.close_small(cx);
+        self.put_away(window, cx);
+    }
+
+    /// Nothing of it is in this window any more.
+    fn put_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.entered) && window.is_fullscreen() {
             window.toggle_fullscreen();
         }
@@ -347,15 +387,33 @@ impl PlayerPage {
     fn moved(&mut self, position: Position, cx: &mut Context<Self>) {
         self.position = position;
         let osd = shown::osd(&self.state, &self.position, &self.here);
+        if let Some(small) = &self.small {
+            small.view.update(cx, |m, cx| m.show(osd.clone(), cx));
+        }
         self.controls.update(cx, |c, cx| if c.shown() { c.show(osd, cx) } else { c.keep(osd) });
     }
 
     fn show(&mut self, cx: &mut Context<Self>) {
         let osd = shown::osd(&self.state, &self.position, &self.here);
+        if let Some(small) = &self.small {
+            small.view.update(cx, |m, cx| m.show(osd.clone(), cx));
+        }
         self.controls.update(cx, |c, cx| c.show(osd, cx));
     }
 
     fn heard(&mut self, event: PlayerEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // What the large player would show, the small one says.
+        if self.is_small() {
+            let said = match &event {
+                PlayerEvent::Level(level) => self.level_small(level, cx),
+                PlayerEvent::Say(text) | PlayerEvent::FrameSaved { text, .. } => self.say_small(text, cx),
+                PlayerEvent::Flash { .. } | PlayerEvent::Skipped { .. } => true,
+                _ => false,
+            };
+            if said {
+                return;
+            }
+        }
         let mut say = |text: String| window.push_notification(Notification::info(text), cx);
         match event {
             PlayerEvent::Flash { icon, text, for_time } => self.controls.update(cx, |c, cx| c.flash(icon, text.into(), for_time, cx)),
@@ -424,8 +482,9 @@ impl PlayerPage {
             Wants::Browser(address) => cx.open_url(&address),
             Wants::Folder(folder) => cx.open_with_system(&folder),
             Wants::Shortcuts => cx.emit(Said::Shortcuts),
+            Wants::MiniPlayer if self.small.is_some() => self.grow(true, window, cx),
+            Wants::MiniPlayer => self.shrink(window, cx),
             Wants::LockTouch
-            | Wants::MiniPlayer
             | Wants::FindSubtitles
             | Wants::Statistics
             | Wants::StatisticsSize
@@ -629,12 +688,13 @@ impl PlayerPage {
     // ------------------------------------------------------------------ what the engine is to know
 
     fn tell_around(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let small = self.small.as_ref().filter(|s| s.there).map(|s| s.view.read(cx).clearance());
         let c = self.controls.read(cx);
         let now = Around {
             fullscreen: window.is_fullscreen(),
-            controls: c.shown(),
-            clearance: c.clearance(),
-            menu: c.has_menu() || self.covered,
+            controls: small.map_or(c.shown(), |(taken, _)| taken > 0.),
+            clearance: small.unwrap_or(c.clearance()),
+            menu: small.is_none() && (c.has_menu() || self.covered),
             mini: self.here.mini,
             touch: false,
             statistics: false,
@@ -672,7 +732,7 @@ impl Render for PlayerPage {
                 this.hangs(&files, cx);
             }))
             .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| this.falls(files, cx)))
-            .when(self.state.open, |d| d.children(self.video.as_ref().map(Video::place)).child(deferred(div().size_full().child(self.controls.clone()))))
+            .when(self.open(), |d| d.children(self.spot.as_ref().map(Spot::place)).child(deferred(div().size_full().child(self.controls.clone()))))
     }
 }
 

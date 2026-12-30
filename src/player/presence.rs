@@ -30,6 +30,36 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("tab", NextControl, Some("Player")), KeyBinding::new("shift-tab", PreviousControl, Some("Player"))]);
 }
 
+/// Counts the wheel in steps.
+#[derive(Default)]
+pub(super) struct Steps {
+    sum: f32,
+    last: Option<Instant>,
+}
+
+impl Steps {
+    /// How many this is: one for a notch of a wheel; small ones add up.
+    pub fn count(&mut self, delta: ScrollDelta, now: Instant) -> i32 {
+        let y = match delta {
+            ScrollDelta::Lines(lines) if lines.y.abs() >= 1. => {
+                self.sum = 0.;
+                return (lines.y / 3.).round().abs().max(1.) as i32 * lines.y.signum() as i32;
+            }
+            ScrollDelta::Lines(lines) => lines.y / 3. * STEP,
+            ScrollDelta::Pages(pages) => pages.y * STEP,
+            ScrollDelta::Pixels(pixels) => f32::from(pixels.y),
+        };
+        if y * self.sum < 0. || self.last.is_none_or(|last| now.saturating_duration_since(last) >= REST) {
+            self.sum = 0.;
+        }
+        self.last = Some(now);
+        self.sum += y;
+        let steps = (self.sum / STEP).trunc();
+        self.sum -= steps * STEP;
+        steps as i32
+    }
+}
+
 pub(super) struct Presence {
     /// Somebody was there a moment ago.
     awake: bool,
@@ -45,7 +75,7 @@ pub(super) struct Presence {
     pub over: bool,
     /// A button of the mouse is down.
     down: bool,
-    wheel: (f32, Option<Instant>),
+    wheel: Steps,
     /// The pointer was hidden with them.
     alone: bool,
     _goes: Task<()>,
@@ -65,7 +95,7 @@ impl Presence {
             at: None,
             over: false,
             down: false,
-            wheel: (0., None),
+            wheel: Steps::default(),
             alone: false,
             _goes: goes(cx),
         }
@@ -211,27 +241,8 @@ impl Controls {
         }
     }
 
-    /// How many steps of the volume this is: one for a notch of a wheel; small ones add up.
     pub(super) fn steps(&mut self, delta: ScrollDelta, cx: &App) -> i32 {
-        let now = cx.background_executor().now();
-        let (sum, last) = &mut self.presence.wheel;
-        let y = match delta {
-            ScrollDelta::Lines(lines) if lines.y.abs() >= 1. => {
-                *sum = 0.;
-                return (lines.y / 3.).round().abs().max(1.) as i32 * lines.y.signum() as i32;
-            }
-            ScrollDelta::Lines(lines) => lines.y / 3. * STEP,
-            ScrollDelta::Pages(pages) => pages.y * STEP,
-            ScrollDelta::Pixels(pixels) => f32::from(pixels.y),
-        };
-        if y * *sum < 0. || last.is_none_or(|last| now.saturating_duration_since(last) >= REST) {
-            *sum = 0.;
-        }
-        *last = Some(now);
-        *sum += y;
-        let steps = (*sum / STEP).trunc();
-        *sum -= steps * STEP;
-        steps as i32
+        self.presence.wheel.count(delta, cx.background_executor().now())
     }
 
     /// Sees every movement of the pointer, whatever lies under it.

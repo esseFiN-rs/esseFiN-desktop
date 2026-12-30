@@ -1,0 +1,210 @@
+//! The page and its small window: two windows that nobody sees.
+
+use std::time::Duration;
+
+use essefin_engine::jellyfin::start::Start;
+use essefin_engine::settings::desktop::SECTION_STATE;
+use essefin_engine::video::player::{Asks, Level, PlayerEvent, Question};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyWindowHandle, Bounds, Entity, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size};
+use serde_json::json;
+
+use super::Said;
+use super::tests::{Watching, watch};
+use crate::player::Ask;
+use crate::player::mini::{Does, Mini, Rect, Stay};
+use crate::trial;
+
+impl Watching<'_> {
+    fn small(&mut self) -> Option<(Entity<Mini>, AnyWindowHandle)> {
+        self.t.page.read_with(self.t.cx, |p, _| p.small.as_ref().filter(|s| s.there).map(|s| (s.view.clone(), s.window)))
+    }
+    fn windows(&mut self) -> usize {
+        self.t.cx.run_until_parked();
+        self.t.cx.update(|_, cx| cx.windows().len())
+    }
+    fn on_screen(&mut self) -> bool {
+        self.t.page.read_with(self.t.cx, |p, _| p.open())
+    }
+    fn shrinks(&mut self) -> Entity<Mini> {
+        self.t.cx.simulate_keystrokes("p");
+        let page = self.t.page.clone();
+        self.t.until("the small window", |cx| page.read_with(cx, |p, _| p.small.as_ref().is_some_and(|s| s.there)));
+        self.fills_the_display();
+        self.small().unwrap().0
+    }
+    /// The desktop tells a layer how large it is.
+    fn fills_the_display(&mut self) {
+        let (_, window) = self.small().unwrap();
+        VisualTestContext::from_window(window, self.t.cx).simulate_resize(size(px(1920.), px(1080.)));
+        self.t.cx.run_until_parked();
+    }
+    fn does(&mut self, does: Does) {
+        let (view, _) = self.small().unwrap();
+        view.update(self.t.cx, |_, cx| cx.emit(does));
+        self.t.cx.run_until_parked();
+    }
+    fn hears(&mut self, event: PlayerEvent) {
+        let page = self.t.page.clone();
+        self.t.cx.update(|window, cx| page.update(cx, |p, cx| p.heard(event, window, cx)));
+        self.t.cx.run_until_parked();
+    }
+    fn note(&mut self) -> String {
+        let (view, _) = self.small().unwrap();
+        view.read_with(self.t.cx, |m, _| m.shown_note().unwrap_or_default().to_string())
+    }
+    fn saved(&mut self) -> serde_json::Value {
+        self.t.page.read_with(self.t.cx, |p, _| p.settings.get(SECTION_STATE, "miniPlayer"))
+    }
+}
+
+/// The same stream goes on, and the pages are free.
+#[gpui_kit::test]
+fn p_takes_it_to_a_small_window_and_back(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    assert!(w.t.page.read_with(w.t.cx, |p, _| p.here.mini && p.told.mini));
+    w.ask(Ask::Fullscreen);
+    assert!(w.full());
+    let view = w.shrinks();
+    assert_eq!((w.windows(), w.on_screen(), w.full()), (2, false, false));
+    assert!(!w.there("play") && w.state().open);
+    assert_eq!(w.t.page.read_with(w.t.cx, |p, _| p.title()), None);
+    let page = w.t.page.clone();
+    let before = page.read_with(w.t.cx, |p, _| p.position.at);
+    w.t.until("the time to run", |cx| page.read_with(cx, |p, _| p.position.at > before + 0.2));
+    assert!(view.read_with(w.t.cx, |m, _| m.place().is_some_and(|r| r.w == 480.)));
+    w.does(Does::Full);
+    assert_eq!((w.windows(), w.on_screen()), (1, true));
+    assert!(w.there("play") && !w.state().paused);
+    assert_eq!(w.fake.seen().iter().filter(|s| s.path.ends_with("/PlaybackInfo")).count(), 1);
+}
+
+#[gpui_kit::test]
+fn its_cross_ends_the_film(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    w.shrinks();
+    w.does(Does::Ask(Ask::PlayPause));
+    w.until("the pause", |s| s.paused);
+    w.does(Does::Stop);
+    w.closes();
+    assert_eq!((w.windows(), w.on_screen()), (1, false));
+}
+
+#[gpui_kit::test]
+fn it_opens_where_it_was_let_go(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    let view = w.shrinks();
+    let free = view.read_with(w.t.cx, |m, _| m.place()).unwrap();
+    // (This film is a square; and the second window of a test is lower than the first.)
+    let r = Rect { x: free.x - 200., y: free.y - 300., w: 320., h: 320. };
+    view.update(w.t.cx, |m, _| m.stand(r));
+    w.does(Does::Moved(r));
+    let saved = w.saved();
+    assert_eq!((&saved["x"], &saved["y"], &saved["w"]), (&json!(r.x), &json!(r.y), &json!(320.)));
+    w.does(Does::Full);
+    let view = w.shrinks();
+    assert_eq!(view.read_with(w.t.cx, |m, _| m.place()), Some(r));
+}
+
+#[gpui_kit::test]
+fn another_title_plays_in_the_large_player(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    w.shrinks();
+    let next = trial::film(&w.fake, 2, 60);
+    let (page, start) = (w.t.page.clone(), Start::from(next.clone()));
+    w.t.cx.update(|window, cx| page.update(cx, |p, cx| p.play(start, window, cx)));
+    w.until("the next film", |s| s.playing.as_ref().is_some_and(|p| p.item.id == next.id) && s.cover.is_none());
+    assert_eq!((w.windows(), w.on_screen()), (1, true));
+    assert!(!w.said.borrow().iter().any(|s| matches!(s, Said::Closed { .. })));
+}
+
+/// "Still watching?" can be answered there, and nothing else.
+#[gpui_kit::test]
+fn a_question_needs_the_large_player(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    w.shrinks();
+    let ask = |w: &mut Watching, asks| {
+        let mut state = w.state();
+        state.question = Some(Question { id: 1, asks, title: None, text: "?".into(), yes: "Yes".into(), no: None }.into());
+        let page = w.t.page.clone();
+        w.t.cx.update(|window, cx| page.update(cx, |p, cx| p.follow(state, window, cx)));
+        w.t.cx.run_until_parked();
+    };
+    ask(&mut w, Asks::StillWatching);
+    assert!(!w.on_screen());
+    ask(&mut w, Asks::TryAgain);
+    assert_eq!((w.windows(), w.on_screen()), (1, true));
+}
+
+#[gpui_kit::test]
+fn a_window_the_desktop_closes_gives_the_video_back(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    w.shrinks();
+    let (_, window) = w.small().unwrap();
+    VisualTestContext::from_window(window, w.t.cx).update(|window, _| window.remove_window());
+    assert_eq!((w.windows(), w.on_screen()), (1, true));
+    assert!(!w.state().paused);
+}
+
+#[gpui_kit::test]
+fn what_happens_is_said_in_it(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    w.shrinks();
+    let level = |percent, dimmed| PlayerEvent::Level(Level { icon: "volume_up", percent, slider: 0.6, mark: -1., dimmed });
+    w.hears(level(65., false));
+    assert_eq!(w.note(), "Volume 65 %");
+    w.hears(level(65., true));
+    assert_eq!(w.note(), "Volume 0 %");
+    w.hears(level(70., true));
+    assert_eq!(w.note(), "Volume 70 %");
+    w.after(1600);
+    assert_eq!(w.note(), "");
+    w.hears(PlayerEvent::Say("Saved".into()));
+    w.after(2900);
+    assert_eq!(w.note(), "Saved");
+}
+
+#[gpui_kit::test]
+fn always_full_screen_has_no_small_window(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.t.page.read_with(w.t.cx, |p, _| p.settings.set("main", "forceAlwaysFS", json!(true)));
+    w.film(1);
+    assert!(!w.t.page.read_with(w.t.cx, |p, _| p.here.mini));
+    w.t.cx.simulate_keystrokes("p");
+    w.after(300);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!((w.windows(), w.on_screen()), (1, true));
+}
+
+/// Without layers it is a window as others are, and the desktop knows where that stands.
+#[gpui_kit::test]
+fn an_ordinary_window_is_remembered_where_it_stands(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    let page = w.t.page.clone();
+    let bounds = Bounds::new(point(px(300.), px(200.)), size(px(400.), px(225.)));
+    let made = w.t.cx.update(|window, cx| {
+        let (osd, style) = page.read_with(cx, |p, _| (crate::player::shown::osd(&p.state, &p.position, &p.here), p.style));
+        let view = cx.new(|cx| Mini::new(osd, style, Stay::Window, 16. / 9., None, cx));
+        let shown = view.clone();
+        let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+        let (page, main) = (page.clone(), window.window_handle());
+        let opened = cx.open_window(options, move |_, _| shown);
+        cx.spawn(async move |cx| {
+            let into = opened.await.unwrap();
+            main.update(cx, |_, window, cx| page.update(cx, |p, cx| p.follow_into(into.into(), view, window.display(cx), window, cx)))
+        })
+    });
+    made.detach();
+    w.t.until("the small window", |cx| page.read_with(cx, |p, _| p.small.as_ref().is_some_and(|s| s.there)));
+    w.does(Does::Full);
+    let saved = w.saved();
+    assert_eq!((&saved["x"], &saved["y"], &saved["w"]), (&json!(300.), &json!(200.), &json!(400.)));
+}

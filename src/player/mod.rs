@@ -9,6 +9,7 @@ mod glide;
 mod glyphs;
 mod material;
 mod menu;
+mod mini;
 mod minimal;
 mod offers;
 mod osd;

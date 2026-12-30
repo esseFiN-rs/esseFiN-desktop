@@ -222,7 +222,7 @@ impl Shell {
                 cx.observe(&home, |_, _, cx| cx.notify()).detach();
                 cx.subscribe_in(&home, window, |this, _, said: &Said, window, cx| match said {
                     Said::Open(route) => this.open(route.as_ref().clone(), window, cx),
-                    Said::Play(start) => this.play(start.as_ref().clone(), cx),
+                    Said::Play(start) => this.play(start.as_ref().clone(), window, cx),
                     Said::Colour(colour) => this.colour(*colour, window, cx),
                 })
                 .detach();
@@ -270,9 +270,9 @@ impl Shell {
         cx.notify();
     }
 
-    fn play(&mut self, start: Start, cx: &mut Context<Self>) {
+    fn play(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(player) = &self.player {
-            player.read(cx).play(start);
+            player.update(cx, |player, cx| player.play(start, window, cx));
         }
     }
 
