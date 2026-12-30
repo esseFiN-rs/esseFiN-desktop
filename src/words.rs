@@ -17,15 +17,14 @@ pub fn tr_with(key: &str, args: &[&str]) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+
+    use essefin_engine::text::is_known;
 
     /// A text that is not there would show its key.
     #[test]
     fn every_text_the_app_asks_for_is_there() {
         let own = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let texts = std::fs::read(own.join("../essefin-engine/strings/en-us.json")).unwrap();
-        let texts: HashMap<String, String> = serde_json::from_slice(&texts).unwrap();
         let mut files = vec![own.join("src/shell.rs")];
         find(&own.join("src/pages"), &mut files);
         let mut asked = Vec::new();
@@ -35,7 +34,7 @@ mod tests {
             asked.extend(code.split("tr(\"").skip(1).filter_map(|s| s.split_once('"')).map(|(key, _)| key.to_owned()));
         }
         assert!(asked.len() > 20, "only {asked:?}");
-        asked.retain(|key| !texts.contains_key(key));
+        asked.retain(|key| !is_known(key));
         assert!(asked.is_empty(), "{asked:?}");
     }
 

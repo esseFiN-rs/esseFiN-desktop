@@ -1839,6 +1839,7 @@ dependencies = [
 [[package]]
 name = "essefin-engine"
 version = "0.1.0"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=aedd4b04b205fba0571ff537180193e988019687#aedd4b04b205fba0571ff537180193e988019687"
 dependencies = [
  "anyhow",
  "blurhash",
@@ -3971,6 +3972,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jellyfin-api"
 version = "0.1.0"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=aedd4b04b205fba0571ff537180193e988019687#aedd4b04b205fba0571ff537180193e988019687"
 dependencies = [
  "bytes",
  "futures-util",
@@ -4651,6 +4653,7 @@ checksum = "7ebb8d8732c6a6df3d8f032a82911cfc747e00efb95cc46e8d0acd5b5b88570c"
 [[package]]
 name = "media-rules"
 version = "0.1.0"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=aedd4b04b205fba0571ff537180193e988019687#aedd4b04b205fba0571ff537180193e988019687"
 dependencies = [
  "jellyfin-api",
  "libc",
@@ -7469,6 +7472,7 @@ dependencies = [
 [[package]]
 name = "symphh-engine"
 version = "0.2.0"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=11d43a2264e3eb5e6e4df200a570f1a307953873#11d43a2264e3eb5e6e4df200a570f1a307953873"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -7492,6 +7496,7 @@ dependencies = [
 [[package]]
 name = "symphh-opus"
 version = "0.1.0"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=11d43a2264e3eb5e6e4df200a570f1a307953873#11d43a2264e3eb5e6e4df200a570f1a307953873"
 dependencies = [
  "opus1",
  "symphonia-core",
@@ -7500,6 +7505,7 @@ dependencies = [
 [[package]]
 name = "symphonia"
 version = "0.5.5"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=11d43a2264e3eb5e6e4df200a570f1a307953873#11d43a2264e3eb5e6e4df200a570f1a307953873"
 dependencies = [
  "lazy_static",
  "symphh-opus",
@@ -7542,6 +7548,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-aac"
 version = "0.5.5"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=11d43a2264e3eb5e6e4df200a570f1a307953873#11d43a2264e3eb5e6e4df200a570f1a307953873"
 dependencies = [
  "lazy_static",
  "log",

@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.95"
 description = "Jellyfin, but with finesse"
 license = "GPL-3.0-only"
-repository = "https://github.com/esseFiN-rs/essefin"
+repository = "https://github.com/esseFiN-rs/esseFiN-desktop"
 publish = false
 
 [dependencies]
@@ -13,8 +13,8 @@ anyhow = "1"
 chrono = "0.4"
 dirs = "6"
 env_logger = "0.11"
-# Jellyfin and playback, with no window. By path until it has a place on the net.
-essefin-engine = { path = "../essefin-engine" }
+# Jellyfin and playback, with no window.
+essefin-engine = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "aedd4b04b205fba0571ff537180193e988019687" }
 # GPUI Kit = GPUI + gpui-base + gpui-component + Lucide icons, re-exported as one
 # crate. Pinned exactly; Cargo.lock pins everything else. `gpui-fast` is the GPUI
 # that can show a video between a page and its controls.
@@ -40,5 +40,5 @@ strip = "debuginfo"
 # symphh-engine's two changed decoders. A patch counts only in the package that
 # is being built, so they are named here too, though the engines name them.
 [patch.crates-io]
-symphonia-codec-aac = { path = "../symphh-engine-essefin/vendor/symphonia-codec-aac" }
-symphonia = { path = "../symphh-engine-essefin/vendor/symphonia" }
+symphonia-codec-aac = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "11d43a2264e3eb5e6e4df200a570f1a307953873" }
+symphonia = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "11d43a2264e3eb5e6e4df200a570f1a307953873" }

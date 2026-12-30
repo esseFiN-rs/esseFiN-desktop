@@ -9,7 +9,16 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-engine=$here/../essefin-engine
+# The pretend server is in the engine's repository.
+engine=${ESSEFIN_ENGINE:-}
+for place in "$here/../esseFiN-engine" "$here/../essefin-engine"; do
+    [ -n "$engine" ] || [ ! -d "$place" ] || engine=$place
+done
+if [ -z "$engine" ]; then
+    echo "It needs the engine's repository beside this one:" >&2
+    echo "  git clone https://github.com/esseFiN-rs/esseFiN-engine \"$here/../esseFiN-engine\"" >&2
+    exit 1
+fi
 (cd "$engine" && cargo build -q -p fake-server)
 (cd "$here" && cargo build -q)
 built() {
