@@ -88,7 +88,7 @@ impl Menu {
     }
 
     /// One level back. False: there is none.
-    fn back(&mut self, at: Option<Point<Pixels>>) -> bool {
+    pub(super) fn back(&mut self, at: Option<Point<Pixels>>) -> bool {
         if self.level.is_empty() {
             return false;
         }

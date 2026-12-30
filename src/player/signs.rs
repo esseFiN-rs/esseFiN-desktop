@@ -259,6 +259,10 @@ impl Controls {
     }
 
     pub fn level(&mut self, level: Level, cx: &mut Context<Self>) {
+        // The slider under the pointer shows it already.
+        if self.over_controls() && level.icon.starts_with("volume") {
+            return;
+        }
         self.signs.flash.hide();
         self.signs.level.show(level, LEVEL, |s| &mut s.level, cx);
     }

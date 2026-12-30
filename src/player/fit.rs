@@ -83,6 +83,11 @@ impl Fit {
         if self.tiny { 2. } else { 6. * self.s }
     }
 
+    /// How high the top bar is.
+    pub fn top_bar(&self) -> f32 {
+        16. + self.button()
+    }
+
     /// Where the controls at the foot of the window begin.
     pub fn controls_top(&self) -> f32 {
         self.height - self.seek_bar() - self.row_height() - self.foot()

@@ -49,6 +49,7 @@ impl Controls {
     pub(super) fn minimal(&mut self, fit: &Fit, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let s = fit.s;
         let foot = fit.height - fit.controls_top();
+        let (top, bottom) = self.presence.at(cx.background_executor().now());
         div()
             .relative()
             .size_full()
@@ -56,22 +57,26 @@ impl Controls {
             .text_color(style::text())
             .line_height(relative(TEXT))
             .children(self.signs_under(fit, cx))
-            .child(div().absolute().top_0().left_0().w_full().h(px(128. * s)).child(style::top_shade()))
-            .child(div().absolute().bottom_0().left_0().w_full().h(px((200. * s).max(foot + 96.))).child(style::foot_shade()))
-            .child(self.top_bar(fit, cx))
-            .child(
-                v_flex()
+            .children((top > 0.).then(|| {
+                let shade = div().absolute().top_0().left_0().w_full().h(px(128. * s)).child(style::top_shade());
+                div().absolute().size_full().opacity(top).child(shade).child(self.top_bar(fit, cx))
+            }))
+            .children((bottom > 0.).then(|| {
+                let shade = div().absolute().bottom_0().left_0().w_full().h(px((200. * s).max(foot + 96.))).child(style::foot_shade());
+                let controls = v_flex()
                     .id("controls")
                     .absolute()
                     .bottom_0()
                     .left_0()
                     .w_full()
                     .h(px(foot))
+                    .occlude()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::Active)))
                     .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| this.wheel(e, cx)))
                     .child(div().px(px(fit.gutter)).child(self.seek_bar(fit, window, cx)))
-                    .child(self.row(fit, window, cx)),
-            )
+                    .child(self.row(fit, window, cx));
+                div().absolute().size_full().opacity(bottom).child(shade).child(controls)
+            }))
             .children(self.skip_sign(fit, cx))
             .children(self.offers_layer(fit, window, cx))
             .children(self.over_layer(fit, window, cx))
@@ -109,6 +114,7 @@ impl Controls {
             .pb(px(6.))
             .pl(px(left))
             .pr(px(right))
+            .occlude()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::Active)))
             .child(self.button(back, fit, cx))
             .child(
@@ -176,6 +182,7 @@ impl Controls {
             .relative()
             .w_full()
             .h(px(fit.seek_bar()))
+            .when(osd.can_seek, |d| d.track_focus(&self.handle("seek", cx)).focus_visible(|d| d.rounded(px(6.)).border_2().border_color(style::accent())))
             .child(bar.absolute().size_full())
             .when(osd.can_seek, |d| d.child(grip(Rail::Seek, 0., &cx.entity())))
             .children(bubble)
@@ -237,7 +244,7 @@ impl Controls {
             .font_features(digits())
             .child(small(time).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap())
             .children(self.tip("time", osd.ends_at.clone(), tip, fit.button()))
-            .tab_index(0)
+            .track_focus(&self.handle("time", cx))
             .focus_visible(|d| d.rounded(px(6.)).border_2().border_color(style::accent()))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::ToggleRemaining)))
@@ -295,6 +302,8 @@ impl Controls {
                         .relative()
                         .w(px(width))
                         .h(px(fit.button()))
+                        .track_focus(&self.handle("volume-slider", cx))
+                        .focus_visible(|d| d.rounded(px(6.)).border_2().border_color(style::accent()))
                         .overflow_hidden()
                         .opacity(out)
                         .child(self.volume_bar(s))

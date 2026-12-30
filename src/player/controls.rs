@@ -14,6 +14,7 @@ use super::menu::{Menu, Row};
 use super::osd::{Ask, Osd};
 use super::offers::Offers;
 use super::over::{Over, What};
+use super::presence::Presence;
 use super::rail::Rail;
 use super::signs::Signs;
 
@@ -32,6 +33,9 @@ pub struct Controls {
     pub(super) over: Option<&'static str>,
     pub(super) tip: bool,
     over_volume: bool,
+    /// The keyboard is on it.
+    keys_volume: bool,
+    pub(super) presence: Presence,
     /// The seek bar grows under the pointer.
     pub(super) bar: Glide,
     /// The volume slides out of its button.
@@ -48,14 +52,16 @@ pub struct Controls {
 impl EventEmitter<Ask> for Controls {}
 
 impl Controls {
-    pub fn new(osd: Osd) -> Self {
+    pub fn new(osd: Osd, cx: &mut Context<Self>) -> Self {
         Self {
+            presence: Presence::new(osd.cover.is_some(), cx),
             osd,
             held: None,
             over_bar: None,
             over: None,
             tip: false,
             over_volume: false,
+            keys_volume: false,
             bar: Glide::new(Duration::from_millis(120)),
             volume: Glide::new(Duration::from_millis(200)),
             edges: ["tracks", "settings"].map(|id| (id, Rc::default())).into(),
@@ -67,7 +73,12 @@ impl Controls {
     }
 
     pub fn show(&mut self, osd: Osd, cx: &mut Context<Self>) {
+        // Its card is large, and whoever wants them brings them back.
+        let comes = osd.up_next.is_some() && self.osd.up_next.is_none();
         self.osd = osd;
+        if comes {
+            self.sleep(cx);
+        }
         cx.notify();
     }
 
@@ -124,10 +135,30 @@ impl Controls {
         self.turn(cx);
     }
 
+    pub(super) fn keys_on_volume(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.keys_volume != on {
+            self.keys_volume = on;
+            self.turn(cx);
+        }
+    }
+
+    /// Somebody drags one of the bars.
+    pub(super) fn holds(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// They are gone, and the pointer with them.
+    pub(super) fn leave_bars(&mut self, cx: &mut Context<Self>) {
+        (self.over, self.over_volume) = (None, false);
+        self.no_tip(cx);
+        self.look(None, cx);
+        self.turn(cx);
+    }
+
     fn turn(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         self.bar.turn(self.osd.can_seek && (self.over_bar.is_some() || self.held(Rail::Seek).is_some()), now);
-        self.volume.turn(self.over_volume || self.held(Rail::Volume).is_some(), now);
+        self.volume.turn(self.over_volume || self.keys_volume || self.held(Rail::Volume).is_some(), now);
         cx.notify();
     }
 
@@ -177,10 +208,11 @@ impl Controls {
     }
 
     pub(super) fn wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
-        let up = f32::from(e.delta.pixel_delta(px(20.)).y);
-        if up != 0. {
-            cx.emit(Ask::Louder(up > 0.));
+        if e.delta.pixel_delta(px(20.)).y != px(0.) {
+            let steps = self.steps(e.delta, cx);
+            (0..steps.abs()).for_each(|_| cx.emit(Ask::Louder(steps > 0)));
         }
+        self.activity(cx);
         cx.emit(Ask::Active);
         cx.stop_propagation();
     }
@@ -190,14 +222,17 @@ impl Render for Controls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = cx.background_executor().now();
         self.follow_question(window, cx);
+        let presence = self.follow_presence(now, window, cx);
         let (signs, menu) = (self.signs.follow(&self.osd, now), self.has_menu());
-        let offers = self.offers.follow(&self.osd, menu, now);
-        if signs || offers || self.bar.moves(now) || self.volume.moves(now) {
+        let offers = self.offers.follow(&self.osd, menu, self.shown(), now);
+        self.follow_offer(window, cx);
+        if presence || signs || offers || self.bar.moves(now) || self.volume.moves(now) {
             window.request_animation_frame();
         }
         let view = window.viewport_size();
         let fit = Fit::new(f32::from(view.width), f32::from(view.height));
-        self.minimal(&fit, window, cx)
+        let all = self.minimal(&fit, window, cx);
+        self.surface(fit, all.into_any_element(), cx)
     }
 }
 

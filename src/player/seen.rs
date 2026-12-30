@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Bounds, Context, Modifiers, MouseButton, Pixels, SharedString, TestAppContext, point, px, size};
+use gpui_kit::{Bounds, Context, Focusable as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, SharedString, TestAppContext, point, px, size};
 
 use super::controls::Controls;
 use super::fit::Has;
@@ -40,10 +40,12 @@ pub struct Seen<'a> {
 }
 
 pub fn open(cx: &mut TestAppContext, osd: Osd, w: f32, h: f32) -> Seen<'_> {
-    let t = trial::page(cx, |_, _| Controls::new(osd));
+    let t = trial::page(cx, |_, cx| Controls::new(osd, cx));
     let asked = Rc::new(RefCell::new(Vec::new()));
     let heard = asked.clone();
     let page = t.page.clone();
+    // The page gives them the keys.
+    t.cx.update(|window, cx| window.focus(&page.focus_handle(cx), cx));
     t.cx.update(|_, cx| cx.subscribe(&page, move |_, ask: &Ask, _| heard.borrow_mut().push(ask.clone())).detach());
     t.cx.simulate_resize(size(px(w), px(h)));
     t.cx.run_until_parked();
@@ -108,9 +110,12 @@ impl Seen<'_> {
     pub fn lit(&mut self, ids: &[String]) -> Option<String> {
         self.list(ids).into_iter().find_map(|id| id.strip_suffix('*').map(str::to_owned))
     }
-    pub fn keys(&mut self, keys: &str) {
-        self.t.cx.simulate_keystrokes(keys);
-        self.t.cx.run_until_parked();
+    pub fn keys(&mut self, keys: &'static str) {
+        for key in keys.split(' ') {
+            self.t.cx.simulate_keystrokes(key);
+            self.t.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+            self.t.cx.run_until_parked();
+        }
     }
     pub fn press(&mut self, id: &str) -> gpui_kit::Point<Pixels> {
         let at = self.t.cx.update(|window, _| window.find(SharedString::from(id.to_owned())).bounds().center());

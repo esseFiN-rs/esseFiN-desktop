@@ -21,6 +21,11 @@ impl Glide {
         Self { from: 0., to: 0., since: None, comes, goes }
     }
 
+    /// It is at this end from the start.
+    pub fn starts(self, on: bool) -> Self {
+        Self { to: if on { 1. } else { 0. }, ..self }
+    }
+
     fn lasts(&self) -> Duration {
         if self.to > 0. { self.comes } else { self.goes }
     }
@@ -62,6 +67,13 @@ mod tests {
         g.turn(false, start + ms(500));
         assert!(g.at(start + ms(600)) > 0. && g.moves(start + ms(600)));
         assert_eq!((g.at(start + ms(700)), g.moves(start + ms(700))), (0., false));
+    }
+
+    #[test]
+    fn it_may_be_there_from_the_start() {
+        let (start, g) = (Instant::now(), Glide::new(Duration::from_millis(200)));
+        assert_eq!((g.starts(true).at(start), g.starts(true).moves(start)), (1., false));
+        assert_eq!(g.starts(false).at(start), 0.);
     }
 
     #[test]

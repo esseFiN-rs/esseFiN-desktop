@@ -253,7 +253,7 @@ impl Panel {
     }
 
     /// One list back. False: there is none.
-    fn back(&mut self, t: &Tracks, at: Option<Point<Pixels>>) -> bool {
+    pub(super) fn back(&mut self, t: &Tracks, at: Option<Point<Pixels>>) -> bool {
         let Some((opener, _)) = t.opened(&self.level) else { return false };
         let row = t.more.iter().position(|row| row.id == opener.id).unwrap_or_default();
         self.go(t, None, t.subtitles.len() + row, at);

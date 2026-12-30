@@ -65,6 +65,7 @@ impl Controls {
         let (id, press) = (b.id, b.press);
         let edge = self.edge(id);
         let measured = edge.clone();
+        let handle = self.handle(id, cx);
         div()
             .id(id)
             .group(id)
@@ -99,7 +100,7 @@ impl Controls {
             .children(self.tip(id, b.name, b.tip, side))
             .when(b.usable, |d| {
                 d.cursor_pointer()
-                    .tab_index(0)
+                    .track_focus(&handle)
                     .focus_visible(|d| d.rounded_full().border_2().border_color(style::accent()))
                     // The keys stay with the player.
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())

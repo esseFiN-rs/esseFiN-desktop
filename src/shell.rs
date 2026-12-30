@@ -50,6 +50,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-left", GoBack, Some("Shell")),
         KeyBinding::new("f11", ToggleFullscreen, Some("Shell")),
     ]);
+    crate::player::bind_keys(cx);
 }
 
 /// When the program ends, the keychain and the server are given a moment for what they were told

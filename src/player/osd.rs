@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{RenderImage, SharedString};
+use gpui_kit::{Modifiers, MouseButton, RenderImage, SharedString};
 
 use super::fit::Has;
 use super::offers::{Drop, Note, Question, Skip, UpNext};
@@ -124,6 +124,10 @@ pub enum Ask {
     Fullscreen,
     /// The pointer is over this part of the seek bar, or left it.
     Look(Option<f32>),
+    /// A click on the picture.
+    Mouse { button: MouseButton, double: bool, keys: Modifiers },
+    /// The wheel over the picture, in pixels, and how many steps of the volume that is.
+    Wheel { x: f32, y: f32, steps: i32, keys: Modifiers },
     /// Nothing, but somebody is there.
     Active,
 }

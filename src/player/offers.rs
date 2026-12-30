@@ -81,6 +81,8 @@ pub(super) struct Offers {
     skip: Skip,
     /// It was skipped already.
     done: bool,
+    /// Something is offered that could take the keys.
+    taken: bool,
     since: Option<Instant>,
     skips: Glide,
     next: UpNext,
@@ -98,6 +100,7 @@ impl Default for Offers {
         Self {
             skip: Skip::default(),
             done: false,
+            taken: false,
             since: None,
             skips: glide(200),
             next: UpNext::default(),
@@ -111,7 +114,7 @@ impl Default for Offers {
 
 impl Offers {
     /// Takes over what the player says. True: something here moves.
-    pub fn follow(&mut self, osd: &Osd, menu: bool, now: Instant) -> bool {
+    pub fn follow(&mut self, osd: &Osd, menu: bool, controls: bool, now: Instant) -> bool {
         let done = osd.skip.is_none() && !osd.skipped.is_empty();
         match &osd.skip {
             Some(skip) => {
@@ -127,7 +130,8 @@ impl Offers {
                 }
             }
         }
-        self.skips.turn((osd.skip.is_some() || done) && osd.up_next.is_none() && !menu, now);
+        let there = osd.skip.as_ref().is_some_and(|skip| skip.lasts.is_some() || controls);
+        self.skips.turn((there || done) && osd.up_next.is_none() && !menu, now);
         if let Some(next) = &osd.up_next {
             let to = next.progress.unwrap_or_default();
             if !self.nexts.on() {
@@ -164,6 +168,9 @@ fn foot_of(fit: &Fit, height: f32) -> f32 {
     if top - height < 0. { 8. } else { fit.height - top }
 }
 
+/// The button that is meant, whichever it is.
+pub(super) const OFFER: &str = "offer";
+
 /// One of the buttons on a card.
 struct Choice {
     id: &'static str,
@@ -183,7 +190,7 @@ impl Choice {
         width_of(&self.text, TEXT, window) + if self.icon.is_empty() { 36. } else { 62. }
     }
 
-    fn draw(self, cx: &Context<Controls>) -> impl IntoElement + use<> {
+    fn draw(self, focus: FocusHandle, cx: &Context<Controls>) -> impl IntoElement + use<> {
         let main = self.main.is_some();
         let colour = if main { style::on_accent() } else { style::text() };
         let ask = self.ask;
@@ -209,7 +216,7 @@ impl Choice {
             .children(self.main.filter(|part| *part > 0.).map(|part| div().absolute().left_0().top_0().h_full().w(relative(part.min(1.))).bg(black().opacity(0.12))))
             .children((!self.icon.is_empty()).then(|| glyph(self.icon, 22., colour)))
             .child(div().min_w_0().truncate().text_size(px(TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(colour).child(self.text))
-            .tab_index(0)
+            .track_focus(&focus)
             .focus_visible(|d| d.border_2().border_color(if main { style::on_accent() } else { style::accent() }))
             // The keys stay where they are.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -280,13 +287,38 @@ impl Controls {
         }
         let layer = |foot: f32| div().absolute().left_0().right_0().bottom(px(foot)).px(px(fit.gutter)).flex().flex_col().gap(px(APART));
         if let Some(line) = alone {
-            all.push(layer(foot_of(fit, NOTE)).items_center().child(line).into_any_element());
+            // Without the controls it stands at the edge.
+            let foot = if self.shown() { foot_of(fit, NOTE) } else { 28. * fit.s };
+            all.push(layer(foot).items_center().child(line).into_any_element());
         }
         if let Some((_, height, side)) = side.take() {
             let above = lifted.map(|line| div().w_full().flex().justify_center().child(line));
             all.push(layer(foot_of(fit, height)).items_end().children(above).child(side).into_any_element());
         }
         all
+    }
+
+    fn choice(&self, choice: Choice, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let id = if matches!(choice.id, "play-next" | "undo-stop") { OFFER } else { choice.id };
+        choice.draw(self.handle(id, cx), cx)
+    }
+
+    /// What is offered takes the keys from the picture, so that Enter does it, and gives them back.
+    pub(super) fn follow_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let there = self.offers.nexts.on() || self.offers.skips.on() && !self.offers.done;
+        let came = there && !std::mem::replace(&mut self.offers.taken, there);
+        let gone = match self.focused(window) {
+            Some(OFFER | "hide-next" | "stop-after") => !there,
+            Some("note-button") => self.osd.note.is_none(),
+            _ => false,
+        };
+        if came && self.presence.focus.is_focused(window) {
+            let offer = self.handle(OFFER, cx);
+            window.focus(&offer, cx);
+        } else if gone {
+            let picture = self.presence.focus.clone();
+            window.focus(&picture, cx);
+        }
     }
 
     fn skip_button(&self, fit: &Fit, window: &Window, cx: &Context<Self>) -> (AnyElement, f32) {
@@ -328,6 +360,8 @@ impl Controls {
             .hover(|d| d.bg(style::text()).border_color(style::text()))
             .child(label.group_hover("skip", dark))
             .child(div().group_hover("skip", dark).child(glyph_like_text("skip_next", 22. * s)))
+            .track_focus(&self.handle(OFFER, cx))
+            .focus_visible(|d| d.border_2().border_color(style::accent()))
             .cursor_pointer()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -406,7 +440,7 @@ impl Controls {
                     cx.emit(Ask::PlayNext);
                 }))
         });
-        let buttons = [Some(main), Some(hide), stop].into_iter().flatten().map(|b| b.draw(cx).into_any_element());
+        let buttons = [Some(main), Some(hide), stop].into_iter().flatten().map(|b| self.choice(b, cx).into_any_element());
         let card = div()
             .id("up-next")
             .test_support()
@@ -459,7 +493,7 @@ impl Controls {
                 cx.emit(Ask::Active);
             }))
             .child(div().min_w_0().truncate().text_size(px(TEXT)).child(note.text.clone()))
-            .children(button.map(|b| b.draw(cx)));
+            .children(button.map(|b| self.choice(b, cx)));
         (line.into_any_element(), width)
     }
 
@@ -499,7 +533,7 @@ impl Controls {
                 cx.stop_propagation();
             }))
             .child(words)
-            .child(div().flex_none().flex().flex_wrap().justify_end().gap(px(8.)).children(no.map(|b| b.draw(cx))).child(yes.draw(cx)));
+            .child(div().flex_none().flex().flex_wrap().justify_end().gap(px(8.)).children(no.map(|b| self.choice(b, cx))).child(self.choice(yes, cx)));
         Some(
             div()
                 .id("under-question")
@@ -679,7 +713,7 @@ mod tests {
         let long = "A very long name ".repeat(12);
         let up = UpNext { heading: long.clone().into(), title: long.clone().into(), info: long.clone().into(), ..next() };
         let note = Note { text: long.into(), button: "Not yet".into() };
-        let mut s = open(cx, Osd { up_next: Some(up), note: Some(note), ..osd() }, 1280., 720.);
+        let mut s = open(cx, Osd { up_next: Some(up), note: Some(note), paused: true, ..osd() }, 1280., 720.);
         for (w, h) in SIZES {
             s.resize(w, h);
             settled(&mut s);
@@ -717,7 +751,10 @@ mod tests {
         // Beside it there is room in a wide one.
         s.resize(1920., 1080.);
         settled(&mut s);
-        assert_eq!(s.place("note").unwrap().bottom(), s.place("up-next").unwrap().bottom());
+        // Lower than the card: the controls went when that came.
+        assert!((s.place("note").unwrap().bottom() - px(1080. - 28. * 1.35)).abs() < px(1.));
+        s.tell(|c, cx| c.activity(cx));
+        s.after(210);
         s.menu();
         assert!(s.place("note").is_none());
     }
