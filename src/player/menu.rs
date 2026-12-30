@@ -314,7 +314,7 @@ mod tests {
     }
 
     impl Seen<'_> {
-        fn menu(&mut self) {
+        pub(in crate::player) fn menu(&mut self) {
             let right = f32::from(self.place("settings").unwrap().right());
             let page = self.t.page.clone();
             self.t.cx.update(|window, cx| page.update(cx, |c, cx| c.open_menu("".into(), rows(), "settings", right, window, cx)));

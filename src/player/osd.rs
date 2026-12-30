@@ -6,6 +6,8 @@ use std::sync::Arc;
 use gpui_kit::{RenderImage, SharedString};
 
 use super::fit::Has;
+use super::offers::{Drop, Note, Question, Skip, UpNext};
+use super::signs::Cover;
 use super::tracks::Tracks;
 
 /// Everything that is on the controls, ready to be drawn.
@@ -19,7 +21,13 @@ pub struct Osd {
     pub fetching: SharedString,
     /// None: this title cannot be a favourite.
     pub favourite: Option<bool>,
+    /// Until its first picture is there.
+    pub cover: Option<Cover>,
     pub paused: bool,
+    /// It waits for data.
+    pub buffering: bool,
+    /// How much black lies over the video, 0 to 1.
+    pub dim: f32,
     pub can_seek: bool,
     /// How far it is, 0 to 1. None: nobody knows how long it is.
     pub at: Option<f32>,
@@ -44,6 +52,13 @@ pub struct Osd {
     pub has: Has,
     pub subtitles_on: bool,
     pub tracks: Tracks,
+    pub skip: Option<Skip>,
+    /// "Skipped Intro", for a moment.
+    pub skipped: SharedString,
+    pub up_next: Option<UpNext>,
+    pub note: Option<Note>,
+    pub question: Option<Question>,
+    pub drop: Option<Drop>,
     pub fullscreen: bool,
 }
 
@@ -93,6 +108,17 @@ pub enum Ask {
     Settings(f32),
     /// The row of a menu with this id.
     Choose(SharedString),
+    SkipSegment,
+    /// The next title, now.
+    PlayNext,
+    HideNext,
+    /// Playback ends with this title, or not after all.
+    StopAfter,
+    UndoStop,
+    /// The button of the note.
+    NoteChosen,
+    /// To the question with this number.
+    Answer(u64, bool),
     Reset,
     Mini,
     Fullscreen,

@@ -12,8 +12,10 @@ use super::fit::Fit;
 use super::glide::Glide;
 use super::menu::{Menu, Row};
 use super::osd::{Ask, Osd};
+use super::offers::Offers;
 use super::over::{Over, What};
 use super::rail::Rail;
+use super::signs::Signs;
 
 /// How high a line of text is, beside its size.
 pub(super) const TEXT: f32 = 1.36;
@@ -38,6 +40,8 @@ pub struct Controls {
     edges: HashMap<&'static str, Rc<Cell<f32>>>,
     /// The menu or panel over them.
     pub(super) over_all: Option<Over>,
+    pub(super) signs: Signs,
+    pub(super) offers: Offers,
     _resting: Task<()>,
 }
 
@@ -56,6 +60,8 @@ impl Controls {
             volume: Glide::new(Duration::from_millis(200)),
             edges: ["tracks", "settings"].map(|id| (id, Rc::default())).into(),
             over_all: None,
+            signs: Signs::default(),
+            offers: Offers::default(),
             _resting: Task::ready(()),
         }
     }
@@ -183,7 +189,10 @@ impl Controls {
 impl Render for Controls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = cx.background_executor().now();
-        if self.bar.moves(now) || self.volume.moves(now) {
+        self.follow_question(window, cx);
+        let (signs, menu) = (self.signs.follow(&self.osd, now), self.has_menu());
+        let offers = self.offers.follow(&self.osd, menu, now);
+        if signs || offers || self.bar.moves(now) || self.volume.moves(now) {
             window.request_animation_frame();
         }
         let view = window.viewport_size();

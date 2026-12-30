@@ -55,6 +55,7 @@ impl Controls {
             .overflow_hidden()
             .text_color(style::text())
             .line_height(relative(TEXT))
+            .children(self.signs_under(fit, cx))
             .child(div().absolute().top_0().left_0().w_full().h(px(128. * s)).child(style::top_shade()))
             .child(div().absolute().bottom_0().left_0().w_full().h(px((200. * s).max(foot + 96.))).child(style::foot_shade()))
             .child(self.top_bar(fit, cx))
@@ -71,7 +72,11 @@ impl Controls {
                     .child(div().px(px(fit.gutter)).child(self.seek_bar(fit, window, cx)))
                     .child(self.row(fit, window, cx)),
             )
+            .children(self.skip_sign(fit, cx))
+            .children(self.offers_layer(fit, window, cx))
             .children(self.over_layer(fit, window, cx))
+            .children(self.question(fit, cx))
+            .children(self.drop_frame(fit))
     }
 
     fn top_bar(&self, fit: &Fit, cx: &Context<Self>) -> impl IntoElement + use<> {

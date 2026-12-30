@@ -36,6 +36,8 @@ const GLYPHS: &[(&str, char)] = &[
     ("bookmark", '\u{e866}'),
     ("bookmark_border", '\u{e867}'),
     ("brightness_high", '\u{e1ac}'),
+    ("brightness_low", '\u{e1ad}'),
+    ("brightness_medium", '\u{e1ae}'),
     ("calendar_today", '\u{e935}'),
     ("call_merge", '\u{e0b3}'),
     ("call_split", '\u{e0b6}'),

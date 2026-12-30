@@ -158,8 +158,13 @@ pub fn hung(anchor: Anchor, y: f32, what: impl IntoElement) -> impl IntoElement 
 }
 
 pub fn glyph(name: &str, size: f32, colour: Hsla) -> impl IntoElement + use<> {
+    glyph_like_text(name, size).text_color(colour)
+}
+
+/// In the colour of the text around it.
+pub fn glyph_like_text(name: &str, size: f32) -> Div {
     let sign: SharedString = glyphs::glyph(name).map(String::from).unwrap_or_default().into();
-    div().flex_none().size(px(size)).font_family(glyphs::FAMILY).text_size(px(size)).line_height(px(size)).text_color(colour).child(sign)
+    div().flex_none().size(px(size)).font_family(glyphs::FAMILY).text_size(px(size)).line_height(px(size)).child(sign)
 }
 
 /// Three quarters of a circle with an arrowhead, round the seconds. Drawn in a field of 24 × 24:

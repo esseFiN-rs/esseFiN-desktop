@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Bounds, Modifiers, MouseButton, Pixels, SharedString, TestAppContext, point, px, size};
+use gpui_kit::{Bounds, Context, Modifiers, MouseButton, Pixels, SharedString, TestAppContext, point, px, size};
 
 use super::controls::Controls;
 use super::fit::Has;
@@ -62,6 +62,17 @@ impl Seen<'_> {
     pub fn after(&mut self, ms: u64) {
         self.t.cx.executor().advance_clock(Duration::from_millis(ms));
         self.t.cx.update(|window, _| window.refresh());
+        self.t.cx.run_until_parked();
+    }
+    pub fn show(&mut self, osd: Osd) {
+        self.tell(|c, cx| c.show(osd, cx));
+    }
+    pub fn tell(&mut self, what: impl FnOnce(&mut Controls, &mut Context<Controls>)) {
+        self.t.page.update(self.t.cx, what);
+        self.t.cx.run_until_parked();
+    }
+    pub fn resize(&mut self, w: f32, h: f32) {
+        self.t.cx.simulate_resize(size(px(w), px(h)));
         self.t.cx.run_until_parked();
     }
     pub fn asked(&self) -> Vec<Ask> {
