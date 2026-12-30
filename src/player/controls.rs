@@ -12,6 +12,7 @@ use super::fit::Fit;
 use super::glide::Glide;
 use super::menu::{Menu, Row};
 use super::osd::{Ask, Osd};
+use super::over::{Over, What};
 use super::rail::Rail;
 
 /// How high a line of text is, beside its size.
@@ -35,7 +36,8 @@ pub struct Controls {
     pub(super) volume: Glide,
     /// Where buttons end on the right, for the menus that open from them.
     edges: HashMap<&'static str, Rc<Cell<f32>>>,
-    pub(super) menu: Option<Menu>,
+    /// The menu or panel over them.
+    pub(super) over_all: Option<Over>,
     _resting: Task<()>,
 }
 
@@ -53,7 +55,7 @@ impl Controls {
             bar: Glide::new(Duration::from_millis(120)),
             volume: Glide::new(Duration::from_millis(200)),
             edges: ["tracks", "settings"].map(|id| (id, Rc::default())).into(),
-            menu: None,
+            over_all: None,
             _resting: Task::ready(()),
         }
     }
@@ -65,24 +67,7 @@ impl Controls {
 
     /// Opens a menu whose right edge stands at `right`. `from`: the button it belongs to.
     pub fn open_menu(&mut self, title: SharedString, rows: Vec<Row>, from: &'static str, right: f32, window: &mut Window, cx: &mut Context<Self>) {
-        let (focus, before) = (cx.focus_handle(), window.focused(cx));
-        window.focus(&focus, cx);
-        self.menu = Some(Menu::new(title, rows, from, right, focus, before));
-        self.no_tip(cx);
-    }
-
-    pub fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(menu) = self.menu.take() {
-            match menu.before {
-                Some(before) => window.focus(&before, cx),
-                None => window.blur(cx),
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn has_menu(&self) -> bool {
-        self.menu.is_some()
+        self.open_over(from, right, What::Menu(Menu::new(title, rows)), window, cx);
     }
 
     pub(super) fn edge(&self, id: &str) -> Rc<Cell<f32>> {
@@ -111,7 +96,7 @@ impl Controls {
             self._resting = cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(TIP).await;
                 _ = this.update(cx, |this, cx| {
-                    this.tip = this.menu.is_none();
+                    this.tip = !this.has_menu();
                     cx.notify();
                 });
             });
@@ -209,88 +194,11 @@ impl Render for Controls {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::time::Duration;
-
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{Bounds, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, SharedString, TestAppContext, point, px, size};
+    use gpui_kit::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 
-    use super::super::fit::Has;
-    use super::super::menu::Row;
-    use super::super::osd::{Ask, Bubble, Osd, Side};
-    use super::Controls;
-    use crate::trial::{self, Trial};
-
-    const ALL: Has = Has { tracks: true, subtitles: true, queue: true, words: false, mini: true, reset: true };
-
-    fn osd() -> Osd {
-        Osd {
-            title: "Frieren".into(),
-            sub: "S1:E12 A Real Hero".into(),
-            favourite: Some(false),
-            can_seek: true,
-            at: Some(0.5),
-            position: "12:05".into(),
-            duration: "24:10".into(),
-            chapter: "The Forest".into(),
-            bubble: Bubble { time: "6:02".into(), remaining: "-18:08".into(), ..Default::default() },
-            volume: 80.,
-            volume_max: 100.,
-            skip_back: 10,
-            skip_forward: 30,
-            has: ALL,
-            ..Default::default()
-        }
-    }
-
-    struct Seen<'a> {
-        t: Trial<'a, Controls>,
-        asked: Rc<RefCell<Vec<Ask>>>,
-    }
-
-    fn open(cx: &mut TestAppContext, osd: Osd, w: f32, h: f32) -> Seen<'_> {
-        let t = trial::page(cx, |_, _| Controls::new(osd));
-        let asked = Rc::new(RefCell::new(Vec::new()));
-        let heard = asked.clone();
-        let page = t.page.clone();
-        t.cx.update(|_, cx| cx.subscribe(&page, move |_, ask: &Ask, _| heard.borrow_mut().push(ask.clone())).detach());
-        t.cx.simulate_resize(size(px(w), px(h)));
-        t.cx.run_until_parked();
-        Seen { t, asked }
-    }
-
-    impl Seen<'_> {
-        fn place(&mut self, id: &'static str) -> Option<Bounds<Pixels>> {
-            self.t.cx.update(|window, _| window.try_find(id).map(|e| e.bounds()))
-        }
-        fn name(&mut self, id: &'static str) -> String {
-            self.t.cx.update(|window, _| window.find(id).label().unwrap_or_default().to_owned())
-        }
-        /// So much later, with a frame drawn.
-        fn after(&mut self, ms: u64) {
-            self.t.cx.executor().advance_clock(Duration::from_millis(ms));
-            self.t.cx.update(|window, _| window.refresh());
-            self.t.cx.run_until_parked();
-        }
-        fn asked(&self) -> Vec<Ask> {
-            self.asked.borrow_mut().drain(..).filter(|a| !matches!(a, Ask::Active)).collect()
-        }
-        /// Those of these that are there, from left to right.
-        fn row(&mut self, ids: &[&'static str]) -> Vec<&'static str> {
-            let mut there: Vec<_> = ids.iter().filter_map(|id| Some((f32::from(self.place(id)?.origin.x), *id))).collect();
-            there.sort_by(|a, b| a.0.total_cmp(&b.0));
-            there.into_iter().map(|(_, id)| id).collect()
-        }
-        fn at(&mut self, id: &'static str, part: f32) -> gpui_kit::Point<Pixels> {
-            let b = self.place(id).unwrap_or_else(|| panic!("no {id}"));
-            point(b.origin.x + b.size.width * part, b.center().y)
-        }
-        fn to(&mut self, p: gpui_kit::Point<Pixels>, held: bool) {
-            self.t.cx.simulate_mouse_move(p, held.then_some(MouseButton::Left), Modifiers::default());
-            self.t.cx.run_until_parked();
-        }
-    }
+    use super::super::osd::{Ask, Osd, Side};
+    use super::super::seen::{Seen, open, osd};
 
     const ROW: [&str; 14] = [
         "play", "back", "forward", "previous", "next", "volume", "time", "chapter", "tracks", "subtitles", "reset", "settings", "mini", "fullscreen",
@@ -419,152 +327,6 @@ mod tests {
             s.t.cx.simulate_event(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.), px(dy))), ..Default::default() });
             assert_eq!(s.asked(), [Ask::Louder(louder)]);
         }
-    }
-
-    fn rows() -> Vec<Row> {
-        let row = |id: &str, name: &str, aside: &str, icon| Row { id: id.into(), name: name.into(), aside: aside.into(), icon, ..Default::default() };
-        let choice = |group: &str, value: &str, chosen| Row { id: format!("{group}/{value}"), name: value.into(), chosen, parent: group.into(), ..Default::default() };
-        let mut rows = vec![
-            Row { opens: true, ..row("speed", "Playback speed", "1x", "speed") },
-            Row { opens: true, ..row("skip", "Skip length", "10 s back, 30 s on", "fast_forward") },
-            Row { disabled: true, ..row("off", "Not now", "", "tv") },
-            Row { chosen: true, ..row("shuffle", "Shuffle", "", "shuffle") },
-            row("stats", "Playback info", "I", "info_outline"),
-        ];
-        rows.extend(["0.5", "0.75", "1", "1.25", "1.5", "1.75", "2", "2.5", "3", "3.5", "4"].map(|v| choice("speed", v, v == "1.25")));
-        rows.push(Row { disabled: true, ..choice("skip", "heading", false) });
-        rows.extend(["5", "10"].map(|v| choice("skip", v, v == "10")));
-        rows
-    }
-
-    impl Seen<'_> {
-        fn menu(&mut self) {
-            let right = f32::from(self.place("settings").unwrap().right());
-            let page = self.t.page.clone();
-            self.t.cx.update(|window, cx| page.update(cx, |c, cx| c.open_menu("".into(), rows(), "settings", right, window, cx)));
-            self.t.cx.run_until_parked();
-        }
-        /// The rows of the menu from top to bottom, with a star at the one that is lit.
-        fn list(&mut self) -> Vec<String> {
-            let ids: Vec<_> = rows().into_iter().map(|r| r.id).collect();
-            let mut there: Vec<_> = ids
-                .into_iter()
-                .filter_map(|id| {
-                    let e = self.t.cx.update(|window, _| window.try_find(SharedString::from(id.clone())))?;
-                    Some((f32::from(e.bounds().top()), if e.selected() == Some(true) { format!("{id}*") } else { id }))
-                })
-                .collect();
-            there.sort_by(|a, b| a.0.total_cmp(&b.0));
-            there.into_iter().map(|(_, id)| id).collect()
-        }
-        fn lit(&mut self) -> Option<String> {
-            self.list().into_iter().find_map(|id| id.strip_suffix('*').map(str::to_owned))
-        }
-        fn keys(&mut self, keys: &str) {
-            self.t.cx.simulate_keystrokes(keys);
-            self.t.cx.run_until_parked();
-        }
-        fn press(&mut self, id: &str) -> gpui_kit::Point<Pixels> {
-            let at = self.t.cx.update(|window, _| window.find(SharedString::from(id.to_owned())).bounds().center());
-            self.to(at, false);
-            self.t.cx.simulate_click(at, Modifiers::default());
-            self.t.cx.run_until_parked();
-            at
-        }
-        fn has_menu(&mut self) -> bool {
-            self.t.page.read_with(self.t.cx, |c, _| c.has_menu())
-        }
-    }
-
-    #[gpui_kit::test]
-    fn a_menu_stands_over_its_button(cx: &mut TestAppContext) {
-        let mut s = open(cx, osd(), 1280., 720.);
-        s.menu();
-        assert_eq!(s.list(), ["speed", "skip", "off", "shuffle", "stats"]);
-        let (menu, button, bar) = (s.place("menu").unwrap(), s.place("settings").unwrap(), s.place("seek").unwrap());
-        assert_eq!((menu.right(), menu.bottom()), (button.right(), bar.top() - px(8.)));
-        // A longer list grows upwards, the foot stays.
-        s.press("speed");
-        let opened = s.place("menu").unwrap();
-        assert_eq!((opened.bottom(), opened.right()), (menu.bottom(), menu.right()));
-        assert!(opened.top() < menu.top());
-        for (w, h) in [(640., 360.), (400., 300.), (213., 120.)] {
-            s.t.cx.simulate_resize(size(px(w), px(h)));
-            s.t.cx.run_until_parked();
-            let menu = s.place("menu").unwrap();
-            assert!(menu.left() >= px(16.) && menu.right() <= px(w - 16.) && menu.top() >= px(0.) && menu.bottom() <= px(h), "{w} × {h}: {menu:?}");
-        }
-    }
-
-    #[gpui_kit::test]
-    fn keys_walk_through_a_menu(cx: &mut TestAppContext) {
-        let mut s = open(cx, osd(), 1280., 720.);
-        s.menu();
-        assert_eq!(s.lit(), None);
-        s.keys("down");
-        assert_eq!(s.lit().as_deref(), Some("speed"));
-        // Over what cannot be chosen, and no further than the end.
-        s.keys("down down");
-        assert_eq!(s.lit().as_deref(), Some("shuffle"));
-        s.keys("down down down");
-        assert_eq!(s.lit().as_deref(), Some("stats"));
-        s.keys("up up up up right");
-        // The choice that holds is lit.
-        assert_eq!(s.lit().as_deref(), Some("speed/1.25"));
-        s.keys("left");
-        assert_eq!((s.lit().as_deref(), s.has_menu()), (Some("speed"), true));
-        s.keys("down enter");
-        assert_eq!(s.list(), ["skip/heading", "skip/5", "skip/10*"]);
-        s.keys("backspace enter up space");
-        assert_eq!(s.asked(), [Ask::Choose("skip/5".into())]);
-        assert!(!s.has_menu());
-        s.menu();
-        s.keys("down enter escape");
-        assert!(s.has_menu());
-        s.keys("escape");
-        assert!(!s.has_menu());
-        assert_eq!(s.asked(), []);
-    }
-
-    /// The list changes under a pointer that rests: a second click there chooses nothing by accident.
-    #[gpui_kit::test]
-    fn a_new_level_waits_for_the_pointer(cx: &mut TestAppContext) {
-        let mut s = open(cx, osd(), 1280., 720.);
-        s.menu();
-        let at = s.press("speed");
-        assert_eq!((s.list().len(), s.lit()), (11, None));
-        s.t.cx.simulate_click(at, Modifiers::default());
-        s.to(point(at.x + px(2.), at.y), false);
-        s.t.cx.simulate_click(at, Modifiers::default());
-        assert_eq!((s.asked(), s.has_menu()), (vec![], true));
-        s.press("speed/3");
-        assert_eq!((s.asked(), s.has_menu()), (vec![Ask::Choose("speed/3".into())], false));
-        s.menu();
-        s.press("speed");
-        s.press("menu-back");
-        assert_eq!((s.list().len(), s.lit()), (5, None));
-        s.press("off");
-        assert_eq!((s.asked(), s.has_menu()), (vec![], true));
-    }
-
-    #[gpui_kit::test]
-    fn a_click_beside_a_menu_only_closes_it(cx: &mut TestAppContext) {
-        let mut s = open(cx, osd(), 1280., 720.);
-        let play = s.at("play", 0.5);
-        for beside in [point(px(300.), px(300.)), play] {
-            s.menu();
-            s.t.cx.simulate_event(ScrollEvent { position: beside, delta: ScrollDelta::Pixels(point(px(0.), px(40.))), ..Default::default() });
-            assert!(s.has_menu());
-            s.t.cx.simulate_click(beside, Modifiers::default());
-            s.t.cx.run_until_parked();
-            assert_eq!((s.asked(), s.has_menu()), (vec![], false));
-        }
-        // No names while it is open.
-        s.menu();
-        let over = s.at("fullscreen", 0.5);
-        s.to(over, false);
-        s.after(510);
-        assert!(s.place("tip").is_none());
     }
 
     /// Its name comes after half a second, above the seek bar, and goes with a click.

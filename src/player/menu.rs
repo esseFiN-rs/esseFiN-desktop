@@ -1,22 +1,19 @@
 //! The menus over the controls: one list, whose rows may open another in its place
 //! (PLY-089 to 094).
 
-use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{InteractiveElementExt as _, h_flex, v_flex};
+use gpui_kit::component::{InteractiveElementExt as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::button::glyph;
-use super::controls::{Controls, TEXT};
+use super::controls::Controls;
 use super::fit::Fit;
 use super::osd::Ask;
+use super::over::{Rest, What, surface};
+use super::scroll_bar::Scroll;
 use super::style;
 
 const ROW: f32 = 40.;
-/// The least height a menu is of any use with.
-const LEAST: f32 = 160.;
-/// How far a pointer moves before it means the list that came under it.
-const MOVED: f32 = 4.;
 
 /// A row, as the engine makes it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,23 +33,16 @@ pub struct Row {
 pub struct Menu {
     title: SharedString,
     rows: Vec<Row>,
-    /// The button it belongs to, and where its right edge stands.
-    pub from: &'static str,
-    right: f32,
     /// The row whose rows show.
     level: String,
     lit: Option<usize>,
-    /// Where a click changed the list. What came under the pointer there waits until it moves.
-    rests: Option<Point<Pixels>>,
-    scroll: ScrollHandle,
-    pub focus: FocusHandle,
-    /// What had the keys before.
-    pub before: Option<FocusHandle>,
+    rest: Rest,
+    scroll: Scroll,
 }
 
 impl Menu {
-    pub fn new(title: SharedString, rows: Vec<Row>, from: &'static str, right: f32, focus: FocusHandle, before: Option<FocusHandle>) -> Self {
-        Self { title, rows, from, right, level: String::new(), lit: None, rests: None, scroll: ScrollHandle::new(), focus, before }
+    pub fn new(title: SharedString, rows: Vec<Row>) -> Self {
+        Self { title, rows, level: String::new(), lit: None, rest: Rest::default(), scroll: Scroll::default() }
     }
 
     fn shown(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
@@ -63,12 +53,12 @@ impl Menu {
     fn light(&mut self, row: Option<usize>, by_key: bool) {
         self.lit = row.filter(|_| by_key);
         if let Some(at) = row.and_then(|row| self.shown().position(|n| n == row)) {
-            self.scroll.scroll_to_item(at);
+            self.scroll.at.scroll_to_item(at);
         }
     }
 
     fn step(&mut self, down: bool) {
-        self.rests = None;
+        self.rest = Rest::default();
         let usable = |n: &usize| !self.rows[*n].disabled;
         let next = match (self.lit, down) {
             (None, _) => self.shown().find(usable),
@@ -83,7 +73,7 @@ impl Menu {
     /// `at`: where the pointer chose it; none: a key. Gives the id when that was a choice.
     fn choose(&mut self, row: usize, at: Option<Point<Pixels>>) -> Option<SharedString> {
         let Row { id, disabled, opens, .. } = self.rows.get(row)?.clone();
-        if disabled || (at.is_some() && self.rests.is_some()) {
+        if disabled || (at.is_some() && self.rest.rests()) {
             return None;
         }
         if !opens {
@@ -109,20 +99,19 @@ impl Menu {
     }
 
     fn go(&mut self, level: String, at: Option<Point<Pixels>>) {
-        (self.level, self.rests, self.scroll) = (level, at, ScrollHandle::new());
+        (self.level, self.rest, self.scroll) = (level, Rest(at), Scroll::default());
     }
 
     /// The pointer moved over this row, or over none.
     fn pointer(&mut self, row: Option<usize>, at: Point<Pixels>) {
-        if self.rests.is_some_and(|from| f32::from((at.x - from.x).abs() + (at.y - from.y).abs()) <= MOVED) {
-            return;
+        if self.rest.moved(at) {
+            self.lit = row.filter(|&n| !self.rows[n].disabled);
         }
-        self.rests = None;
-        self.lit = row.filter(|&n| !self.rows[n].disabled);
     }
 
     /// Wide enough for its longest row, as Kurara reckons it.
-    fn width(&self) -> f32 {
+    /// `gear`: it is the menu of the settings.
+    fn width(&self, gear: bool) -> f32 {
         let letters = |s: &str| s.chars().count() as f32;
         let longest = |least: f32, most: f32, by: f32, more: f32, name: f32, aside: f32| {
             let row = |r: &Row| {
@@ -131,7 +120,7 @@ impl Menu {
             };
             (self.rows.iter().map(row).fold(0., f32::max) * by + more).max(letters(&self.title) * 10. + 40.).clamp(least, most)
         };
-        if self.from == "settings" {
+        if gear {
             longest(300., 420., 8., 108., 40., 24.)
         } else {
             longest(200., 520., 8.4, 96., f32::MAX, f32::MAX)
@@ -140,8 +129,15 @@ impl Menu {
 }
 
 impl Controls {
+    fn menu(&mut self) -> Option<&mut Menu> {
+        match &mut self.over_all.as_mut()?.what {
+            What::Menu(menu) => Some(menu),
+            What::Tracks(_) => None,
+        }
+    }
+
     pub(super) fn menu_keys(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(menu) = &mut self.menu else { return };
+        let Some(menu) = self.menu() else { return };
         let lit = menu.lit;
         let opens = lit.is_some_and(|n| menu.rows[n].opens);
         let chosen = match e.keystroke.key.as_str() {
@@ -174,10 +170,10 @@ impl Controls {
     }
 
     fn menu_pointer(&mut self, row: Option<usize>, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(menu) = &mut self.menu else { return };
-        let before = (menu.lit, menu.rests);
+        let Some(menu) = self.menu() else { return };
+        let before = (menu.lit, menu.rest.rests());
         menu.pointer(row, at);
-        if (menu.lit, menu.rests) != before {
+        if (menu.lit, menu.rest.rests()) != before {
             cx.notify();
         }
     }
@@ -190,28 +186,11 @@ impl Controls {
         cx.notify();
     }
 
-    /// The menu that is open, and under it what a click beside it falls on.
-    pub(super) fn menu_layer(&self, fit: &Fit, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let menu = self.menu.as_ref()?;
-        let width = menu.width().min(fit.width - 2. * fit.gutter);
-        let left = (menu.right - width).min(fit.width - width - fit.gutter).max(fit.gutter);
-        // With hardly any room over the controls it covers them.
-        let above = fit.controls_top() - 16.;
-        let (foot, height) = if above < LEAST { (8., fit.height - 16.) } else { (fit.height - fit.controls_top() + 8., above) };
-        Some(
-            div()
-                .id("beside")
-                .absolute()
-                .size_full()
-                .occlude()
-                .on_scroll(|_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _, window, cx| this.close_menu(window, cx)))
-                .child(self.menu_panel(menu, fit.tiny, cx).absolute().left(px(left)).bottom(px(foot)).w(px(width)).max_h(px(height))),
-        )
-    }
-
-    /// `whole`: names take the lines they need.
-    fn menu_panel(&self, menu: &Menu, whole: bool, cx: &mut Context<Self>) -> impl Styled + IntoElement + use<> {
+    /// It, and how wide it is.
+    pub(super) fn menu_panel(&self, fit: &Fit, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
+        let over = self.over_all.as_ref()?;
+        let What::Menu(menu) = &over.what else { return None };
+        let width = menu.width(over.from == "settings").min(fit.width - 2. * fit.gutter);
         let back = (!menu.level.is_empty()).then(|| {
             let name = menu.rows.iter().find(|r| r.id == menu.level).map(|r| r.name.clone()).unwrap_or_default();
             h_flex()
@@ -223,12 +202,12 @@ impl Controls {
                 .pr(px(16.))
                 .gap(px(12.))
                 .cursor_pointer()
-                .when(menu.rests.is_none(), |d| d.hover(|d| d.bg(style::hover())))
+                .when(!menu.rest.rests(), |d| d.hover(|d| d.bg(style::hover())))
                 .child(glyph("arrow_back", 22., style::dim()))
                 .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
                 .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.menu_pointer(None, e.position, cx)))
                 .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
-                    if let Some(menu) = this.menu.as_mut().filter(|m| m.rests.is_none()) {
+                    if let Some(menu) = this.menu().filter(|m| !m.rest.rests()) {
                         menu.back(Some(e.position()));
                     }
                     cx.notify();
@@ -237,36 +216,24 @@ impl Controls {
         let title = (!menu.title.is_empty()).then(|| {
             div().flex_none().px(px(16.)).py(px(8.)).text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(menu.title.clone())
         });
-        let rows: Vec<_> = menu.shown().map(|n| self.menu_row(menu, n, whole, cx)).collect();
+        let rows: Vec<_> = menu.shown().map(|n| self.menu_row(menu, n, fit.tiny, cx)).collect();
         let list = div()
             .relative()
             .flex()
             .flex_col()
             .min_h_0()
-            .child(div().id("list").flex().flex_col().min_h_0().overflow_y_scroll().lock_scroll_axis().track_scroll(&menu.scroll).children(rows))
-            .child(div().absolute().top_0().right_0().bottom_0().w(px(12.)).child(Scrollbar::vertical(&menu.scroll)));
-        v_flex()
-            .id("menu")
-            .test_support()
-            .role(Role::Menu)
-            .aria_label(menu.title.clone())
-            .track_focus(&menu.focus)
+            .child(div().id("list").flex().flex_col().min_h_0().overflow_y_scroll().lock_scroll_axis().track_scroll(&menu.scroll.at).children(rows))
+            .child(menu.scroll.bar().absolute().top_0().bottom_0().right(px(1.)));
+        let panel = surface("menu", Role::Menu, menu.title.clone(), &over.focus)
             .py(px(6.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(style::line())
-            .bg(style::panel())
-            .shadow(vec![BoxShadow { color: black().opacity(0.5), offset: point(px(0.), px(10.)), blur_radius: px(28.), spread_radius: px(0.), inset: false }])
-            .text_size(px(15.))
-            .line_height(relative(TEXT))
-            .occlude()
-            .on_click(|_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.menu_keys(e, window, cx)))
             .children(title)
             .children(back)
-            .child(list)
+            .child(list);
+        Some((panel.into_any_element(), width))
     }
 
+    /// `whole`: names take the lines they need.
     fn menu_row(&self, menu: &Menu, n: usize, whole: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
         let row = &menu.rows[n];
         let lit = menu.lit == Some(n);
@@ -316,8 +283,162 @@ impl Controls {
             )
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| this.menu_pointer(Some(n), e.position, cx)))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                let id = this.menu.as_mut().and_then(|menu| menu.choose(n, Some(e.position())));
+                let id = this.menu().and_then(|menu| menu.choose(n, Some(e.position())));
                 this.chosen(id, window, cx);
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
+
+    use super::super::osd::Ask;
+    use super::super::seen::{Seen, open, osd};
+    use super::Row;
+
+    fn rows() -> Vec<Row> {
+        let row = |id: &str, name: &str, aside: &str, icon| Row { id: id.into(), name: name.into(), aside: aside.into(), icon, ..Default::default() };
+        let choice = |group: &str, value: &str, chosen| Row { id: format!("{group}/{value}"), name: value.into(), chosen, parent: group.into(), ..Default::default() };
+        let mut rows = vec![
+            Row { opens: true, ..row("speed", "Playback speed", "1x", "speed") },
+            Row { opens: true, ..row("skip", "Skip length", "10 s back, 30 s on", "fast_forward") },
+            Row { disabled: true, ..row("off", "Not now", "", "tv") },
+            Row { chosen: true, ..row("shuffle", "Shuffle", "", "shuffle") },
+            row("stats", "Playback info", "I", "info_outline"),
+        ];
+        rows.extend(["0.5", "0.75", "1", "1.25", "1.5", "1.75", "2", "2.5", "3", "3.5", "4"].map(|v| choice("speed", v, v == "1.25")));
+        rows.push(Row { disabled: true, ..choice("skip", "heading", false) });
+        rows.extend(["5", "10"].map(|v| choice("skip", v, v == "10")));
+        rows
+    }
+
+    impl Seen<'_> {
+        fn menu(&mut self) {
+            let right = f32::from(self.place("settings").unwrap().right());
+            let page = self.t.page.clone();
+            self.t.cx.update(|window, cx| page.update(cx, |c, cx| c.open_menu("".into(), rows(), "settings", right, window, cx)));
+            self.t.cx.run_until_parked();
+        }
+        fn shown(&mut self) -> Vec<String> {
+            self.list(&ids())
+        }
+        fn lit_row(&mut self) -> Option<String> {
+            self.lit(&ids())
+        }
+    }
+
+    fn ids() -> Vec<String> {
+        rows().into_iter().map(|r| r.id).collect()
+    }
+
+    #[gpui_kit::test]
+    fn a_menu_stands_over_its_button(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 1280., 720.);
+        s.menu();
+        assert_eq!(s.shown(), ["speed", "skip", "off", "shuffle", "stats"]);
+        let (menu, button, bar) = (s.place("menu").unwrap(), s.place("settings").unwrap(), s.place("seek").unwrap());
+        assert_eq!((menu.right(), menu.bottom()), (button.right(), bar.top() - px(8.)));
+        // A longer list grows upwards, the foot stays.
+        s.press("speed");
+        let opened = s.place("menu").unwrap();
+        assert_eq!((opened.bottom(), opened.right()), (menu.bottom(), menu.right()));
+        assert!(opened.top() < menu.top());
+        for (w, h) in [(640., 360.), (400., 300.), (213., 120.)] {
+            s.t.cx.simulate_resize(size(px(w), px(h)));
+            s.t.cx.run_until_parked();
+            let menu = s.place("menu").unwrap();
+            assert!(menu.left() >= px(16.) && menu.right() <= px(w - 16.) && menu.top() >= px(0.) && menu.bottom() <= px(h), "{w} × {h}: {menu:?}");
+        }
+    }
+
+    /// Pulled down, the bar brings the last rows. Beside a list that fits there is none.
+    #[gpui_kit::test]
+    fn a_long_menu_has_a_bar(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 640., 360.);
+        s.menu();
+        s.press("speed");
+        let menu = s.place("menu").unwrap();
+        let (x, last) = (menu.right() - px(7.), |s: &mut Seen| s.place("speed/4").unwrap().bottom());
+        assert!(last(&mut s) > menu.bottom());
+        s.pull(point(x, menu.top() + px(60.)), point(x, menu.bottom()));
+        assert!(last(&mut s) <= menu.bottom());
+        s.t.cx.simulate_resize(size(px(1280.), px(900.)));
+        s.t.cx.run_until_parked();
+        let (menu, before) = (s.place("menu").unwrap(), last(&mut s));
+        let x = menu.right() - px(7.);
+        s.pull(point(x, menu.top() + px(60.)), point(x, menu.bottom()));
+        assert_eq!((last(&mut s), s.has_menu(), s.asked()), (before, true, vec![]));
+    }
+
+    #[gpui_kit::test]
+    fn keys_walk_through_a_menu(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 1280., 720.);
+        s.menu();
+        assert_eq!(s.lit_row(), None);
+        s.keys("down");
+        assert_eq!(s.lit_row().as_deref(), Some("speed"));
+        // Over what cannot be chosen, and no further than the end.
+        s.keys("down down");
+        assert_eq!(s.lit_row().as_deref(), Some("shuffle"));
+        s.keys("down down down");
+        assert_eq!(s.lit_row().as_deref(), Some("stats"));
+        s.keys("up up up up right");
+        // The choice that holds is lit.
+        assert_eq!(s.lit_row().as_deref(), Some("speed/1.25"));
+        s.keys("left");
+        assert_eq!((s.lit_row().as_deref(), s.has_menu()), (Some("speed"), true));
+        s.keys("down enter");
+        assert_eq!(s.shown(), ["skip/heading", "skip/5", "skip/10*"]);
+        s.keys("backspace enter up space");
+        assert_eq!(s.asked(), [Ask::Choose("skip/5".into())]);
+        assert!(!s.has_menu());
+        s.menu();
+        s.keys("down enter escape");
+        assert!(s.has_menu());
+        s.keys("escape");
+        assert!(!s.has_menu());
+        assert_eq!(s.asked(), []);
+    }
+
+    /// The list changes under a pointer that rests: a second click there chooses nothing by accident.
+    #[gpui_kit::test]
+    fn a_new_level_waits_for_the_pointer(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 1280., 720.);
+        s.menu();
+        let at = s.press("speed");
+        assert_eq!((s.shown().len(), s.lit_row()), (11, None));
+        s.t.cx.simulate_click(at, Modifiers::default());
+        s.to(point(at.x + px(2.), at.y), false);
+        s.t.cx.simulate_click(at, Modifiers::default());
+        assert_eq!((s.asked(), s.has_menu()), (vec![], true));
+        s.press("speed/3");
+        assert_eq!((s.asked(), s.has_menu()), (vec![Ask::Choose("speed/3".into())], false));
+        s.menu();
+        s.press("speed");
+        s.press("menu-back");
+        assert_eq!((s.shown().len(), s.lit_row()), (5, None));
+        s.press("off");
+        assert_eq!((s.asked(), s.has_menu()), (vec![], true));
+    }
+
+    #[gpui_kit::test]
+    fn a_click_beside_a_menu_only_closes_it(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 1280., 720.);
+        let play = s.at("play", 0.5);
+        for beside in [point(px(300.), px(300.)), play] {
+            s.menu();
+            s.t.cx.simulate_event(ScrollEvent { position: beside, delta: ScrollDelta::Pixels(point(px(0.), px(40.))), ..Default::default() });
+            assert!(s.has_menu());
+            s.t.cx.simulate_click(beside, Modifiers::default());
+            s.t.cx.run_until_parked();
+            assert_eq!((s.asked(), s.has_menu()), (vec![], false));
+        }
+        // No names while it is open.
+        s.menu();
+        let over = s.at("fullscreen", 0.5);
+        s.to(over, false);
+        s.after(510);
+        assert!(s.place("tip").is_none());
     }
 }

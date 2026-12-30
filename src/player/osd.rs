@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{RenderImage, SharedString};
 
 use super::fit::Has;
+use super::tracks::Tracks;
 
 /// Everything that is on the controls, ready to be drawn.
 #[derive(Clone, Default)]
@@ -42,6 +43,7 @@ pub struct Osd {
     pub skip_forward: u32,
     pub has: Has,
     pub subtitles_on: bool,
+    pub tracks: Tracks,
     pub fullscreen: bool,
 }
 

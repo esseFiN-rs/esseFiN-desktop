@@ -56,7 +56,7 @@ impl Controls {
     pub(super) fn button(&self, b: Button, fit: &Fit, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (s, side) = (fit.s, fit.button());
         let over = self.over == Some(b.id) && b.usable;
-        let open = self.menu.as_ref().is_some_and(|m| m.from == b.id);
+        let open = self.over_all.as_ref().is_some_and(|m| m.from == b.id);
         let colour = if b.lit || over || open { style::text() } else { style::icon() };
         let sign = match b.sign {
             Sign::Glyph(name) => glyph(name, GLYPH * s, colour).into_any_element(),
@@ -121,22 +121,29 @@ impl Controls {
                 Tip::Above(lift) => (Anchor::BottomCenter, -4. - lift),
                 Tip::Below => (Anchor::TopCenter, side + 4.),
             };
-            let name = div()
-                .id("tip")
-                .test_support()
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(6.))
-                .bg(style::spot())
-                .text_color(style::text())
-                .text_size(px(13.))
-                .line_height(relative(TEXT))
-                .whitespace_nowrap()
-                .shadow(vec![BoxShadow { color: style::shadow(), offset: point(px(0.), px(4.)), blur_radius: px(12.), spread_radius: px(0.), inset: false }])
-                .child(name);
-            div().absolute().top_0().left(relative(0.5)).w(px(0.)).child(hung(anchor, y, name))
+            div().absolute().top_0().left(relative(0.5)).w(px(0.)).child(hung(anchor, y, bubble(name, None)))
         })
     }
+}
+
+/// A name beside what it belongs to. `width`: it is longer than the window, and takes some lines.
+pub fn bubble(name: SharedString, width: Option<f32>) -> impl IntoElement {
+    div()
+        .id("tip")
+        .test_support()
+        .px(px(10.))
+        .py(px(5.))
+        .rounded(px(6.))
+        .bg(style::spot())
+        .text_color(style::text())
+        .text_size(px(13.))
+        .line_height(relative(TEXT))
+        .map(|d| match width {
+            Some(width) => d.w(px(width)),
+            None => d.whitespace_nowrap(),
+        })
+        .shadow(vec![BoxShadow { color: style::shadow(), offset: point(px(0.), px(4.)), blur_radius: px(12.), spread_radius: px(0.), inset: false }])
+        .child(name)
 }
 
 /// Hangs `what` over or under this place, inside the window and 8 px from its sides. (The toolkit's

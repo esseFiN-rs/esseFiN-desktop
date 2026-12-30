@@ -11,10 +11,16 @@ mod glyphs;
 mod menu;
 mod minimal;
 mod osd;
+mod over;
 mod rail;
+mod scroll_bar;
+#[cfg(test)]
+mod seen;
 mod style;
+mod tracks;
 
 pub use controls::Controls;
 pub use fit::Has;
 pub use menu::Row;
 pub use osd::{Ask, Bubble, Osd, Tile};
+pub use tracks::{Level, Line, Tracks};

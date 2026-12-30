@@ -29,7 +29,7 @@ fn digits() -> FontFeatures {
     FontFeatures::new("tnum".parse().map(|tag| (tag, 1)))
 }
 
-fn width_of(text: &SharedString, size: f32, window: &Window) -> f32 {
+pub(super) fn width_of(text: &SharedString, size: f32, window: &Window) -> f32 {
     let mut font = window.text_style().font();
     (font.weight, font.features) = (FontWeight::SEMIBOLD, digits());
     let run = TextRun { len: text.len(), font, color: style::text(), background_color: None, underline: None, strikethrough: None };
@@ -71,7 +71,7 @@ impl Controls {
                     .child(div().px(px(fit.gutter)).child(self.seek_bar(fit, window, cx)))
                     .child(self.row(fit, window, cx)),
             )
-            .children(self.menu_layer(fit, cx))
+            .children(self.over_layer(fit, window, cx))
     }
 
     fn top_bar(&self, fit: &Fit, cx: &Context<Self>) -> impl IntoElement + use<> {

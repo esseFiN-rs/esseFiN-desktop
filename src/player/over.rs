@@ -1,0 +1,121 @@
+//! What opens over the controls: one thing at a time, in the room above them (PLY-089, 091, 115).
+
+use gpui_kit::base::ObservedElement;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::controls::{Controls, TEXT};
+use super::fit::Fit;
+use super::menu::Menu;
+use super::style;
+use super::tracks::Panel;
+
+/// The least height that is of any use.
+const LEAST: f32 = 160.;
+/// How far a pointer moves before it means the list that came under it.
+const MOVED: f32 = 4.;
+
+pub(super) struct Over {
+    /// The button it belongs to, and where its right edge stands.
+    pub from: &'static str,
+    pub right: f32,
+    pub focus: FocusHandle,
+    /// What had the keys before.
+    before: Option<FocusHandle>,
+    pub what: What,
+}
+
+pub(super) enum What {
+    Menu(Menu),
+    Tracks(Panel),
+}
+
+/// Where a click changed a list. What came under the pointer there waits until it moves.
+#[derive(Default)]
+pub(super) struct Rest(pub Option<Point<Pixels>>);
+
+impl Rest {
+    pub fn rests(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// The pointer is here. True: it means what is under it.
+    pub fn moved(&mut self, at: Point<Pixels>) -> bool {
+        self.0 = self.0.filter(|from| f32::from((at.x - from.x).abs() + (at.y - from.y).abs()) <= MOVED);
+        !self.rests()
+    }
+}
+
+/// How far above the foot of the window it stands, and how high it may be. With hardly any room over
+/// the controls it covers them.
+pub(super) fn room(fit: &Fit) -> (f32, f32) {
+    let above = fit.controls_top() - 16.;
+    if above < LEAST { (8., fit.height - 16.) } else { (fit.height - fit.controls_top() + 8., above) }
+}
+
+/// What a menu and the tracks are drawn on. Nothing gets through it.
+pub(super) fn surface(id: &'static str, role: Role, name: SharedString, focus: &FocusHandle) -> ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .test_support()
+        .role(role)
+        .aria_label(name)
+        .track_focus(focus)
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(style::line())
+        .bg(style::panel())
+        .shadow(vec![BoxShadow { color: black().opacity(0.5), offset: point(px(0.), px(10.)), blur_radius: px(28.), spread_radius: px(0.), inset: false }])
+        .text_size(px(15.))
+        .line_height(relative(TEXT))
+        .occlude()
+        .on_click(|_, _, cx| cx.stop_propagation())
+}
+
+impl Controls {
+    pub(super) fn open_over(&mut self, from: &'static str, right: f32, what: What, window: &mut Window, cx: &mut Context<Self>) {
+        let (focus, before) = (cx.focus_handle(), window.focused(cx));
+        window.focus(&focus, cx);
+        self.over_all = Some(Over { from, right, focus, before, what });
+        self.no_tip(cx);
+    }
+
+    pub fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(over) = self.over_all.take() {
+            match over.before {
+                Some(before) => window.focus(&before, cx),
+                None => window.blur(cx),
+            }
+        }
+        cx.notify();
+    }
+
+    /// A menu or the tracks.
+    pub fn has_menu(&self) -> bool {
+        self.over_all.is_some()
+    }
+
+    /// What is open, and under it what a click beside it falls on.
+    pub(super) fn over_layer(&mut self, fit: &Fit, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let right = self.over_all.as_ref()?.right;
+        let (panel, width) = match &self.over_all.as_ref()?.what {
+            What::Menu(_) => self.menu_panel(fit, cx)?,
+            What::Tracks(_) => self.tracks_panel(fit, window, cx)?,
+        };
+        let left = (right - width).min(fit.width - width - fit.gutter).max(fit.gutter);
+        let (foot, height) = room(fit);
+        Some(
+            div()
+                .id("beside")
+                .absolute()
+                .size_full()
+                .occlude()
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, window, cx| this.close_menu(window, cx)))
+                .child(div().absolute().left(px(left)).bottom(px(foot)).w(px(width)).max_h(px(height)).flex().flex_col().child(panel)),
+        )
+    }
+}
