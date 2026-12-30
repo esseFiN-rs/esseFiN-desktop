@@ -2,10 +2,11 @@
 
 use std::collections::VecDeque;
 
-use essefin_engine::jellyfin::route::Route;
+use essefin_engine::jellyfin::route::{PrefsPage, Route};
 
 pub const HOME: Route = Route::Home { tab: 0 };
 pub const FAVOURITES: Route = Route::Home { tab: 1 };
+pub const SETTINGS: Route = Route::Prefs(PrefsPage::Display { user_id: None });
 
 /// Steps back that are kept.
 const MOST: usize = 100;

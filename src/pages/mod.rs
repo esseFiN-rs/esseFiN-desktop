@@ -2,6 +2,7 @@
 
 pub mod home;
 pub mod servers;
+pub mod settings;
 pub mod sign_in;
 
 use essefin_engine::jellyfin::sign_in::Problem;

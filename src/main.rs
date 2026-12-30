@@ -13,7 +13,6 @@ use essefin_engine::jellyfin::session::device_info;
 use essefin_engine::jellyfin::sign_in::{Options, SignIn};
 use essefin_engine::settings::app::AppSettings;
 use essefin_engine::settings::storage::Storage;
-use essefin_engine::settings::ColorStyle;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
@@ -75,7 +74,7 @@ fn main() -> anyhow::Result<()> {
             .expect("bundled fonts load");
         shell::bind_keys(cx);
         Gallery::open(&pictures, cx);
-        material::set_source(material::PALETTES[0].1, ColorStyle::default(), settings.theme(), None, cx);
+        material::set_source(material::PALETTES[0].1, settings.color_style(), settings.theme(), None, cx);
 
         let (width, height) = window_size(std::env::var("ESSEFIN_WINDOW").ok().as_deref());
         let options = WindowOptions {

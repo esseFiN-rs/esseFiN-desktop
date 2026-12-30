@@ -88,7 +88,7 @@ type OnPick = Rc<dyn Fn(&Vec<usize>, &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct Choice {
     id: &'static str,
-    labels: Vec<&'static str>,
+    labels: Vec<SharedString>,
     /// An icon for each, to show in place of its name, which is then the
     /// tooltip. Empty: the names are shown.
     icons: Vec<Lucide>,
@@ -113,8 +113,8 @@ impl RenderOnce for Choice {
         let pills = self.labels.iter().enumerate().map(|(n, label)| {
             let pill = Button::new((self.id, n)).rounded(ButtonRounded::Size(px(18.))).h(px(36.)).disabled(!self.usable);
             let pill = match self.icons.get(n) {
-                Some(icon) => pill.w(px(44.)).icon(Icon::new(*icon)).tooltip(*label),
-                None => pill.px_3().label(*label),
+                Some(icon) => pill.w(px(44.)).icon(Icon::new(*icon)).tooltip(label.clone()),
+                None => pill.px_3().label(label.clone()),
             };
             let pill = if self.chosen == Some(n) { pill.primary() } else { pill.ghost() };
             let on_pick = self.on_pick.clone();
@@ -129,7 +129,7 @@ impl RenderOnce for Choice {
 /// One choice out of a few, by its place among `labels`.
 pub fn segmented(
     id: &'static str,
-    labels: &[&'static str],
+    labels: &[SharedString],
     selected: usize,
     on_pick: impl Fn(&Vec<usize>, &mut Window, &mut App) + 'static,
 ) -> Choice {
@@ -149,20 +149,20 @@ pub fn segmented(
 /// among `options`. Each has its name as a tooltip.
 pub fn icon_choice(
     id: &'static str,
-    options: &[(Lucide, &'static str)],
+    options: &[(Lucide, SharedString)],
     selected: usize,
     on_pick: impl Fn(&Vec<usize>, &mut Window, &mut App) + 'static,
 ) -> Choice {
     Choice {
         icons: options.iter().map(|(icon, _)| *icon).collect(),
-        ..segmented(id, &options.iter().map(|(_, name)| *name).collect::<Vec<_>>(), selected, on_pick)
+        ..segmented(id, &options.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>(), selected, on_pick)
     }
 }
 
 /// One of `options`, each a value and its name.
 pub fn choices<T: Copy + PartialEq + 'static>(
     id: &'static str,
-    options: &[(T, &'static str)],
+    options: &[(T, SharedString)],
     selected: T,
     usable: bool,
     on_pick: impl Fn(&T, &mut Window, &mut App) + 'static,
@@ -170,7 +170,7 @@ pub fn choices<T: Copy + PartialEq + 'static>(
     let values: Vec<T> = options.iter().map(|(value, _)| *value).collect();
     Choice {
         id,
-        labels: options.iter().map(|(_, label)| *label).collect(),
+        labels: options.iter().map(|(_, label)| label.clone()).collect(),
         icons: Vec::new(),
         chosen: values.iter().position(|value| *value == selected),
         usable,

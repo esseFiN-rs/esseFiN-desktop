@@ -8,13 +8,13 @@ use essefin_engine::jellyfin::images::{library_icon, user_image_url};
 use essefin_engine::jellyfin::route::{Route, route_for_item};
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::sign_in::{SignIn, SignInState};
-use essefin_engine::settings::ColorStyle;
 use essefin_engine::settings::app::AppSettings;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Icon, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -22,11 +22,12 @@ use crate::look::icons::icon_for;
 use crate::look::material::{self, DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
-use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, page_header};
+use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header};
 use crate::pages::home::{HomePage, Said};
 use crate::pages::servers::{List, Servers};
+use crate::pages::settings::SettingsPage;
 use crate::pages::sign_in::{Desk, Login, cannot_connect};
-use crate::places::{FAVOURITES, HOME, Places};
+use crate::places::{FAVOURITES, HOME, Places, SETTINGS};
 use crate::words::tr;
 
 actions!(essefin, [GoBack, ToggleFullscreen]);
@@ -61,9 +62,14 @@ pub struct Shell {
     sign_in: SignIn,
     stage: Stage,
     places: Places,
+    /// What the colours were made from last; none: the usual purple.
+    source: Option<u32>,
+    search: Entity<InputState>,
+    settings_page: Entity<SettingsPage>,
     focus: FocusHandle,
     momentum: Momentum,
     _following: Task<()>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Shell {
@@ -83,9 +89,34 @@ impl Shell {
                 }
             }
         });
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
+        let settings_page = cx.new(|_| SettingsPage::new(settings.clone()));
+        let _subscriptions = vec![
+            // The desktop turned light or dark. It also says so only after the window is there, so
+            // this is what makes the first page dark.
+            cx.observe_window_appearance(window, |this, window, cx| material::apply_mode(this.settings.theme(), Some(window), cx)),
+            cx.subscribe_in(&settings_page, window, |this, _, _, window, cx| this.colour(this.source, window, cx)),
+            cx.subscribe_in(&search, window, |_, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    window.push_notification(tr("MessageNotBuiltYet"), cx);
+                }
+            }),
+        ];
         sign_in.start();
         let (places, momentum) = (Places::default(), Momentum::default());
-        Self { settings, sign_in, stage: Stage::Starting, places, focus, momentum, _following }
+        Self {
+            settings,
+            sign_in,
+            stage: Stage::Starting,
+            places,
+            source: None,
+            search,
+            settings_page,
+            focus,
+            momentum,
+            _following,
+            _subscriptions,
+        }
     }
 
     /// Shows what the sign-in service says. A page that is there already stays, with what was
@@ -137,13 +168,14 @@ impl Shell {
 
     /// The colours everything is in; none: the usual ones.
     fn colour(&mut self, source: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        self.source = source;
         let source = source.unwrap_or(material::PALETTES[0].1);
-        material::set_source(source, ColorStyle::default(), self.settings.theme(), Some(window), cx);
+        material::set_source(source, self.settings.color_style(), self.settings.theme(), Some(window), cx);
     }
 
     /// What was clicked on a page. Most pages are not built yet, and it says so.
     fn open(&mut self, to: Route, window: &mut Window, cx: &mut Context<Self>) {
-        let there = [HOME, FAVOURITES].contains(&to) || self.libraries(cx).iter().any(|l| l.route == to);
+        let there = [HOME, FAVOURITES, SETTINGS].contains(&to) || self.libraries(cx).iter().any(|l| l.route == to);
         if there { self.go(to, cx) } else { window.push_notification(tr("MessageNotBuiltYet"), cx) }
     }
 
@@ -178,7 +210,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn title_bar(&self, p: Palette) -> impl IntoElement {
+    fn title_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let account = match &self.stage {
             Stage::SignedIn(session, _) => Some(self.account(session, p)),
             _ => None,
@@ -199,8 +231,30 @@ impl Shell {
                         .child(logo(px(26.), p))
                         .child("esseFiN"),
                 )
-                // Around the button, not on it: that would keep the clicks from its menu.
-                .children(account.map(|account| div().pr_2().occlude().child(account))),
+                .when(account.is_some(), |bar| {
+                    let search = Input::new(&self.search)
+                        .appearance(false)
+                        .cleanable(true)
+                        .prefix(Icon::new(Lucide::Search).small().text_color(p.on_surface_variant));
+                    bar.child(h_flex().occlude().w(px(440.)).h(px(36.)).px_3().rounded_full().bg(p.surface_container_high).child(search))
+                })
+                .child(
+                    // The padding is on what is inside: on the side itself it would make it wider
+                    // than the other, and the search box would no longer be in the middle.
+                    h_flex().flex_1().justify_end().children(account.map(|account| {
+                        h_flex()
+                            .gap_2()
+                            .pr_2()
+                            .child(
+                                icon_button("settings", Lucide::Settings, tr("Settings"))
+                                    .occlude()
+                                    .selected(*self.places.now() == SETTINGS)
+                                    .on_click(cx.listener(|this, _, _, cx| this.go(SETTINGS, cx))),
+                            )
+                            // Around the button, not on it: that would keep the clicks from its menu.
+                            .child(div().occlude().child(account))
+                    })),
+                ),
         )
     }
 
@@ -289,6 +343,7 @@ impl Shell {
             Stage::Login(page) => page.clone().into_any_element(),
             Stage::CannotConnect(server, kind) => cannot_connect(&self.sign_in, server, *kind, p).into_any_element(),
             Stage::SignedIn(_, home) if *self.places.now() == HOME => home.clone().into_any_element(),
+            Stage::SignedIn(..) if *self.places.now() == SETTINGS => self.settings_page.clone().into_any_element(),
             Stage::SignedIn(..) => self.place(p, cx).into_any_element(),
         }
     }
@@ -392,7 +447,7 @@ impl Render for Shell {
             .text_color(p.on_surface)
             // First, so that it sees scrolling before the lists do.
             .child(self.momentum.catcher())
-            .child(self.title_bar(p))
+            .child(self.title_bar(p, cx))
             .child(
                 h_flex().flex_1().min_h_0().pb(px(FOOT)).when(inside, |d| d.child(self.rail(p, window, cx))).child(
                     v_flex()
