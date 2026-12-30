@@ -71,6 +71,7 @@ impl Controls {
                     .child(div().px(px(fit.gutter)).child(self.seek_bar(fit, window, cx)))
                     .child(self.row(fit, window, cx)),
             )
+            .children(self.menu_layer(fit, cx))
     }
 
     fn top_bar(&self, fit: &Fit, cx: &Context<Self>) -> impl IntoElement + use<> {

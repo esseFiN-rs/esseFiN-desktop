@@ -8,6 +8,7 @@ mod controls;
 mod fit;
 mod glide;
 mod glyphs;
+mod menu;
 mod minimal;
 mod osd;
 mod rail;
@@ -15,4 +16,5 @@ mod style;
 
 pub use controls::Controls;
 pub use fit::Has;
+pub use menu::Row;
 pub use osd::{Ask, Bubble, Osd, Tile};

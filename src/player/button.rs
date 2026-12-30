@@ -19,7 +19,7 @@ pub enum Sign {
 }
 
 /// What a click asks for. A menu wants to know where the button ends.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Press {
     Ask(Ask),
     Menu(fn(f32) -> Ask),
@@ -56,7 +56,8 @@ impl Controls {
     pub(super) fn button(&self, b: Button, fit: &Fit, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (s, side) = (fit.s, fit.button());
         let over = self.over == Some(b.id) && b.usable;
-        let colour = if b.lit || over { style::text() } else { style::icon() };
+        let open = self.menu.as_ref().is_some_and(|m| m.from == b.id);
+        let colour = if b.lit || over || open { style::text() } else { style::icon() };
         let sign = match b.sign {
             Sign::Glyph(name) => glyph(name, GLYPH * s, colour).into_any_element(),
             Sign::Skip(side, seconds) => skip(side, seconds, GLYPH * s, colour).into_any_element(),
@@ -87,7 +88,8 @@ impl Controls {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(b.usable, |d| d.group_hover(id, |d| d.bg(style::hover())).group_active(id, |d| d.bg(style::press())))
+                    .when(open, |d| d.bg(style::press()))
+                    .when(b.usable && !open, |d| d.group_hover(id, |d| d.bg(style::hover())).group_active(id, |d| d.bg(style::press())))
                     .child(sign),
             )
             .when(b.line, |d| {
@@ -103,8 +105,8 @@ impl Controls {
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.no_tip(cx);
-                        cx.emit(match press {
-                            Press::Ask(ask) => ask,
+                        cx.emit(match &press {
+                            Press::Ask(ask) => ask.clone(),
                             Press::Menu(ask) => ask(edge.get()),
                         });
                     }))

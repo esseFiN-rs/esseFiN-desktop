@@ -67,7 +67,7 @@ pub struct Tile {
 }
 
 /// What somebody wants of the player.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     PlayPause,
     /// Ends it and goes back.
@@ -89,6 +89,8 @@ pub enum Ask {
     /// A menu whose right edge stands here.
     Tracks(f32),
     Settings(f32),
+    /// The row of a menu with this id.
+    Choose(SharedString),
     Reset,
     Mini,
     Fullscreen,
