@@ -513,6 +513,15 @@ pub fn colours_from_image(path: &Path) -> Option<(u32, Vec<Rgb>)> {
     Some((hex(source_from_pixels(&pixels)?), top_colours(&pixels)))
 }
 
+/// The colour to build a theme from, of a picture that is in memory (red, green, blue, opacity).
+pub fn colour_from_pixels(rgba: &[u8]) -> Option<u32> {
+    let pixels = rgba.as_chunks::<4>().0;
+    // As many as a picture of 128 by 128 has.
+    let every = pixels.len().div_ceil(128 * 128).max(1);
+    let some: Vec<Rgb> = pixels.iter().step_by(every).map(|p| Rgb::new(p[0], p[1], p[2])).collect();
+    source_from_pixels(&some).map(hex)
+}
+
 /// The usual pick is the colour that fills much of the picture. A cover
 /// that is mostly black, white or grey has no such colour, though its small
 /// accent (red lettering on black, say) is what gives it its look. So when

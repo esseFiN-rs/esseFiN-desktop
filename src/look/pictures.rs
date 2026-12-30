@@ -14,6 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::ledger::Ledger;
+use super::material::colour_from_pixels;
 
 /// How much the unpacked pictures may take together.
 const BUDGET: usize = 300 * 1024 * 1024;
@@ -96,6 +97,16 @@ impl Gallery {
         })
         .detach();
         None
+    }
+
+    /// The colour to build a theme from, taken from a picture.
+    pub fn colour(source: Source, cx: &App) -> impl Future<Output = Option<u32>> + use<> {
+        let loader = cx.global::<Self>().loader.clone();
+        let taken = runtime::handle().spawn(async move {
+            let picture = loader.load(source.client, source.url, source.width).await?;
+            runtime::handle().spawn_blocking(move || colour_from_pixels(&picture.rgba)).await.ok().flatten()
+        });
+        async move { taken.await.ok().flatten() }
     }
 
     fn arrived(key: Key, image: Option<Arc<RenderImage>>, cx: &mut App) {

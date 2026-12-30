@@ -3,23 +3,27 @@
 use std::sync::Arc;
 
 use essefin_engine::jellyfin::connection::{ErrorKind, ServerInfo};
-use essefin_engine::jellyfin::images::user_image_url;
-use essefin_engine::jellyfin::route::Route;
+use essefin_engine::api::models::BaseItemDto;
+use essefin_engine::jellyfin::images::{library_icon, user_image_url};
+use essefin_engine::jellyfin::route::{Route, route_for_item};
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::sign_in::{SignIn, SignInState};
+use essefin_engine::settings::ColorStyle;
 use essefin_engine::settings::app::AppSettings;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Icon, Sizable as _, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::look::icons::icon_for;
 use crate::look::material::{self, DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
 use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, page_header};
+use crate::pages::home::{HomePage, Said};
 use crate::pages::servers::{List, Servers};
 use crate::pages::sign_in::{Desk, Login, cannot_connect};
 use crate::places::{FAVOURITES, HOME, Places};
@@ -27,7 +31,13 @@ use crate::words::tr;
 
 actions!(essefin, [GoBack, ToggleFullscreen]);
 
+const TITLE_BAR: f32 = 52.;
 const RAIL: Pixels = px(88.);
+const RAIL_TOP: f32 = 12.;
+const RAIL_TAB: f32 = 55.;
+const RAIL_GAP: f32 = 16.;
+/// Under the rail and the panel.
+const FOOT: f32 = 12.;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -43,7 +53,7 @@ enum Stage {
     Servers(Entity<Servers>),
     Login(Entity<Login>),
     CannotConnect(Box<ServerInfo>, ErrorKind),
-    SignedIn(Arc<Session>),
+    SignedIn(Arc<Session>, Entity<HomePage>),
 }
 
 pub struct Shell {
@@ -106,11 +116,45 @@ impl Shell {
             (SignInState::CannotConnect { server, kind }, _) => Stage::CannotConnect(Box::new(server), kind),
             (SignInState::SignedIn(session), _) => {
                 self.places = Places::default();
-                Stage::SignedIn(session)
+                let home = cx.new(|cx| HomePage::new(session.clone(), window, cx));
+                // The rail has the libraries that home finds.
+                cx.observe(&home, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(&home, window, |this, _, said: &Said, window, cx| match said {
+                    Said::Open(route) => this.open(route.as_ref().clone(), window, cx),
+                    Said::Play => window.push_notification(tr("MessageNotBuiltYet"), cx),
+                    Said::Colour(colour) => this.colour(*colour, window, cx),
+                })
+                .detach();
+                Stage::SignedIn(session, home)
             }
         };
+        if !matches!(stage, Stage::SignedIn(..)) {
+            self.colour(None, window, cx);
+        }
         self.stage = stage;
         self.shown_afresh(cx);
+    }
+
+    /// The colours everything is in; none: the usual ones.
+    fn colour(&mut self, source: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        let source = source.unwrap_or(material::PALETTES[0].1);
+        material::set_source(source, ColorStyle::default(), self.settings.theme(), Some(window), cx);
+    }
+
+    /// What was clicked on a page. Most pages are not built yet, and it says so.
+    fn open(&mut self, to: Route, window: &mut Window, cx: &mut Context<Self>) {
+        let there = [HOME, FAVOURITES].contains(&to) || self.libraries(cx).iter().any(|l| l.route == to);
+        if there { self.go(to, cx) } else { window.push_notification(tr("MessageNotBuiltYet"), cx) }
+    }
+
+    fn libraries(&self, cx: &App) -> Vec<Library> {
+        let Stage::SignedIn(_, home) = &self.stage else { return Vec::new() };
+        let library = |item: &BaseItemDto| Library {
+            name: item.name.clone().unwrap_or_default().into(),
+            icon: icon_for(library_icon(item.collection_type.as_ref().map(|c| c.as_str()))),
+            route: route_for_item(item, None),
+        };
+        home.read(cx).libraries().iter().map(library).collect()
     }
 
     pub fn go(&mut self, to: Route, cx: &mut Context<Self>) {
@@ -121,7 +165,7 @@ impl Shell {
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
         match &self.stage {
-            Stage::SignedIn(_) if self.places.back() => self.shown_afresh(cx),
+            Stage::SignedIn(..) if self.places.back() => self.shown_afresh(cx),
             Stage::Login(page) if page.read(cx).waits_for_code() => self.sign_in.cancel_quick_connect(),
             Stage::Login(_) | Stage::CannotConnect(..) => self.sign_in.show_servers(),
             _ => {}
@@ -136,10 +180,10 @@ impl Shell {
 
     fn title_bar(&self, p: Palette) -> impl IntoElement {
         let account = match &self.stage {
-            Stage::SignedIn(session) => Some(self.account(session, p)),
+            Stage::SignedIn(session, _) => Some(self.account(session, p)),
             _ => None,
         };
-        TitleBar::new().h(px(52.)).child(
+        TitleBar::new().h(px(TITLE_BAR)).child(
             h_flex()
                 .w_full()
                 .min_w_0()
@@ -199,62 +243,115 @@ impl Shell {
             })
     }
 
-    fn rail(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = [("home", tr("Home"), Lucide::House, HOME), ("favourites", tr("Favorites"), Lucide::Heart, FAVOURITES)];
-        v_flex().w(RAIL).h_full().flex_none().items_center().pt_3().gap_4().children(tabs.into_iter().map(
-            |(id, label, icon, route)| {
-                let selected = *self.places.now() == route;
-                let fg = if selected { p.on_secondary_container } else { p.on_surface_variant };
-                v_flex()
-                    .id(id)
-                    .items_center()
-                    .gap_1()
-                    .cursor_pointer()
+    fn rail(&self, p: Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut libraries = self.libraries(cx);
+        let more = libraries.split_off(fitting(f32::from(window.viewport_size().height), libraries.len()));
+        let home = Library { name: tr("Home"), icon: Lucide::House, route: HOME };
+        let favourites = Library { name: tr("Favorites"), icon: Lucide::Heart, route: FAVOURITES };
+        let tabs: Vec<_> = [home]
+            .into_iter()
+            .chain(libraries)
+            .chain([favourites])
+            .enumerate()
+            .map(|(n, tab)| {
+                let selected = *self.places.now() == tab.route;
+                let route = tab.route;
+                rail_tab(("tab", n), tab.name, tab.icon, selected, p)
                     .on_click(cx.listener(move |this, _, _, cx| this.go(route.clone(), cx)))
-                    .child(
-                        div()
-                            .w(px(56.))
-                            .h(px(32.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .when(selected, |d| d.bg(p.secondary_container))
-                            .when(!selected, |d| d.hover(|s| s.bg(p.hover())))
-                            .child(Icon::new(icon).with_size(px(22.)).text_color(fg)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                            .text_color(if selected { p.on_surface } else { p.on_surface_variant })
-                            .child(label),
-                    )
-            },
-        ))
+            })
+            .collect();
+        let more = (!more.is_empty()).then(|| self.more(more, p, cx));
+        v_flex().w(RAIL).h_full().flex_none().items_center().pt(px(RAIL_TOP)).gap(px(RAIL_GAP)).children(tabs).children(more)
     }
 
-    fn page(&self, p: Palette) -> AnyElement {
+    /// The libraries the rail has no room for.
+    fn more(&self, libraries: Vec<Library>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let selected = libraries.iter().any(|l| l.route == *self.places.now());
+        let this = cx.weak_entity();
+        Button::new("more").ghost().p_0().h(px(RAIL_TAB)).w(RAIL).child(rail_tab("more-tab", tr("MoreLibraries"), Lucide::Ellipsis, selected, p)).dropdown_menu_with_anchor(
+            // More is at the foot of the window: its menu goes up from there.
+            Anchor::BottomLeft,
+            move |menu, _, _| {
+                libraries.iter().fold(menu.min_w(px(180.)).scrollable(libraries.len() > 12), |menu, l| {
+                    let (this, route) = (this.clone(), l.route.clone());
+                    menu.item(PopupMenuItem::new(l.name.clone()).icon(Icon::new(l.icon)).on_click(move |_, _, cx| {
+                        _ = this.update(cx, |this, cx| this.go(route.clone(), cx));
+                    }))
+                })
+            },
+        )
+    }
+
+    fn page(&self, p: Palette, cx: &App) -> AnyElement {
         match &self.stage {
             Stage::Starting => v_flex().flex_1().items_center().justify_center().child(Spinner::new().large()).into_any_element(),
             Stage::Servers(page) => page.clone().into_any_element(),
             Stage::Login(page) => page.clone().into_any_element(),
             Stage::CannotConnect(server, kind) => cannot_connect(&self.sign_in, server, *kind, p).into_any_element(),
-            Stage::SignedIn(_) => self.place(p).into_any_element(),
+            Stage::SignedIn(_, home) if *self.places.now() == HOME => home.clone().into_any_element(),
+            Stage::SignedIn(..) => self.place(p, cx).into_any_element(),
         }
     }
 
-    fn place(&self, p: Palette) -> impl IntoElement {
-        let (title, icon) = match self.places.now() {
-            Route::Home { tab: 1 } => (tr("Favorites"), Lucide::Heart),
-            _ => (tr("Home"), Lucide::House),
-        };
+    /// A page that is not built yet.
+    fn place(&self, p: Palette, cx: &App) -> impl IntoElement + use<> {
+        let now = self.places.now();
+        let library = self.libraries(cx).into_iter().find(|l| l.route == *now);
+        let (title, icon) = library.map_or_else(|| (tr("Favorites"), Lucide::Heart), |l| (l.name, l.icon));
         v_flex()
             .flex_1()
             .min_h_0()
             .child(page_header(headline(title), "", p))
             .child(empty_state(icon, &tr("MessageNotBuiltYet"), "This page comes with one of the next steps.", p))
     }
+}
+
+/// A place the rail leads to.
+struct Library {
+    name: SharedString,
+    icon: Lucide,
+    route: Route,
+}
+
+fn rail_tab(id: impl Into<ElementId>, label: SharedString, icon: Lucide, selected: bool, p: Palette) -> Stateful<Div> {
+    let fg = if selected { p.on_secondary_container } else { p.on_surface_variant };
+    v_flex()
+        .id(id)
+        .flex_none()
+        .w_full()
+        .h(px(RAIL_TAB))
+        .items_center()
+        .gap_1()
+        .cursor_pointer()
+        .child(
+            div()
+                .w(px(56.))
+                .h(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .when(selected, |d| d.bg(p.secondary_container))
+                .when(!selected, |d| d.hover(|s| s.bg(p.hover())))
+                .child(Icon::new(icon).with_size(px(22.)).text_color(fg)),
+        )
+        .child(
+            div()
+                .max_w(RAIL - px(8.))
+                .truncate()
+                .text_xs()
+                .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .text_color(if selected { p.on_surface } else { p.on_surface_variant })
+                .child(label),
+        )
+}
+
+/// How many of the libraries the rail has room for in a window this high, beside Home, Favourites
+/// and, when it is not all of them, More.
+fn fitting(window: f32, libraries: usize) -> usize {
+    let room = window - TITLE_BAR - FOOT - RAIL_TOP;
+    let places = ((room + RAIL_GAP) / (RAIL_TAB + RAIL_GAP)).max(0.) as usize;
+    if libraries + 2 <= places { libraries } else { places.saturating_sub(3) }
 }
 
 /// Until esseFiN has a mark of its own.
@@ -278,7 +375,7 @@ impl Render for Shell {
         }
         Gallery::redrawn(cx);
         let p = cx.m3();
-        let inside = matches!(self.stage, Stage::SignedIn(_));
+        let inside = matches!(self.stage, Stage::SignedIn(..));
         // Shortcuts need focus somewhere inside the window.
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
@@ -297,7 +394,7 @@ impl Render for Shell {
             .child(self.momentum.catcher())
             .child(self.title_bar(p))
             .child(
-                h_flex().flex_1().min_h_0().pb_3().when(inside, |d| d.child(self.rail(p, cx))).child(
+                h_flex().flex_1().min_h_0().pb(px(FOOT)).when(inside, |d| d.child(self.rail(p, window, cx))).child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
@@ -308,10 +405,27 @@ impl Render for Shell {
                         .rounded(PANEL_CORNER)
                         .bg(p.surface)
                         .overflow_hidden()
-                        .child(self.page(p))
+                        .child(self.page(p, cx))
                         .child(corner_cover(false, PANEL_CORNER, p.surface_container))
                         .child(corner_cover(true, PANEL_CORNER, p.surface_container)),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fitting;
+
+    #[test]
+    fn the_rail_shows_the_libraries_it_has_room_for() {
+        // 800 high: 736 under the title bar, ten tabs of 55 with 16 between them.
+        assert_eq!(fitting(800., 3), 3);
+        assert_eq!(fitting(800., 8), 8);
+        // One more, and one of the places is for More.
+        assert_eq!(fitting(800., 9), 7);
+        assert_eq!(fitting(600., 9), 4);
+        assert_eq!(fitting(600., 5), 5);
+        assert_eq!(fitting(100., 5), 0);
     }
 }
