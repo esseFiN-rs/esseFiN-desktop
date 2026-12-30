@@ -16,7 +16,7 @@ pub fn tr_with(key: &str, args: &[&str]) -> SharedString {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::path::{Path, PathBuf};
 
     use essefin_engine::text::is_known;
@@ -25,7 +25,7 @@ mod tests {
     #[test]
     fn every_text_the_app_asks_for_is_there() {
         let own = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut files = vec![own.join("src/shell.rs")];
+        let mut files = vec![own.join("src/shell.rs"), own.join("src/shortcuts.rs")];
         find(&own.join("src/pages"), &mut files);
         find(&own.join("src/player"), &mut files);
         let mut asked = Vec::new();
@@ -47,7 +47,7 @@ mod tests {
             && b.windows(2).any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase())
     }
 
-    fn find(folder: &Path, files: &mut Vec<PathBuf>) {
+    pub fn find(folder: &Path, files: &mut Vec<PathBuf>) {
         for path in std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path()) {
             if path.is_dir() { find(&path, files) } else { files.push(path) }
         }

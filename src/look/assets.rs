@@ -22,6 +22,7 @@ gpui_kit::assets::icon_assets!(
         Heart,
         House,
         Images,
+        Keyboard,
         LayoutGrid,
         LibraryBig,
         ListVideo,
@@ -39,6 +40,7 @@ gpui_kit::assets::icon_assets!(
         Tv,
         UserRound,
         WifiOff,
+        X,
     ]
 );
 
@@ -58,5 +60,38 @@ impl AssetSource for AppAssets {
         paths.sort();
         paths.dedup();
         Ok(paths)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use gpui_kit::AssetSource as _;
+
+    use super::AppAssets;
+
+    /// "UserRound" is in "icons/user-round.svg", "Disc3" in "icons/disc-3.svg".
+    fn path(name: &str) -> String {
+        let mut file = String::new();
+        for c in name.chars() {
+            if (c.is_ascii_uppercase() || c.is_ascii_digit()) && !file.is_empty() {
+                file.push('-');
+            }
+            file.push(c.to_ascii_lowercase());
+        }
+        format!("icons/{file}.svg")
+    }
+
+    #[test]
+    fn every_icon_in_the_code_is_bundled() {
+        let mut files = Vec::new();
+        crate::words::tests::find(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let code: String = files.iter().map(|file| std::fs::read_to_string(file).unwrap()).collect();
+        let mut names: Vec<&str> = code.split("Lucide::").skip(1).filter_map(|s| s.split(|c: char| !c.is_ascii_alphanumeric()).next()).collect();
+        names.retain(|name| name.starts_with(|c: char| c.is_ascii_uppercase()));
+        assert!(names.len() > 20, "only {names:?}");
+        names.retain(|name| !AppAssets.load(&path(name)).is_ok_and(|icon| icon.is_some()));
+        assert!(names.is_empty(), "{names:?}");
     }
 }

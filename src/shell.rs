@@ -31,10 +31,12 @@ use crate::pages::settings::SettingsPage;
 use crate::pages::sign_in::{Desk, Login, cannot_connect};
 use crate::player::{self, Desk as PlayerDesk, PlayerPage};
 use crate::places::{FAVOURITES, HOME, Places, SETTINGS};
+use crate::shortcuts::{Closed, ShowShortcuts, Shortcuts};
 use crate::words::tr;
 
-actions!(essefin, [GoBack, ToggleFullscreen]);
+actions!(essefin, [GoBack, GoForward, ToggleFullscreen, CloseWindow, Quit]);
 
+const MAC: bool = cfg!(target_os = "macos");
 const TITLE_BAR: f32 = 52.;
 const RAIL: Pixels = px(88.);
 const RAIL_TOP: f32 = 12.;
@@ -50,11 +52,15 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", GoBack, Some("Shell && !Input")),
         KeyBinding::new("alt-left", GoBack, Some("Shell")),
+        KeyBinding::new("alt-right", GoForward, Some("Shell")),
         KeyBinding::new("f11", ToggleFullscreen, Some("Shell")),
+        KeyBinding::new(if MAC { "cmd-w" } else { "ctrl-w" }, CloseWindow, None),
+        KeyBinding::new(if MAC { "cmd-q" } else { "ctrl-q" }, Quit, None),
         // Over a video the other two are the player's own.
         KeyBinding::new("alt-left", GoBack, Some("Watching")),
     ]);
     crate::player::bind_keys(cx);
+    crate::shortcuts::bind_keys(cx);
 }
 
 /// When the program ends, the keychain and the server are given a moment for what they were told
@@ -93,6 +99,8 @@ pub struct Shell {
     /// What the player of a session needs, and that player while somebody is signed in.
     desk: PlayerDesk,
     player: Option<Entity<PlayerPage>>,
+    /// The sheet of all keys, and what had the keys before.
+    shortcuts: Option<(Entity<Shortcuts>, Option<WeakFocusHandle>)>,
     focus: FocusHandle,
     momentum: Momentum,
     _following: Task<()>,
@@ -141,6 +149,7 @@ impl Shell {
             settings_page,
             desk,
             player: None,
+            shortcuts: None,
             focus,
             momentum,
             _following,
@@ -202,6 +211,11 @@ impl Shell {
                     cx.notify();
                 })
                 .detach();
+                cx.subscribe_in(&player, window, |this, _, said, window, cx| match said {
+                    player::Said::Shortcuts => this.show_shortcuts(window, cx),
+                    player::Said::Closed { .. } => {}
+                })
+                .detach();
                 self.player = Some(player);
                 let home = cx.new(|cx| HomePage::new(session.clone(), window, cx));
                 // The rail has the libraries that home finds.
@@ -228,6 +242,32 @@ impl Shell {
         if let Some(player) = self.player.take() {
             player.update(cx, |player, cx| player.end(window, cx));
         }
+    }
+
+    fn show_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shortcuts.is_some() {
+            return;
+        }
+        let sheet = cx.new(Shortcuts::new);
+        cx.subscribe_in(&sheet, window, |this, _, _: &Closed, window, cx| this.close_shortcuts(window, cx)).detach();
+        let before = window.focused(cx).map(|focus| focus.downgrade());
+        sheet.focus_handle(cx).focus(window, cx);
+        self.shortcuts = Some((sheet, before));
+        self.cover_the_video(true, window, cx);
+    }
+
+    fn close_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, before)) = self.shortcuts.take() {
+            before.and_then(|focus| focus.upgrade()).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
+            self.cover_the_video(false, window, cx);
+        }
+    }
+
+    fn cover_the_video(&mut self, covered: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(player) = &self.player {
+            player.update(cx, |player, cx| player.set_covered(covered, window, cx));
+        }
+        cx.notify();
     }
 
     fn play(&mut self, start: Start, cx: &mut Context<Self>) {
@@ -292,6 +332,16 @@ impl Shell {
             .child(div().flex_1().min_h_0().w_full().child(player))
     }
 
+    #[cfg(test)]
+    pub fn search(&self) -> Entity<InputState> {
+        self.search.clone()
+    }
+
+    #[cfg(test)]
+    pub fn player(&self) -> Option<Entity<PlayerPage>> {
+        self.player.clone()
+    }
+
     pub fn back(&mut self, cx: &mut Context<Self>) {
         match &self.stage {
             Stage::SignedIn(..) if self.places.back() => self.shown_afresh(cx),
@@ -299,6 +349,12 @@ impl Shell {
             Stage::Servers(page) if page.read(cx).busy() => self.sign_in.show_servers(),
             Stage::Starting { .. } | Stage::Login(_) | Stage::CannotConnect(..) => self.sign_in.show_servers(),
             _ => {}
+        }
+    }
+
+    fn forward(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.stage, Stage::SignedIn(..)) && self.places.forward() {
+            self.shown_afresh(cx);
         }
     }
 
@@ -390,6 +446,7 @@ impl Shell {
                     .label(name.clone())
                     .label(server.clone())
                     .separator()
+                    .item(PopupMenuItem::new(tr("KeyboardShortcuts")).icon(Icon::new(Lucide::Keyboard)).action(Box::new(ShowShortcuts)))
                     .item(PopupMenuItem::new(tr("ButtonChangeServer")).icon(Icon::new(Lucide::Server)).on_click(move |_, _, _| change.show_servers()))
                     .item(PopupMenuItem::new(tr("ButtonSignOut")).icon(Icon::new(Lucide::LogOut)).on_click(move |_, _, _| out.sign_out()))
             })
@@ -545,6 +602,24 @@ fn logo(size: Pixels, p: Palette) -> Div {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sheet = self.shortcuts.as_ref().map(|(sheet, _)| sheet.clone());
+        // What is behind it may have taken the keys, as a film that ended.
+        if let Some(focus) = sheet.as_ref().map(|sheet| sheet.focus_handle(cx)).filter(|focus| !focus.contains_focused(window, cx)) {
+            focus.focus(window, cx);
+        }
+        div()
+            .size_full()
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.show_shortcuts(window, cx)))
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(|_: &Quit, _, cx| cx.quit())
+            .child(self.under_the_sheet(window, cx))
+            // (Over the controls of a video.)
+            .children(sheet.map(|sheet| deferred(div().absolute().inset_0().child(sheet)).with_priority(1)))
+    }
+}
+
+impl Shell {
+    fn under_the_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // A colour scheme change fades in over a few frames.
         if material::animate(cx) {
             window.request_animation_frame();
@@ -564,8 +639,10 @@ impl Render for Shell {
             .key_context("Shell")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &GoBack, _, cx| this.back(cx)))
+            .on_action(cx.listener(|this, _: &GoForward, _, cx| this.forward(cx)))
             .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _, _, cx| this.back(cx)))
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|this, _, _, cx| this.forward(cx)))
             .size_full()
             .bg(p.surface_container)
             .text_color(p.on_surface)

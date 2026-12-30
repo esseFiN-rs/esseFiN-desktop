@@ -60,12 +60,16 @@ pub struct Desk {
 #[derive(Clone, Debug)]
 pub enum Said {
     /// The video is over, or somebody left it. It showed these items, the last one on this page.
-    Closed { played: Vec<String>, last: Option<Route> },
+    Closed { played: Vec<String>, last: Option<Box<Route>> },
+    /// The sheet of all keys is wanted.
+    Shortcuts,
 }
 
 pub struct PlayerPage {
     player: Player,
     controls: Entity<Controls>,
+    /// Something of the window is over it.
+    covered: bool,
     app: AppSettings,
     /// Taken from the picture behind what plays, and the address of that.
     colour: Option<u32>,
@@ -178,6 +182,7 @@ impl PlayerPage {
         Self {
             player,
             controls,
+            covered: false,
             app: desk.app,
             colour: None,
             behind: None,
@@ -377,7 +382,7 @@ impl PlayerPage {
                 });
                 window.push_notification(note, cx);
             }
-            PlayerEvent::Closed { played, last } => cx.emit(Said::Closed { played, last }),
+            PlayerEvent::Closed { played, last } => cx.emit(Said::Closed { played, last: last.map(Box::new) }),
             PlayerEvent::Wants(what) => self.wanted(what, window, cx),
             // What shows them comes with the panels for subtitles.
             PlayerEvent::SubtitlesMoved { .. } | PlayerEvent::SubtitlesChanged { .. } => {}
@@ -418,14 +423,30 @@ impl PlayerPage {
             Wants::Fullscreen => self.fullscreen(window, cx),
             Wants::Browser(address) => cx.open_url(&address),
             Wants::Folder(folder) => cx.open_with_system(&folder),
-            Wants::Shortcuts
-            | Wants::LockTouch
+            Wants::Shortcuts => cx.emit(Said::Shortcuts),
+            Wants::LockTouch
             | Wants::MiniPlayer
             | Wants::FindSubtitles
             | Wants::Statistics
             | Wants::StatisticsSize
             | Wants::StatisticsPage(_) => window.push_notification(tr("MessageNotBuiltYet"), cx),
         }
+    }
+
+    #[cfg(test)]
+    pub fn plays(&self) -> bool {
+        self.state.cover.is_none() && self.state.playing.is_some() && !self.state.paused
+    }
+
+    #[cfg(test)]
+    pub fn covered(&self) -> bool {
+        self.told.menu
+    }
+
+    /// Something of the window opened over it, or closed. The video runs on.
+    pub fn set_covered(&mut self, covered: bool, window: &Window, cx: &mut Context<Self>) {
+        self.covered = covered;
+        self.tell_around(window, cx);
     }
 
     /// One step: what is open closes, then full screen, then the player. `whole`: not full screen.
@@ -613,7 +634,7 @@ impl PlayerPage {
             fullscreen: window.is_fullscreen(),
             controls: c.shown(),
             clearance: c.clearance(),
-            menu: c.has_menu(),
+            menu: c.has_menu() || self.covered,
             mini: self.here.mini,
             touch: false,
             statistics: false,

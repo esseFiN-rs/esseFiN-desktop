@@ -7,6 +7,7 @@ mod pages;
 mod places;
 mod player;
 mod shell;
+mod shortcuts;
 mod system;
 #[cfg(test)]
 mod trial;

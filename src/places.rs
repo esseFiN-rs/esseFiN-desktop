@@ -14,11 +14,12 @@ const MOST: usize = 100;
 pub struct Places {
     now: Route,
     before: VecDeque<Route>,
+    after: Vec<Route>,
 }
 
 impl Default for Places {
     fn default() -> Self {
-        Self { now: HOME, before: VecDeque::new() }
+        Self { now: HOME, before: VecDeque::new(), after: Vec::new() }
     }
 }
 
@@ -35,14 +36,21 @@ impl Places {
         if self.before.len() == MOST {
             self.before.pop_front();
         }
+        self.after.clear();
         self.before.push_back(std::mem::replace(&mut self.now, to));
         true
+    }
+
+    /// False when nobody went back.
+    pub fn forward(&mut self) -> bool {
+        let after = self.after.pop();
+        after.map(|page| self.before.push_back(std::mem::replace(&mut self.now, page))).is_some()
     }
 
     /// False when there is nowhere to go back to.
     pub fn back(&mut self) -> bool {
         let before = self.before.pop_back();
-        before.map(|page| self.now = page).is_some()
+        before.map(|page| self.after.push(std::mem::replace(&mut self.now, page))).is_some()
     }
 }
 
@@ -52,6 +60,23 @@ mod tests {
 
     fn page(n: usize) -> Route {
         Route::NotFound(n.to_string())
+    }
+
+    #[test]
+    fn forward_goes_where_back_came_from() {
+        let mut p = Places::default();
+        assert!(!p.forward());
+        p.go(page(1));
+        p.go(page(2));
+        assert!(!p.forward());
+        assert!(p.back() && p.back());
+        assert!(p.forward());
+        assert_eq!(*p.now(), page(1));
+        // Another way: what was ahead is not any more.
+        p.go(page(3));
+        assert!(!p.forward());
+        assert!(p.back());
+        assert_eq!(*p.now(), page(1));
     }
 
     #[test]
