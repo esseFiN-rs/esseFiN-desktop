@@ -14,7 +14,7 @@ chrono = "0.4"
 dirs = "6"
 env_logger = "0.11"
 # Jellyfin and playback, with no window.
-essefin-engine = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "aedd4b04b205fba0571ff537180193e988019687" }
+essefin-engine = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "c3355ad97f10dba5576443a53269c119713c1b97" }
 # GPUI Kit = GPUI + gpui-base + gpui-component + Lucide icons, re-exported as one
 # crate. Pinned exactly; Cargo.lock pins everything else. `gpui-fast` is the GPUI
 # that can show a video between a page and its controls.
@@ -23,6 +23,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 log = "0.4"
 material-colors = { version = "0.5", features = ["quantize"] }
 serde_json = "1"
+
+[dev-dependencies]
+# Windows that nobody sees, for tests of what scrolls and what a click does.
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "test-support"] }
 
 # The disk is small: no debug information, no incremental copies.
 [profile.dev]

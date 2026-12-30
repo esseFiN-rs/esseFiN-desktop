@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::base::ScrollBounce;
+use gpui_kit::base::{InteractiveElementExt as _, ScrollBounce};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -239,6 +239,8 @@ impl RenderOnce for ScrollPage {
             .flex_col()
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
+            // Without it, sideways moves the page down where nothing scrolls sideways.
+            .lock_scroll_axis()
             .child(self.content.flex_none().w_full().min_h_full());
         v_flex()
             .relative()
@@ -283,4 +285,74 @@ pub fn corner_cover(right: bool, radius: Pixels, colour: Hsla) -> impl IntoEleme
 /// What a page's things lie on.
 pub fn card(p: Palette) -> Div {
     div().rounded(px(20.)).bg(p.surface_container)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::component::h_flex;
+    use gpui_kit::prelude::*;
+    use gpui_kit::{
+        Context, Modifiers, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext, VisualTestContext, Window, div, point, px, size,
+    };
+
+    use super::scroll_page;
+
+    /// A page twice as high as the window, with a row that has 300 px more than it shows and one
+    /// that has nothing more.
+    struct Page {
+        page: ScrollHandle,
+        row: ScrollHandle,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = |id, wide| h_flex().id(id).w_full().flex_none().h(px(100.)).overflow_x_scroll().child(div().flex_none().w(px(wide)).h_full());
+            div().size_full().flex().child(
+                scroll_page("page", &self.page)
+                    .child(row("long", 836.).track_scroll(&self.row))
+                    .child(row("short", 100.))
+                    .child(div().flex_none().h(px(1000.))),
+            )
+        }
+    }
+
+    fn page(cx: &mut TestAppContext) -> (ScrollHandle, ScrollHandle, &mut VisualTestContext) {
+        cx.update(gpui_kit::init);
+        let (page, row) = (ScrollHandle::new(), ScrollHandle::new());
+        let view = Page { page: page.clone(), row: row.clone() };
+        let (_, cx) = cx.add_window_view(|_, _| view);
+        cx.simulate_resize(size(px(600.), px(500.)));
+        cx.run_until_parked();
+        (page, row, cx)
+    }
+
+    fn wheel(cx: &mut VisualTestContext, y: f32, by: (f32, f32)) {
+        cx.simulate_mouse_move(point(px(100.), px(y)), None, Modifiers::default());
+        cx.simulate_event(ScrollEvent {
+            position: point(px(100.), px(y)),
+            delta: ScrollDelta::Pixels(point(px(by.0), px(by.1))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn sideways_moves_a_row_and_never_the_page(cx: &mut TestAppContext) {
+        let (page, row, cx) = page(cx);
+        // The row that has nothing more to show.
+        wheel(cx, 210., (-50., 0.));
+        assert_eq!(page.offset().y, px(0.));
+        // The one that has, to its end and past it.
+        wheel(cx, 80., (-50., 0.));
+        assert_eq!((row.offset().x, page.offset().y), (px(-50.), px(0.)));
+        wheel(cx, 80., (-900., 0.));
+        wheel(cx, 80., (-50., 0.));
+        assert_eq!((row.offset().x, page.offset().y), (px(-300.), px(0.)));
+        // Over nothing at all.
+        wheel(cx, 400., (-50., 0.));
+        assert_eq!(page.offset().y, px(0.));
+        // Down is still down.
+        wheel(cx, 400., (0., -40.));
+        assert_eq!(page.offset().y, px(-40.));
+    }
 }
