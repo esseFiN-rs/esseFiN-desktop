@@ -1,5 +1,6 @@
 //! The window: title bar, rail, and the panel the pages are shown in.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -412,7 +413,8 @@ impl Shell {
                 cx.subscribe_in(&menus, window, |this, _, Note(note): &Note, window, cx| note.take().into_iter().for_each(|note| this.note(note, window, cx))).detach();
                 (self.player, self.mpv, self.menus) = (Some(player), Some(mpv), Some(menus));
                 self._saving = Self::follow_saving(&session, window, cx);
-                let home = cx.new(|cx| HomePage::new(session.clone(), window, cx));
+                let folder = self.home_folder();
+                let home = cx.new(|cx| HomePage::new(session.clone(), Some(folder), window, cx));
                 // The rail has the libraries that home finds.
                 cx.observe(&home, |_, _, cx| cx.notify()).detach();
                 self.home_colour = None;
@@ -422,6 +424,9 @@ impl Shell {
             }
         };
         if !matches!(stage, Stage::SignedIn(..)) {
+            if let Stage::SignedIn(_, home) = &self.stage {
+                home.read(cx).forget();
+            }
             self.colour(None, window, cx);
             self.no_player(window, cx);
         }
@@ -431,6 +436,11 @@ impl Shell {
             self.focus.focus(window, cx);
         }
         self.shown_afresh(window, cx);
+    }
+
+    /// Where the home page is kept for the next start: beside what the player keeps.
+    fn home_folder(&self) -> PathBuf {
+        self.desk.cache.with_file_name("home")
     }
 
     /// Whoever was signed in is not any more.
@@ -1345,6 +1355,20 @@ mod tests {
         assert!(tokens.get(SERVER_ID).is_some());
         t.cx.quit();
         assert_eq!(tokens.get(SERVER_ID), None);
+    }
+
+    /// What the home page has is there at the next start, unless the user signs out.
+    #[gpui_kit::test]
+    fn the_home_page_is_kept_until_somebody_signs_out(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        let folder = shell.read_with(t.cx, |shell, _| shell.home_folder());
+        let kept = || std::fs::read_dir(&folder).map_or(0, |d| d.count());
+        t.until("the copy", |_| kept() == 1);
+        shell.read_with(t.cx, |shell, _| shell.sign_in.sign_out());
+        t.until("none", |_| kept() == 0);
     }
 
     /// The libraries of the rail lead somewhere, and what a page is called is what was clicked.

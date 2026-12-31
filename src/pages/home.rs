@@ -1,5 +1,6 @@
 //! Home: what to go on with, then the rows of the user's home page.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -7,7 +8,7 @@ use essefin_engine::api::models::{BaseItemDto, ImageType};
 use essefin_engine::api::Client;
 use essefin_engine::jellyfin::cards::{self, CardModel, CardOptions};
 use essefin_engine::jellyfin::home::sections::{self, RowClick, RowStyle, SpotlightInfo, cover_spotlight, spotlight_info};
-use essefin_engine::jellyfin::home::{Home, HomeState, Spotlight};
+use essefin_engine::jellyfin::home::{Home, HomeState, Spotlight, Timing};
 use essefin_engine::jellyfin::images::{CardShape, item_blurhash};
 use essefin_engine::jellyfin::item_menu::Options;
 use essefin_engine::jellyfin::mediainfo;
@@ -112,9 +113,13 @@ fn column(room: f32) -> f32 {
 }
 
 impl HomePage {
-    pub fn new(session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `kept`: a folder in which the page is kept for the next start.
+    pub fn new(session: Arc<Session>, kept: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Gallery::until_closed(cx);
-        let home = Home::new(session.clone());
+        let home = match kept {
+            Some(folder) => Home::kept(session.clone(), Timing::default(), folder),
+            None => Home::new(session.clone()),
+        };
         let mut state = home.watch();
         let _following = cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -126,6 +131,11 @@ impl HomePage {
         });
         let (state, scroll) = (HomeState { loading: true, spotlight_pending: true, ..Default::default() }, ScrollHandle::new());
         Self { home, session, state, banner: None, rows: Vec::new(), scroll, _following, _colour: Task::ready(()) }
+    }
+
+    /// The user has signed out.
+    pub fn forget(&self) {
+        self.home.forget();
     }
 
     pub fn libraries(&self) -> &[BaseItemDto] {
@@ -480,7 +490,7 @@ mod tests {
         let session = trial::session(&fake);
         // (It can have answered everything before anybody looks.)
         fake.rule(Rule { path: "/".into(), delay: std::time::Duration::from_millis(700), ..Default::default() });
-        let mut t = trial::page(cx, |window, cx| HomePage::new(session, window, cx));
+        let mut t = trial::page(cx, |window, cx| HomePage::new(session, None, window, cx));
         let home = t.page.clone();
         assert!(home.read_with(t.cx, |home, _| home.rows_to_come()));
         t.until("home", |cx| home.read_with(cx, |home, _| !home.state.loading && home.banner.is_some()));
@@ -494,7 +504,7 @@ mod tests {
         let fake = trial::server();
         let session = trial::session(&fake);
         session.settings.set_hide_spoilers(true);
-        let mut t = trial::page(cx, |window, cx| HomePage::new(session.clone(), window, cx));
+        let mut t = trial::page(cx, |window, cx| HomePage::new(session.clone(), None, window, cx));
         let home = t.page.clone();
         t.until("home", |cx| home.read_with(cx, |home, _| !home.state.loading));
         let covered = home.read_with(t.cx, |home, _| {
