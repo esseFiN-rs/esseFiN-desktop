@@ -27,6 +27,7 @@ use crate::look::scroll::Momentum;
 use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header};
 use crate::pages::home::{HomePage, Said};
 use crate::pages::servers::{List, Servers};
+use crate::pages::mpv::MpvPage;
 use crate::pages::settings::SettingsPage;
 use crate::pages::sign_in::{Desk, Login, cannot_connect};
 use crate::player::{self, Desk as PlayerDesk, PlayerPage};
@@ -43,7 +44,8 @@ const RAIL: Pixels = px(88.);
 const RAIL_TOP: f32 = 12.;
 const RAIL_TAB: f32 = 55.;
 const RAIL_GAP: f32 = 16.;
-/// Under the rail and the panel.
+/// What is free beside the panel, and under it and the rail.
+const SIDE: f32 = 12.;
 const FOOT: f32 = 12.;
 /// After this long at the start there is a button to another server.
 const LONG_START: Duration = Duration::from_secs(3);
@@ -101,6 +103,8 @@ pub struct Shell {
     /// What the player of a session needs, and that player while somebody is signed in.
     desk: PlayerDesk,
     player: Option<Entity<PlayerPage>>,
+    /// The user's own settings of that player's mpv.
+    mpv: Option<Entity<MpvPage>>,
     /// The sheet of all keys, and what had the keys before.
     shortcuts: Option<(Entity<Shortcuts>, Option<WeakFocusHandle>)>,
     /// What developers look at.
@@ -129,7 +133,7 @@ impl Shell {
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
-        let settings_page = cx.new(|_| SettingsPage::new(settings.clone()));
+        let settings_page = cx.new(|_| SettingsPage::new(settings.clone(), desk.settings.clone()));
         let _subscriptions = vec![
             // The desktop turned light or dark. It also says so only after the window is there, so
             // this is what makes the first page dark.
@@ -153,6 +157,7 @@ impl Shell {
             settings_page,
             desk,
             player: None,
+            mpv: None,
             shortcuts: None,
             debug: None,
             focus,
@@ -221,7 +226,19 @@ impl Shell {
                     player::Said::Closed { .. } => {}
                 })
                 .detach();
-                self.player = Some(player);
+                let engine = player.read(cx).engine();
+                self.settings_page.update(cx, |page, cx| page.follow(Some(&engine), window, cx));
+                let mpv = cx.new(|cx| MpvPage::new(&engine, window, cx));
+                mpv.update(cx, |mpv, _| mpv.set_around(size(2. * SIDE, TITLE_BAR + FOOT)));
+                cx.observe_in(&mpv, window, |this, mpv, window, cx| {
+                    let mpv = mpv.read(cx);
+                    if !mpv.is_there() && mpv.has_keys(window, cx) {
+                        this.focus.focus(window, cx);
+                    }
+                    cx.notify();
+                })
+                .detach();
+                (self.player, self.mpv) = (Some(player), Some(mpv));
                 let home = cx.new(|cx| HomePage::new(session.clone(), window, cx));
                 // The rail has the libraries that home finds.
                 cx.observe(&home, |_, _, cx| cx.notify()).detach();
@@ -244,6 +261,8 @@ impl Shell {
 
     /// Whoever was signed in is not any more.
     fn no_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mpv = None;
+        self.settings_page.update(cx, |page, cx| page.follow(None, window, cx));
         if let Some(player) = self.player.take() {
             player.update(cx, |player, cx| player.end(window, cx));
         }
@@ -358,7 +377,15 @@ impl Shell {
         self.player.clone()
     }
 
+    /// The pages for mpv's own settings, while they are open or ask something.
+    fn configuring(&self, cx: &App) -> Option<Entity<MpvPage>> {
+        self.mpv.clone().filter(|mpv| mpv.read(cx).is_there())
+    }
+
     pub fn back(&mut self, cx: &mut Context<Self>) {
+        if let Some(mpv) = self.configuring(cx) {
+            return mpv.read(cx).back();
+        }
         match &self.stage {
             Stage::SignedIn(..) if self.places.back() => self.shown_afresh(cx),
             Stage::Login(page) if page.read(cx).waits_for_code() => self.sign_in.cancel_quick_connect(),
@@ -369,7 +396,7 @@ impl Shell {
     }
 
     fn forward(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.stage, Stage::SignedIn(..)) && self.places.forward() {
+        if matches!(self.stage, Stage::SignedIn(..)) && self.configuring(cx).is_none() && self.places.forward() {
             self.shown_afresh(cx);
         }
     }
@@ -380,9 +407,10 @@ impl Shell {
         cx.notify();
     }
 
-    fn title_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// `inside`: with the ways to everywhere.
+    fn title_bar(&self, inside: bool, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let account = match &self.stage {
-            Stage::SignedIn(session, _) => Some(self.account(session, p)),
+            Stage::SignedIn(session, _) if inside => Some(self.account(session, p)),
             _ => None,
         };
         TitleBar::new().h(px(TITLE_BAR)).child(
@@ -647,7 +675,10 @@ impl Shell {
         if let Some(player) = self.watching(cx) {
             return self.stage_of_the_video(player, p, window, cx).into_any_element();
         }
-        let inside = matches!(self.stage, Stage::SignedIn(..));
+        // Changes that are not saved cannot be left by the rail: there is none beside them.
+        let mpv = self.configuring(cx);
+        let alone = mpv.as_ref().is_some_and(|mpv| mpv.read(cx).is_open());
+        let inside = matches!(self.stage, Stage::SignedIn(..)) && !alone;
         // Shortcuts need focus somewhere inside the window.
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
@@ -666,20 +697,21 @@ impl Shell {
             .text_color(p.on_surface)
             // First, so that it sees scrolling before the lists do.
             .child(self.momentum.catcher())
-            .child(self.title_bar(p, cx))
+            .child(self.title_bar(inside, p, cx))
             .child(
                 h_flex().flex_1().min_h_0().pb(px(FOOT)).when(inside, |d| d.child(self.rail(p, window, cx))).child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .mr_3()
-                        .when(!inside, |d| d.ml_3())
+                        .mr(px(SIDE))
+                        .when(!inside, |d| d.ml(px(SIDE)))
                         .relative()
                         .rounded(PANEL_CORNER)
                         .bg(p.surface)
                         .overflow_hidden()
-                        .child(self.page(p, cx))
+                        .when(!alone, |d| d.child(self.page(p, cx)))
+                        .children(mpv.map(|mpv| div().when_else(alone, |d| d.relative().size_full(), |d| d.absolute().inset_0()).child(mpv)))
                         .child(corner_cover(false, PANEL_CORNER, p.surface_container))
                         .child(corner_cover(true, PANEL_CORNER, p.surface_container)),
                 ),
@@ -700,6 +732,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
 
     use super::{Stage, fitting};
+    use crate::pages::settings::MPV_TAB;
     use crate::trial::{self, Asking, Slow};
 
     /// The keychain or the server may take their time. Then there is a way out, but not at once:
@@ -880,5 +913,54 @@ mod tests {
         t.cx.update(|window, cx| window.click("settings", cx));
         t.cx.simulate_keystrokes("escape");
         t.until("home once more", |cx| shell.read_with(cx, |shell, _| *shell.places.now() == crate::places::HOME));
+    }
+
+    /// Unsaved changes cannot be left by the rail or by Back, so these pages have the window to
+    /// themselves; behind them it is as before.
+    #[gpui_kit::test]
+    fn mpvs_own_settings_have_the_window(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let there = |t: &mut trial::Trial<super::Shell>, id: &'static str| t.cx.update(|window, _| window.try_find(id).is_some());
+        t.until("home", |cx| cx.update(|window, _| window.try_find("settings").is_some()));
+        t.cx.update(|window, cx| window.click("settings", cx));
+        t.cx.run_until_parked();
+        t.cx.update(|window, cx| window.click(("settings-tab", MPV_TAB), cx));
+        t.cx.run_until_parked();
+        t.cx.update(|window, cx| window.click("settings-mpv-options", cx));
+        t.until("the page", |cx| cx.update(|window, _| window.try_find("mpv").is_some()));
+        assert!(!there(&mut t, "settings") && !there(&mut t, "account") && t.cx.update(|window, _| window.try_find(("tab", 0usize)).is_none()));
+        let folder = t.page.read_with(t.cx, |shell, _| shell.desk.folder.join("mpv"));
+        let config = t.page.read_with(t.cx, |shell, cx| shell.mpv.as_ref().unwrap().read(cx).config().clone());
+        // By keys alone, and back asks first.
+        t.cx.simulate_keystrokes("/");
+        t.cx.simulate_input("contrast");
+        t.until("the option", |cx| cx.update(|window, _| window.try_find("mpv-set:option contrast").is_some()));
+        // A sheet has room around it, also in this lower place.
+        t.cx.update(|window, cx| window.click("mpv-more:option contrast", cx));
+        t.until("the sheet", |cx| cx.update(|window, _| window.try_find("mpv-option").is_some()));
+        let (page, sheet) = t.cx.update(|window, _| (window.find("mpv").bounds(), window.find("mpv-option").bounds()));
+        assert!(sheet.top() >= page.top() + gpui_kit::px(20.) && sheet.bottom() <= page.bottom() - gpui_kit::px(20.), "{sheet:?} in {page:?}");
+        t.cx.simulate_keystrokes("escape");
+        t.until("no sheet", |cx| cx.update(|window, _| window.try_find("mpv-option").is_none()));
+        t.cx.update(|window, cx| window.click("mpv-set:option contrast", cx));
+        t.cx.simulate_input("5");
+        t.until("the change", |_| config.watch().borrow().dirty);
+        t.page.update(t.cx, |shell, cx| shell.back(cx));
+        t.until("the question", |cx| cx.update(|window, _| window.try_find("mpv-question").is_some()));
+        t.cx.update(|window, cx| window.click("mpv-yes", cx));
+        t.until("the settings", |cx| cx.update(|window, _| window.try_find("settings-mpv-options").is_some()));
+        assert_eq!(std::fs::read_to_string(folder.join("mpv.conf")).unwrap().trim(), "contrast=5");
+        assert!(there(&mut t, "account"));
+        // The keys are the window's again.
+        t.cx.simulate_keystrokes("escape");
+        t.until("home", |cx| cx.update(|window, _| window.try_find("settings-mpv-options").is_none()));
+        // Asked over the settings, without the page.
+        config.reset();
+        t.until("the question", |cx| cx.update(|window, _| window.try_find("mpv-question").is_some()));
+        assert!(there(&mut t, "account"));
+        t.cx.simulate_keystrokes("escape");
+        t.until("no question", |cx| cx.update(|window, _| window.try_find("mpv-question").is_none()));
     }
 }

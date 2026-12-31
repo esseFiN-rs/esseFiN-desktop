@@ -1,6 +1,7 @@
 //! What is shown in the window's panel.
 
 pub mod home;
+pub mod mpv;
 pub mod servers;
 pub mod settings;
 pub mod sign_in;

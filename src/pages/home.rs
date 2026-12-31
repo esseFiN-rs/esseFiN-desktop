@@ -678,6 +678,7 @@ impl Render for HomePage {
 
 #[cfg(test)]
 mod tests {
+    use fake_server::Rule;
     use gpui_kit::TestAppContext;
 
     use super::{HomePage, SpotlightInfo, banner_line, column, tiles_in_a_row, turned};
@@ -697,6 +698,8 @@ mod tests {
     fn places_for_rows_are_kept_only_until_all_is_loaded(cx: &mut TestAppContext) {
         let fake = trial::server();
         let session = trial::session(&fake);
+        // (It can have answered everything before anybody looks.)
+        fake.rule(Rule { path: "/".into(), delay: std::time::Duration::from_millis(100), ..Default::default() });
         let mut t = trial::page(cx, |window, cx| HomePage::new(session, window, cx));
         let home = t.page.clone();
         assert!(home.read_with(t.cx, |home, _| home.rows_to_come()));

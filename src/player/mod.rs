@@ -36,7 +36,7 @@ pub use fit::Has;
 pub use menu::Row;
 pub use offers::{Drop, Note, Question, Skip, UpNext};
 pub use essefin_engine::video::player::Player;
-pub use page::{Desk, PlayerPage, Said, facts, program};
+pub use page::{Desk, PlayerPage, Said, facts, mods, name as key_name, program};
 pub use osd::{Ask, Bubble, Osd, Side, Tile};
 pub use presence::bind_keys;
 pub use signs::{Cover, Level as Loudness};

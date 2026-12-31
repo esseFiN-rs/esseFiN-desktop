@@ -14,7 +14,7 @@ use crate::words::tr;
 actions!(shortcuts, [ShowShortcuts, CloseShortcuts]);
 
 /// What the table of the engine has and this window does not yet.
-const NOT_YET: &[&str] = &["Ctrl++", "Ctrl+-", "Ctrl+0", "Ctrl+f", "/", "Alt+PGUP", "Alt+PGDWN"];
+pub const NOT_YET: &[&str] = &["Ctrl++", "Ctrl+-", "Ctrl+0", "Ctrl+f", "/", "Alt+PGUP", "Alt+PGDWN"];
 
 
 const WIDE: f32 = 600.;

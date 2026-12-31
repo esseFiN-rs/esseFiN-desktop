@@ -422,6 +422,15 @@ fn theme_config(name: &str, mode: &str, s: &material_colors::scheme::Scheme) -> 
             "list.active.border": h(s.secondary_container),
             "danger.background": h(s.error),
             "danger.foreground": h(s.on_error),
+        },
+        // Where text files are edited.
+        "highlight": {
+            "editor.background": h(s.surface),
+            "editor.foreground": h(s.on_surface),
+            "editor.line_number": h(s.outline),
+            "editor.active_line_number": h(s.on_surface_variant),
+            "editor.active_line.background": h(s.surface_container_low),
+            "syntax": {},
         }
     });
     serde_json::from_value(json).expect("built-in theme matches the theme schema")

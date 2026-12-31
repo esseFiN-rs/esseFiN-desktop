@@ -118,12 +118,12 @@ pub struct PlayerPage {
 
 impl EventEmitter<Said> for PlayerPage {}
 
-fn mods(m: &Modifiers) -> KeyMods {
+pub fn mods(m: &Modifiers) -> KeyMods {
     KeyMods { shift: m.shift, ctrl: m.control, alt: m.alt, meta: m.platform }
 }
 
 /// What the key types; for the others, and for shortcuts, its name.
-pub(super) fn name(key: &Keystroke) -> &str {
+pub fn name(key: &Keystroke) -> &str {
     let typed = key.key_char.as_deref().filter(|c| c.chars().count() == 1 && !c.chars().any(char::is_control));
     typed.filter(|_| !(key.modifiers.control || key.modifiers.alt || key.modifiers.platform)).unwrap_or(&key.key)
 }
