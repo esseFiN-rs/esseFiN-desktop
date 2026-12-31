@@ -2,3 +2,4 @@
 /.cargo
 /.superpowers
 *.log
+/dist

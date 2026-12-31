@@ -1,30 +1,90 @@
-# esseFiN
+<p align="center"><img src="assets/essefin.svg" alt="" width="112"></p>
+
+<h1 align="center">esseFiN</h1>
 
 Jellyfin, but with finesse: a native Jellyfin client in Material style, written
 in Rust with [GPUI](https://github.com/zed-industries/gpui) and
 [GPUI Kit](https://github.com/longbridge/gpui-kit). It looks and feels like
-[sympHH](https://github.com/symphh-rs/symphh-player). Everything that is not a window
-is in an engine of its own,
+[sympHH](https://github.com/symphh-rs/symphh-player), and plays with
+[mpv](https://mpv.io). Everything that is not a window is in an engine of its own,
 [esseFiN-engine](https://github.com/esseFiN-rs/esseFiN-engine), built on
 [symphh-engine](https://github.com/symphh-rs/symphh-engine).
 
 It is not affiliated with Jellyfin.
 
-## Where it stands
+This is early software. It is developed and tested on Linux with Wayland. The
+Windows and macOS builds are untested, and do not show videos yet.
 
-This is the beginning of it. You can sign in to a server (by address, with a
-password or with Quick Connect) and see your home page: what to go on with, the
-rows you have set up, and your libraries. Libraries, search and the player are
-not built yet, and the app says so where they will be.
+## What it does
 
-What it has to be able to do in the end is in [docs/parity](docs/parity/README.md),
-the whole design in [docs/superpowers/specs](docs/superpowers/specs/2026-12-31-essefin-design.md).
+- **Your server** by address or found on the network, with a password or with
+  Quick Connect. Only a sign-in token is kept, in the system keychain or in a
+  file only you can read.
+- **Home** with what to go on with, what is next and what is new, in the rows
+  and the order you have set up. It stands at once at the next start, as it was,
+  while the server is asked for what has changed.
+- **Libraries, favourites and search**, with sorting, filters, a grid or a list,
+  and several items at once.
+- **Pages for films, series, seasons, episodes, people, collections and
+  playlists**, with versions, tracks, scenes, extras and media information.
+- **A player on top of mpv** that plays the file itself wherever it can: quality,
+  speed, audio and subtitle tracks, a second subtitle, timing, chapters, pictures
+  on the seek bar, picture and sound settings with profiles, Up Next, skipping
+  intros, and a small window that stays above the others. Subtitles come from the
+  server, from your own files or from online providers.
+- **Two looks for the player**: a Material one, and a minimal one with everything
+  along the bottom edge. You choose in Settings, under Playback.
+- **Your own mpv**: `mpv.conf`, `input.conf`, scripts and shaders, with pages to
+  edit, find and look them up.
+- **Colour** from the picture on the page or from a palette you choose, with
+  light, dark and true-black themes.
+- **Desktop integration** on Linux through MPRIS: media keys, panels and
+  `playerctl`. The screen stays on while a video plays.
+- **Keyboard shortcuts** for everything common. Press Ctrl+/ in the app to list
+  them.
 
-It is developed and tested on Linux with Wayland.
+Still to come: music, books and photos, the Japanese study tools (the dictionary
+you can choose at the first start is for them), live TV, watching together, remote
+control, and the server's own settings. What it has to be able to do in the end is in
+[docs/parity](docs/parity/README.md), the whole design in
+[docs/superpowers/specs](docs/superpowers/specs/2026-12-31-essefin-design.md).
+
+## Install
+
+Download the installer for your system from the
+[releases](https://github.com/esseFiN-rs/esseFiN-desktop/releases).
+
+- **Linux** (x86_64): unpack the `.tar.gz` and run `./install.sh`. It installs for
+  your user only, into `~/.local`, and adds esseFiN to the applications menu.
+  `./install.sh --uninstall` removes it. To play videos it needs mpv's library,
+  `libmpv.so.2`: package `mpv` on Arch, `libmpv2` on Debian 12, Ubuntu 24.04 and
+  newer, `mpv-libs` on Fedora.
+- **Windows** (x86_64): run the `-setup.exe`. It installs for your user only and
+  needs no administrator rights.
+- **macOS** (Apple silicon): open the `.dmg` and drag esseFiN to Applications. The
+  app is not signed with an Apple developer certificate, so the first time you have
+  to right-click it and choose Open.
+
+Every change to the code is built as well. These links always give the newest build:
+[Linux](https://github.com/esseFiN-rs/esseFiN-desktop/releases/download/latest/essefin-latest-linux-x86_64.tar.gz),
+[Windows](https://github.com/esseFiN-rs/esseFiN-desktop/releases/download/latest/essefin-latest-windows-x86_64-setup.exe),
+[macOS](https://github.com/esseFiN-rs/esseFiN-desktop/releases/download/latest/essefin-latest-macos-arm64.dmg).
+esseFiN does not update itself yet.
+
+## Good to know
+
+- **Jumping in long videos** goes to the nearest place before that the video can
+  start from at once, usually a few seconds earlier. That is several times faster
+  than going to the exact picture. If you want it exact, write `hr-seek=yes` into
+  your mpv.conf (Settings, under mpv).
+- **The small player under GNOME** and other Wayland desktops without the layer
+  shell protocol is an ordinary window: pin it above the others with the desktop's
+  own menu.
 
 ## Building it
 
-With Rust 1.95 or newer:
+With Rust 1.95 or newer, and on Linux the development packages for Wayland, X11
+(xcb, xkbcommon) and fontconfig:
 
     cargo run --release
 
@@ -41,6 +101,9 @@ folder and run:
     scripts/try.sh
 
 It starts a pretend server and the app with a profile that is thrown away.
+
+`packaging/linux/package.sh` and `packaging/macos/package.sh` make the same
+installers as the release workflow from what `cargo build --release` made.
 
 To change the engine and the app together, let cargo take the engine from that
 folder, in a `.cargo/config.toml` of your own (git ignores it):

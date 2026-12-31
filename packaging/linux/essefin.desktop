@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=esseFiN
+GenericName=Media Player
+Comment=Watch the films and series of your Jellyfin server
+Exec=essefin
+Icon=essefin
+Terminal=false
+Categories=AudioVideo;Video;Player;TV;
+Keywords=jellyfin;video;movies;films;series;tv;player;
+StartupWMClass=essefin

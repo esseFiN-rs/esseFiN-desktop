@@ -55,12 +55,13 @@ fn layers() -> bool {
 }
 
 /// How the window is asked for. None: there is nothing of this kind here.
+#[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(unused_variables))]
 fn options(stay: Stay, new: &New, cx: &App) -> Option<WindowOptions> {
     let usual = WindowOptions {
         focus: false,
         display_id: new.display.as_ref().map(|d| d.id()),
         window_background: WindowBackgroundAppearance::Transparent,
-        app_id: Some("essefin".into()),
+        app_id: Some(crate::APP_ID.into()),
         titlebar: None,
         // The video needs every picture, whether the window has the keys or not.
         inactive_frame_interval: None,

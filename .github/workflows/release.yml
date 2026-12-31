@@ -1,0 +1,263 @@
+# Builds esseFiN for Linux, macOS and Windows and attaches the installers to a
+# GitHub release. Runs when a version tag is pushed:
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# A tag with a hyphen (v0.1.0-beta) becomes a pre-release. The tag must match
+# the version in Cargo.toml.
+#
+# Every push to main is built too, and replaces the files of the release called
+# "latest". Its files have no version in their names, so their links never
+# change:
+#
+#   https://github.com/esseFiN-rs/esseFiN-desktop/releases/download/latest/essefin-latest-linux-x86_64.tar.gz
+#
+# While the engine's repository is private this needs the secret ENGINE_KEY, see
+# engine-access.sh.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    # Nothing in there gets into the program. (Tags are built whatever changed.)
+    paths-ignore: ["docs/**"]
+  # Build an existing tag again, for example after fixing this workflow:
+  #   gh workflow run release.yml -f tag=v0.1.0
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The version tag to build, such as v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+# Two runs for the same tag would overwrite each other's files: take turns.
+# When several pushes to main are waiting, only the newest is built.
+concurrency:
+  group: release-${{ inputs.tag || (github.ref_type == 'branch' && 'latest') || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # With git itself, which engine-access.sh has told how to reach the engine.
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  GH_TOKEN: ${{ github.token }}
+  TAG: ${{ inputs.tag || (github.ref_type == 'branch' && 'latest') || github.ref_name }}
+  # What to build. For main it is the pushed commit: the branch may have moved
+  # on by the time a job starts.
+  SOURCE: ${{ inputs.tag || (github.ref_type == 'branch' && github.sha) || github.ref }}
+
+jobs:
+  release:
+    name: Create the release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ env.TAG }}
+      version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.version.outputs.commit }}
+      engine: ${{ steps.engine.outputs.engine }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SOURCE }}
+          # The earlier tags too, to tell what is new since the last version.
+          fetch-depth: 0
+
+      - name: Check the tag matches Cargo.toml
+        id: version
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "$TAG" != latest ] && [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match Cargo.toml version $version"
+            exit 1
+          fi
+
+      - name: Check the engine can be read
+        id: engine
+        env:
+          ENGINE_KEY: ${{ secrets.ENGINE_KEY }}
+        run: |
+          if .github/engine-access.sh; then
+            echo "engine=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "engine=no" >> "$GITHUB_OUTPUT"
+          said="esseFiN-engine cannot be read: it is private, and the secret ENGINE_KEY is missing or not a key of it."
+          if [ "$TAG" != latest ]; then
+            echo "::error::$said"
+            exit 1
+          fi
+          echo "::notice::Nothing was built. $said"
+
+      - name: Create the release if it is not there yet
+        if: env.TAG != 'latest'
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; builds will be added to it."
+            exit 0
+          fi
+          flags=""
+          case "$TAG" in *-*) flags="--prerelease" ;; esac
+          # Named, or GitHub might compare with "latest".
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
+          gh release create "$TAG" --title "esseFiN ${TAG#v}" --generate-notes \
+            ${previous:+--notes-start-tag "$previous"} $flags
+
+  build:
+    name: Build for ${{ matrix.name }}
+    needs: release
+    if: needs.release.outputs.engine == 'yes'
+    runs-on: ${{ matrix.os }}
+    # One that hangs must not hold the release up.
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    strategy:
+      # One system failing to build should not hold back the others.
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            # The oldest runner, so the build works on older distributions too.
+            os: ubuntu-22.04
+          - name: macos-arm64
+            # Pinned, so that the system it is built on changes when we say.
+            os: macos-26
+          - name: windows-x86_64
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SOURCE }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Let cargo read the engine
+        shell: bash
+        env:
+          ENGINE_KEY: ${{ secrets.ENGINE_KEY }}
+        run: .github/engine-access.sh
+
+      - name: Install what the Linux build needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev \
+            libvulkan-dev libdbus-1-dev libssl-dev
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package for Linux
+        if: runner.os == 'Linux'
+        run: packaging/linux/package.sh "${TAG#v}"
+
+      - name: Package for macOS
+        if: runner.os == 'macOS'
+        run: packaging/macos/package.sh "${TAG#v}"
+
+      # The icon is compiled in together with these.
+      - name: Check what Windows shows for the program
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $info = (Get-Item target\release\essefin.exe).VersionInfo
+          $info | Format-List FileDescription, ProductName, CompanyName, FileVersion, ProductVersion, OriginalFilename, InternalName
+          if ($info.FileDescription -ne 'esseFiN' -or $info.ProductVersion -ne $env:VERSION) {
+            throw "essefin.exe calls itself '$($info.FileDescription)' $($info.ProductVersion), not esseFiN $env:VERSION"
+          }
+
+      - name: Package for Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        # Inno Setup comes with the runner; the script writes into dist/.
+        run: |
+          python packaging/third-party.py > target/release/third-party-licenses.txt
+          iscc "//DAppVersion=$VERSION" "//DFileVersion=${TAG#v}" 'packaging\windows\essefin.iss'
+
+      - name: Attach to the release
+        if: env.TAG != 'latest'
+        shell: bash
+        run: gh release upload "$TAG" dist/* --clobber
+
+      - name: Hand over to the latest release
+        if: env.TAG == 'latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: essefin-${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  latest:
+    name: Renew the latest release
+    # Only once every system has built, so that all files are from one commit.
+    needs: [release, build]
+    if: needs.release.outputs.tag == 'latest'
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.release.outputs.version }}
+      COMMIT: ${{ needs.release.outputs.commit }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+
+      - name: Move the tag and replace the files
+        run: |
+          (cd files && sha256sum * > ../SHA256SUMS)
+          cat SHA256SUMS
+          if gh api "repos/$GH_REPO/git/ref/tags/latest" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$COMMIT" -F force=true >/dev/null
+          else
+            gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/latest -f sha="$COMMIT" >/dev/null
+          fi
+          notes="Built from the newest code on main ($COMMIT), after version $VERSION. The links below stay the same; the files are replaced on every push.
+
+          This may have bugs that the numbered versions don't."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest --title "Latest build" --notes "$notes" --prerelease
+          else
+            gh release create latest --title "Latest build" --notes "$notes" --prerelease --verify-tag
+          fi
+          gh release upload latest files/* SHA256SUMS --clobber
+
+  checksums:
+    name: List checksums
+    # After the builds, whichever of them worked.
+    needs: [release, build]
+    if: always() && needs.release.result == 'success' && needs.release.outputs.tag != 'latest'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write SHA256SUMS for the installers
+        run: |
+          mkdir files && cd files
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'essefin-*' || true
+          if [ -z "$(ls)" ]; then
+            echo "::error::No installers were built"
+            exit 1
+          fi
+          sha256sum * > ../SHA256SUMS
+          cat ../SHA256SUMS
+          gh release upload "$TAG" ../SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+
+  aur:
+    name: Update the Arch package
+    # Not when an older tag is built again: that would take the package back.
+    needs: checksums
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    uses: ./.github/workflows/aur.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}

@@ -1,6 +1,8 @@
 #![recursion_limit = "256"]
 // A released Windows build is a window, not a console program.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// Other systems show no video yet, so what belongs to it is not used there.
+#![cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
 
 mod debug;
 mod look;
@@ -30,6 +32,8 @@ use system::profile::{Profile, window_size};
 
 /// The app's name to the operating system.
 const APP_IDENTITY: &str = "io.github.essefin-rs.essefin";
+/// What a Linux desktop finds the menu entry and the icon by.
+const APP_ID: &str = "essefin";
 const NAME: &str = "esseFiN";
 
 /// Have the system's allocator give large blocks of memory back when they are freed.
@@ -112,11 +116,52 @@ fn main() -> anyhow::Result<()> {
         let options = WindowOptions {
             window_bounds: Some(window_bounds),
             window_min_size: Some(window::LEAST),
-            app_id: Some("essefin".into()),
+            app_id: Some(APP_ID.into()),
             titlebar: Some(TitlebarOptions { title: Some(NAME.into()), ..TitleBar::title_bar_options() }),
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(settings, dictionaries, sign_in, desk, window, cx))).detach_and_log_err(cx);
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    // Not everything: GPUI has a `test` attribute of its own.
+    use super::{APP_ID, APP_IDENTITY, NAME};
+
+    fn packaging(file: &str) -> String {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging").join(file);
+        std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+    }
+
+    /// The installers and the app name the same things in two places.
+    #[test]
+    fn the_installers_agree_with_the_app() {
+        let windows = packaging("windows/essefin.iss");
+        let shortcuts: Vec<&str> = windows.lines().filter(|line| line.starts_with(r#"Name: "{auto"#)).collect();
+        assert_eq!(shortcuts.len(), 2, "the Start menu and desktop shortcuts");
+        for shortcut in shortcuts {
+            assert!(shortcut.contains(r##"AppUserModelID: "{#AppIdentity}""##), "{shortcut}");
+        }
+        assert!(windows.contains(&format!(r##"#define AppIdentity "{APP_IDENTITY}""##)));
+        assert!(packaging("macos/Info.plist").contains(&format!("<string>{APP_IDENTITY}</string>")));
+
+        let menu = packaging("linux/essefin.desktop");
+        for line in [format!("Name={NAME}"), format!("StartupWMClass={APP_ID}"), format!("Icon={APP_ID}")] {
+            assert!(menu.lines().any(|l| l == line), "{line}");
+        }
+    }
+
+    /// Windows draws the program's icon from the program itself.
+    #[test]
+    fn the_windows_program_gets_its_icon_and_name() {
+        let build = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs")).unwrap_or_default();
+        assert!(build.contains("packaging/windows/essefin.rc") && build.contains("embed_resource::compile"));
+        let resources = packaging("windows/essefin.rc");
+        assert!(resources.contains(r#"1 ICON "essefin.ico""#) && resources.contains(&format!(r#"VALUE "ProductName", "{NAME}""#)));
+        assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/windows/essefin.ico").is_file());
+    }
 }
