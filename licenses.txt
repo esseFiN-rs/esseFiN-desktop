@@ -584,6 +584,25 @@ the project mpv-winbuild-cmake, its release 20261210:
 The text of the licence is in the file LICENSE.
 
 ================================================================================
+mpv, only in the program for macOS, GNU General Public License 3.0
+================================================================================
+
+The program has the video player mpv (https://mpv.io) as a library inside, with FFmpeg
+(https://ffmpeg.org) and what these two are built with. It unpacks them into its
+folder "library". They are the libraries of the player IINA (https://iina.io), as its
+project published them for its version 1.5.0. Two things are changed: mpv's library
+looks for the others beside itself, and all of them are signed anew.
+
+- how they are built, from which versions of what, and where the source code of each
+  is (versions.env):
+  https://github.com/iina/deps-buildscripts/tree/iina-1.5.0-release
+- the source code of mpv 0.41.0: https://github.com/mpv-player/mpv/tree/v0.41.0
+- the source code of FFmpeg 9.0.1: https://ffmpeg.org/releases/ffmpeg-9.0.1.tar.xz
+
+mpv and FFmpeg are under version 2 or later of that licence, and used here under
+version 3. The text of the licence is in the file LICENSE.
+
+================================================================================
 What esseFiN fetches only when you ask for it
 ================================================================================
 
@@ -591,5 +610,5 @@ What esseFiN fetches only when you ask for it
   mecab-ipadic, under the licence of IPADIC (Nara Institute of Science and
   Technology), and SudachiDict, Apache License 2.0 (Works Applications)
 
-mpv (https://mpv.io) is not part of esseFiN on Linux and macOS: there it uses the
-libmpv of your system.
+mpv (https://mpv.io) is not part of esseFiN on Linux: there it uses the libmpv of
+your system.

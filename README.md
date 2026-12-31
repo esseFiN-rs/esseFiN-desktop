@@ -13,8 +13,9 @@ in Rust with [GPUI](https://github.com/zed-industries/gpui) and
 It is not affiliated with Jellyfin.
 
 This is early software. It is developed and tested on Linux with Wayland. The
-Windows build is new and little tested: videos play in it, and HDR films show in
-ordinary colours for now. The macOS build is untested and does not show videos yet.
+Windows and macOS builds are new and little tested: videos play in them, and HDR
+films show in ordinary colours for now. Nobody has used the macOS build on a Mac of
+their own yet, only on a rented one without a graphics card.
 
 ## What it does
 
@@ -62,9 +63,10 @@ Download the installer for your system from the
 - **Windows** (x86_64): run the `-setup.exe`. It installs for your user only and
   needs no administrator rights. `essefin-windows-x86_64.exe` is the program alone,
   which runs without being installed. Both have mpv's library in them.
-- **macOS** (Apple silicon): open the `.dmg` and drag esseFiN to Applications. The
-  app is not signed with an Apple developer certificate, so macOS stops it the first
-  time: then choose Open Anyway in System Settings, Privacy & Security.
+- **macOS** (Apple silicon): open the `.dmg` and drag esseFiN to Applications. It has
+  mpv's library in it. The app is not signed with an Apple developer certificate, so
+  macOS stops it the first time: then choose Open Anyway in System Settings, Privacy &
+  Security.
 
 Every change to the code is built as well. These links always give the newest build:
 [Linux](https://github.com/esseFiN-rs/esseFiN-desktop/releases/download/latest/essefin-latest-linux-x86_64.tar.gz),
@@ -104,6 +106,13 @@ With Rust 1.95 or newer, and on Linux the development packages for Wayland, X11
 
 Cargo fetches the engine from its own repository,
 [esseFiN-engine](https://github.com/esseFiN-rs/esseFiN-engine).
+
+A program built like this uses the mpv of your system: on macOS that of Homebrew
+(`brew install mpv`), on Windows a `libmpv-2.dll` beside it. To put mpv's library into
+the program, as the downloads have it, fetch it first:
+
+    python3 packaging/macos/fetch-mpv.py target/mpv
+    ESSEFIN_MPV=target/mpv cargo run --release
 
 To look around without a server of your own, clone the engine beside this
 folder and run:

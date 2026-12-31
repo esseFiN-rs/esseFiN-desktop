@@ -1,0 +1,76 @@
+# Builds esseFiN on a Mac, runs it there with a pretend server and keeps
+# pictures of what was to be seen. For branches called trial/…, but not for
+# those that are about Windows alone.
+name: Mac trial
+
+on:
+  push:
+    branches: ["trial/**", "!trial/windows-**"]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Fetch mpv's library
+        run: |
+          python3 packaging/macos/fetch-mpv.py target/mpv
+          echo "ESSEFIN_MPV=$PWD/target/mpv" >> "$GITHUB_ENV"
+      - name: Build
+        run: cargo build --release --locked
+      - name: Build the pretend server
+        run: |
+          rev=$(sed -n 's/^fake-server = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          cargo install --git https://github.com/esseFiN-rs/esseFiN-engine --rev "$rev" --root tools --target-dir target fake-server
+      - name: Package
+        run: |
+          packaging/macos/package.sh
+          ls -l dist
+          codesign --verify --verbose dist/essefin-macos-arm64
+      - name: Run the program alone
+        run: |
+          swiftc -O trials/macos/hand.swift -o tools/hand
+          if ls /opt/homebrew/lib/libmpv* /usr/local/lib/libmpv* 2>/dev/null; then
+            echo "::error::This Mac has an mpv of its own"
+            exit 1
+          fi
+          # As somebody has it who downloads it: alone in a folder.
+          mkdir -p out/Downloads
+          cp dist/essefin-macos-arm64 out/Downloads/
+          python3 trials/macos/trial.py out/Downloads/essefin-macos-arm64 tools/bin/fake-server tools/hand out/pictures 6
+      - name: Run the application of the disk image
+        if: success() || failure()
+        run: |
+          hdiutil attach -nobrowse -mountpoint out/image dist/essefin-*.dmg
+          mkdir -p out/Applications
+          cp -R out/image/esseFiN.app out/Applications/
+          hdiutil detach out/image
+          codesign --verify --deep --verbose out/Applications/esseFiN.app
+          python3 trials/macos/trial.py out/Applications/esseFiN.app tools/bin/fake-server tools/hand out/pictures/app 3
+      # An update puts the program alone into the application.
+      - name: Run the application after an update
+        if: success() || failure()
+        run: |
+          cp dist/essefin-macos-arm64 out/Applications/esseFiN.app/Contents/MacOS/essefin
+          python3 trials/macos/trial.py out/Applications/esseFiN.app tools/bin/fake-server tools/hand out/pictures/updated 3
+      - name: What it said
+        if: always()
+        run: |
+          ls -lR out/profile*/cache/library | head -60
+          tail -n 60 out/pictures/*.log out/pictures/*/*.log
+          ls -l ~/Library/Logs/DiagnosticReports || true
+          cp ~/Library/Logs/DiagnosticReports/essefin* out/pictures/ || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-trial
+          path: out/pictures
+          retention-days: 3

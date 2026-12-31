@@ -76,7 +76,7 @@ fn main() -> anyhow::Result<()> {
     if system::updates::begin(&updates, &of_the_program) {
         return Ok(());
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     system::library::bring(&profile.cache);
     let storage = Storage::load_from_dir(&profile.config);
     let settings = AppSettings::new(storage.clone());

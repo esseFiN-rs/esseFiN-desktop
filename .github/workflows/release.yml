@@ -157,13 +157,19 @@ jobs:
             libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev \
             libvulkan-dev libdbus-1-dev libssl-dev
 
-      # It goes into the program: build.rs.
-      - name: Fetch mpv's library
+      # It goes into the program: build.rs. On Linux it is the system's.
+      - name: Fetch mpv's library for Windows
         if: runner.os == 'Windows'
         shell: bash
         run: |
           python packaging/windows/fetch-mpv.py target/mpv
           echo "ESSEFIN_MPV=$(cygpath -m "$PWD/target/mpv")" >> "$GITHUB_ENV"
+
+      - name: Fetch mpv's library for macOS
+        if: runner.os == 'macOS'
+        run: |
+          python3 packaging/macos/fetch-mpv.py target/mpv
+          echo "ESSEFIN_MPV=$PWD/target/mpv" >> "$GITHUB_ENV"
 
       - name: Build
         run: cargo build --release --locked

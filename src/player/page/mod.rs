@@ -192,6 +192,9 @@ impl PlayerPage {
             #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
             display: None,
             name: crate::NAME.into(),
+            #[cfg(target_os = "macos")]
+            mpv: [super::video::options(), desk.mpv].concat(),
+            #[cfg(not(target_os = "macos"))]
             mpv: desk.mpv,
         };
         let player = Player::new(session, options);

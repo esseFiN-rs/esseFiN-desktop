@@ -2115,6 +2115,12 @@ dependencies = [
  "log",
  "lzma-rust2",
  "material-colors",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-io-surface",
+ "objc2-quartz-core 0.3.2",
  "raw-window-handle",
  "serde_json",
  "tokio",
@@ -2129,7 +2135,7 @@ dependencies = [
 [[package]]
 name = "essefin-engine"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4#6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2231,7 +2237,7 @@ checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
 [[package]]
 name = "fake-server"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4#6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4"
 dependencies = [
  "axum",
  "chrono",
@@ -4370,7 +4376,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "japanese"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4#6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4"
 dependencies = [
  "lindera",
  "log",
@@ -4382,7 +4388,7 @@ dependencies = [
 [[package]]
 name = "jellyfin-api"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4#6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4"
 dependencies = [
  "bytes",
  "futures-util",
@@ -5088,7 +5094,7 @@ checksum = "7ebb8d8732c6a6df3d8f032a82911cfc747e00efb95cc46e8d0acd5b5b88570c"
 [[package]]
 name = "media-rules"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4#6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4"
 dependencies = [
  "jellyfin-api",
  "libc",
@@ -5185,7 +5191,7 @@ dependencies = [
 [[package]]
 name = "mpv"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4#6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4"
 dependencies = [
  "libloading 0.9.1",
  "serde_json",
@@ -5823,6 +5829,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags 2.13.3",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]
@@ -8078,7 +8085,7 @@ dependencies = [
 [[package]]
 name = "subtitle-files"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4#6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4"
 dependencies = [
  "chardetng",
  "encoding_rs",

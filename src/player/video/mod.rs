@@ -2,10 +2,14 @@
 //! that draws on it. The window never waits for that thread: it may stand still while the window
 //! is hidden.
 
+#[cfg(target_os = "macos")]
+mod cgl;
 #[cfg(windows)]
 mod chain;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod egl;
+#[cfg(not(windows))]
+mod seal;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -232,12 +236,14 @@ impl std::ops::Drop for Video {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub use cgl::options;
+#[cfg(target_os = "macos")]
+use cgl::{Gl, Target, target};
 #[cfg(windows)]
 use chain::{Target, draw, target};
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-use egl::Target;
-#[cfg(not(any(windows, target_os = "linux", target_os = "freebsd")))]
-type Target = ();
+use egl::{Gl, Target};
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn target(surface: &WindowCompositionSurface, window: &Window, _: &mut App) -> anyhow::Result<egl::Target> {
@@ -256,9 +262,9 @@ fn target(surface: &WindowCompositionSurface, window: &Window, _: &mut App) -> a
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+/// The program draws, with mpv's calls for that.
+#[cfg(not(windows))]
 fn draw(player: &Player, mut target: Target, mut place: Arc<Size>, shared: &Arc<Shared>) -> anyhow::Result<()> {
-    use essefin_engine::video::player::WindowSystem;
     let mut told = None;
     let mut size = loop {
         if let Some((m, _)) = shared.move_to() {
@@ -270,22 +276,18 @@ fn draw(player: &Player, mut target: Target, mut place: Arc<Size>, shared: &Arc<
             None => shared.wait(),
         }
     };
+    let system = target.system();
     // SAFETY: `Video` keeps the surface, and the window its connection, until this thread is over.
-    let mut egl = unsafe { egl::Egl::new(target, size)? };
-    let system = match target {
-        Target::Wayland { display, .. } => WindowSystem::Wayland(display),
-        // (mpv knows only the other kind of connection.)
-        Target::Xcb { .. } => WindowSystem::Unknown,
-    };
+    let mut gl = unsafe { Gl::new(target, size)? };
     let due = shared.clone();
     // SAFETY: as above.
-    let screen = unsafe { player.screen(system, egl.address(), move || due.wake())? };
+    let screen = unsafe { player.screen(system, gl.address(), move || due.wake())? };
     let mut new = true;
     let mut old = None;
     while !shared.ends() {
         if let Some((m, there)) = shared.move_to() {
             // SAFETY: the place it came from is taken away only after the answer.
-            match unsafe { egl.turn(m.target, there) } {
+            match unsafe { gl.turn(m.target, there) } {
                 Ok(before) => {
                     (old, told) = (Some(before), Some(m.done));
                     (place, size, new) = (m.size, there, true);
@@ -295,12 +297,12 @@ fn draw(player: &Player, mut target: Target, mut place: Arc<Size>, shared: &Arc<
         }
         if let Some(now) = place.get().filter(|now| *now != size) {
             (size, new) = (now, true);
-            egl.resize(size);
+            gl.resize(size);
         }
         if screen.frame_waits() || new {
             new = false;
-            screen.render(0, size.0, size.1)?;
-            egl.swap()?;
+            screen.render(gl.framebuffer()?, size.0, size.1)?;
+            gl.swap()?;
             screen.swapped();
             drop(old.take());
             if let Some(told) = told.take() {
@@ -311,15 +313,5 @@ fn draw(player: &Player, mut target: Target, mut place: Arc<Size>, shared: &Arc<
     }
     // Before the context it draws with.
     drop(screen);
-    Ok(())
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "freebsd")))]
-fn target(_: &WindowCompositionSurface, _: &Window, _: &mut App) -> anyhow::Result<()> {
-    anyhow::bail!("esseFiN shows videos on Linux and Windows only so far")
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "freebsd")))]
-fn draw(_: &Player, _: (), _: Arc<Size>, _: &Arc<Shared>) -> anyhow::Result<()> {
     Ok(())
 }

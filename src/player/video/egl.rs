@@ -4,7 +4,10 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr::{null, null_mut};
 
 use anyhow::{Context as _, ensure};
+use essefin_engine::video::player::WindowSystem;
 use libloading::Library;
+
+use super::seal::Seal;
 
 /// What is drawn on: a part of our window, and the connection it belongs to.
 #[derive(Clone, Copy)]
@@ -18,6 +21,17 @@ pub enum Target {
 // SAFETY: both connections may be used from any thread. Whoever makes one keeps it and the part of
 // the window for as long as it is drawn on.
 unsafe impl Send for Target {}
+
+impl Target {
+    /// What mpv has to know of it.
+    pub fn system(&self) -> WindowSystem {
+        match self {
+            Self::Wayland { display, .. } => WindowSystem::Wayland(*display),
+            // (mpv knows only the other kind of connection.)
+            Self::Xcb { .. } => WindowSystem::Unknown,
+        }
+    }
+}
 
 type Ptr = *mut c_void;
 
@@ -51,61 +65,6 @@ calls! {
     eglSwapBuffers(Ptr, Ptr) -> u32;
     eglGetError() -> c_int;
     eglGetProcAddress(*const c_char) -> *const c_void;
-}
-
-/// The few calls of OpenGL itself that are needed here.
-#[derive(Clone, Copy)]
-struct Seal {
-    bind: unsafe extern "C" fn(u32, u32),
-    disable: unsafe extern "C" fn(u32),
-    mask: unsafe extern "C" fn(u8, u8, u8, u8),
-    colour: unsafe extern "C" fn(f32, f32, f32, f32),
-    clear: unsafe extern "C" fn(u32),
-}
-
-impl Seal {
-    /// # Safety
-    /// `c` are the calls of EGL.
-    unsafe fn new(c: &Calls) -> anyhow::Result<Self> {
-        /// # Safety
-        /// `name` has the type `F`.
-        unsafe fn call<F: Copy>(c: &Calls, name: &CStr) -> anyhow::Result<F> {
-            // SAFETY: a name with its end; an address that is not null is that of the call.
-            let at = unsafe { (c.eglGetProcAddress)(name.as_ptr()) };
-            ensure!(!at.is_null(), "OpenGL has no {name:?}");
-            const { assert!(size_of::<F>() == size_of::<*const c_void>()) };
-            // SAFETY: as large as an address, and of the type the caller says.
-            Ok(unsafe { std::mem::transmute_copy(&at) })
-        }
-        // SAFETY: the types are those of the specification.
-        unsafe {
-            Ok(Self {
-                bind: call(c, c"glBindFramebuffer")?,
-                disable: call(c, c"glDisable")?,
-                mask: call(c, c"glColorMask")?,
-                colour: call(c, c"glClearColor")?,
-                clear: call(c, c"glClear")?,
-            })
-        }
-    }
-
-    /// Makes the picture opaque everywhere; its colours stay.
-    ///
-    /// # Safety
-    /// A context is current.
-    unsafe fn close(&self) {
-        // SAFETY: as the caller says. The state is that of a new context again afterwards, as mpv
-        // expects it.
-        unsafe {
-            (self.bind)(0x8D40, 0);
-            (self.disable)(0x0C11);
-            (self.mask)(0, 0, 0, 1);
-            (self.colour)(0., 0., 0., 1.);
-            (self.clear)(0x4000);
-            (self.colour)(0., 0., 0., 0.);
-            (self.mask)(1, 1, 1, 1);
-        }
-    }
 }
 
 /// Wayland's own part: a window of a size, around a surface that has none.
@@ -152,7 +111,7 @@ impl On {
     /// # Safety
     /// What the target names is alive, and so are the display and the configuration.
     unsafe fn new(c: &Calls, display: Ptr, config: Ptr, target: Target, size: (i32, i32)) -> anyhow::Result<Self> {
-        // SAFETY: as in `Egl::new`.
+        // SAFETY: as in `Gl::new`.
         unsafe {
             let (sized, mut window) = match target {
                 Target::Wayland { surface, .. } => (Some(Sized::new(surface, size)?), 0),
@@ -174,7 +133,7 @@ impl Drop for On {
 }
 
 /// An OpenGL context on the thread that made it, and what it draws on.
-pub struct Egl {
+pub struct Gl {
     calls: Calls,
     display: Ptr,
     config: Ptr,
@@ -193,7 +152,7 @@ const XCB: u32 = 0x31DC;
 const XCB_SCREEN: isize = 0x31DE;
 const END: isize = 0x3038;
 
-impl Egl {
+impl Gl {
     /// # Safety
     /// What the target names is alive, and stays so for as long as the result.
     pub unsafe fn new(target: Target, size: (i32, i32)) -> anyhow::Result<Self> {
@@ -233,7 +192,7 @@ impl Egl {
             let mut made = Self { calls: c, display, config, context, seal: None, on, _library: library };
             made.current()?;
             if matches!(target, Target::Wayland { .. }) {
-                made.seal = Some(Seal::new(&made.calls)?);
+                made.seal = Some(Seal::new(&made.address())?);
             }
             Ok(made)
         }
@@ -269,19 +228,24 @@ impl Egl {
     }
 
     /// Under X11 it follows the window by itself.
-    pub fn resize(&self, (w, h): (i32, i32)) {
+    pub fn resize(&mut self, (w, h): (i32, i32)) {
         if let Some(s) = &self.on.sized {
             // SAFETY: the window is alive.
             unsafe { (s.resize)(s.window, w, h, 0, 0) }
         }
     }
 
+    /// What the next picture is to be drawn into: the window's own.
+    pub fn framebuffer(&mut self) -> anyhow::Result<i32> {
+        Ok(0)
+    }
+
     /// What was drawn shows.
-    pub fn swap(&self) -> anyhow::Result<()> {
+    pub fn swap(&mut self) -> anyhow::Result<()> {
         // SAFETY: both are alive, and current on this thread.
         unsafe {
             if let Some(seal) = &self.seal {
-                seal.close();
+                seal.close(0);
             }
             ensure!((self.calls.eglSwapBuffers)(self.display, self.on.surface) != 0, "a picture was not shown ({:#x})", (self.calls.eglGetError)());
         }
@@ -295,7 +259,7 @@ impl Egl {
     }
 }
 
-impl Drop for Egl {
+impl Drop for Gl {
     fn drop(&mut self) {
         let c = &self.calls;
         // SAFETY: made in `new`, and gone after this. (The display is shared, and stays.)

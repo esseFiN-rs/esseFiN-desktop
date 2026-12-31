@@ -1,36 +1,40 @@
-//! mpv's library, which the Windows program has inside itself. So it plays videos wherever it lies:
-//! put there by the installer, by an update, or as it was downloaded.
+//! mpv's library, which the programs for Windows and the Mac have inside themselves. So they play
+//! videos wherever they lie: put there by the installer, by an update, or as they were downloaded.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 
-const NAME: &str = "libmpv-2.dll";
-
-/// Packed, and what tells it from that of another version.
+/// The library and the others it needs, each packed by itself.
 struct Packed {
+    /// What tells it from that of another version.
     mark: &'static str,
-    xz: &'static [u8],
+    /// The name of the one that is mpv.
+    library: &'static str,
+    files: &'static [(&'static str, &'static [u8])],
 }
 
-/// The library, unpacked into `folder` if it is not there yet.
+/// The library, unpacked into `folder` with all it needs, as far as that is not there yet.
 ///
 /// Nothing else is touched there but the libraries of other versions: this is among the program's
 /// folders, and on Windows the user's own files for mpv are too.
 fn unpacked(packed: &Packed, folder: &Path) -> anyhow::Result<PathBuf> {
     let own = folder.join(packed.mark);
-    let library = own.join(NAME);
-    if !library.is_file() {
+    for (name, xz) in packed.files {
+        let file = own.join(name);
+        if file.is_file() {
+            continue;
+        }
         std::fs::create_dir_all(&own).with_context(|| own.display().to_string())?;
         // It gets its name when it is whole. (Two may do this at the same time.)
         let part = own.join(format!("{}.part", std::process::id()));
-        let written = write(packed.xz, &part).and_then(|()| Ok(std::fs::rename(&part, &library)?));
+        let written = write(xz, &part).and_then(|()| Ok(std::fs::rename(&part, &file)?));
         if let Err(e) = written {
             _ = std::fs::remove_file(&part);
             // The other one was quicker, and uses it already.
-            if !library.is_file() {
-                return Err(e.context(library.display().to_string()));
+            if !file.is_file() {
+                return Err(e.context(file.display().to_string()));
             }
         }
     }
@@ -41,7 +45,7 @@ fn unpacked(packed: &Packed, folder: &Path) -> anyhow::Result<PathBuf> {
             _ = std::fs::remove_dir_all(old.path());
         }
     }
-    Ok(library)
+    Ok(own.join(packed.library))
 }
 
 fn write(xz: &[u8], to: &Path) -> anyhow::Result<()> {
@@ -67,12 +71,16 @@ fn is_mark(name: &str) -> bool {
 #[cfg(brings_mpv)]
 pub fn bring(cache: &Path) {
     use std::sync::OnceLock;
-    static PACKED: Packed = Packed { mark: env!("ESSEFIN_MPV_MARK"), xz: include_bytes!(env!("ESSEFIN_MPV_XZ")) };
+    static PACKED: Packed = include!(concat!(env!("OUT_DIR"), "/library.rs"));
     static LIBRARY: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     let folder = cache.join("library");
     let library = move || {
-        let made = || vulkan(&folder).and_then(|()| unpacked(&PACKED, &folder)).map_err(|e| format!("{e:#}"));
-        LIBRARY.get_or_init(made).clone().map_err(anyhow::Error::msg)
+        let made = || {
+            #[cfg(windows)]
+            vulkan(&folder)?;
+            unpacked(&PACKED, &folder)
+        };
+        LIBRARY.get_or_init(|| made().map_err(|e| format!("{e:#}"))).clone().map_err(anyhow::Error::msg)
     };
     let first = library.clone();
     std::thread::spawn(move || {
@@ -84,11 +92,11 @@ pub fn bring(cache: &Path) {
 }
 
 /// (This one was built without: `ESSEFIN_MPV` in `build.rs`.)
-#[cfg(all(windows, not(brings_mpv)))]
+#[cfg(all(any(windows, target_os = "macos"), not(brings_mpv)))]
 pub fn bring(_: &Path) {}
 
 /// Sees to it that there is a vulkan-1.dll, see `packaging/windows/no-vulkan.rs`.
-#[cfg(brings_mpv)]
+#[cfg(all(windows, brings_mpv))]
 fn vulkan(folder: &Path) -> anyhow::Result<()> {
     use libloading::os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library};
     const NAME: &str = "vulkan-1.dll";
@@ -115,7 +123,7 @@ mod tests {
 
     /// "as mpv's library would be", packed by `xz`.
     const XZ: &[u8] = include_bytes!("../../tests/library.xz");
-    const NEW: Packed = Packed { mark: "00112233445566ff", xz: XZ };
+    const NEW: Packed = Packed { mark: "00112233445566ff", library: "libmpv", files: &[("libass", XZ), ("libmpv", XZ)] };
 
     fn folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("essefin-library-{name}-{}", std::process::id()));
@@ -124,14 +132,20 @@ mod tests {
     }
 
     #[test]
-    fn it_is_unpacked_once() {
+    fn it_is_unpacked_once_with_all_it_needs() {
         let folder = folder("once");
         let library = unpacked(&NEW, &folder).unwrap();
-        assert_eq!(library, folder.join("00112233445566ff/libmpv-2.dll"));
-        assert_eq!(std::fs::read_to_string(&library).unwrap(), "as mpv's library would be");
-        assert_eq!(std::fs::read_dir(library.parent().unwrap()).unwrap().count(), 1, "nothing is left over");
+        assert_eq!(library, folder.join("00112233445566ff/libmpv"));
+        let own = library.parent().unwrap();
+        for name in ["libass", "libmpv"] {
+            assert_eq!(std::fs::read_to_string(own.join(name)).unwrap(), "as mpv's library would be");
+        }
+        assert_eq!(std::fs::read_dir(own).unwrap().count(), 2, "nothing is left over");
         std::fs::write(&library, "the same file").unwrap();
+        // Somebody cleaned up, but not everything.
+        std::fs::remove_file(own.join("libass")).unwrap();
         assert_eq!(std::fs::read_to_string(unpacked(&NEW, &folder).unwrap()).unwrap(), "the same file");
+        assert!(own.join("libass").is_file());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -152,7 +166,8 @@ mod tests {
     #[test]
     fn half_of_it_never_gets_its_name() {
         let folder = folder("half");
-        let half = Packed { mark: NEW.mark, xz: &XZ[..XZ.len() - 20] };
+        const HALF: &[u8] = XZ.split_at(XZ.len() - 20).0;
+        let half = Packed { files: &[("libmpv", HALF)], ..NEW };
         assert!(unpacked(&half, &folder).is_err());
         assert_eq!(std::fs::read_dir(folder.join(NEW.mark)).unwrap().count(), 0);
         assert!(unpacked(&NEW, &folder).is_ok(), "the next time it works");

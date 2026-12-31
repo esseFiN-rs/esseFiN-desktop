@@ -15,7 +15,7 @@ dirs = "6"
 env_logger = "0.11"
 futures-channel = "0.3"
 # Jellyfin and playback, with no window.
-essefin-engine = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "f338b533257429a3f41dc450afbf04bc60155a81" }
+essefin-engine = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4" }
 # GPUI Kit = GPUI + gpui-base + gpui-component + Lucide icons, re-exported as one
 # crate. Pinned exactly; Cargo.lock pins everything else. `gpui-fast` is the GPUI
 # that can show a video between a page and its controls.
@@ -48,9 +48,21 @@ windows = { version = "0.62", default-features = false, features = ["Win32_Graph
 # The version in the list of installed apps, after an update.
 windows-registry = "0.6.1"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# mpv's library is packed inside the program; OpenGL is the system's.
+libloading = "0.8"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "optimization", "xz"] }
+# What mpv draws becomes the content of a layer in the window. The versions are GPUI's.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace"] }
+objc2-io-surface = { version = "0.3", default-features = false, features = ["std", "IOSurfaceRef", "libc", "objc2", "objc2-core-foundation"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CATransaction"] }
+
 [dev-dependencies]
 # The pretend Jellyfin server of the engine's own tests.
-fake-server = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "f338b533257429a3f41dc450afbf04bc60155a81" }
+fake-server = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "6d1e8d88ac38c37a95a24a1278ec23ff0b7fceb4" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "optimization", "xz"] }
 tokio = { version = "1", features = ["time"] }
