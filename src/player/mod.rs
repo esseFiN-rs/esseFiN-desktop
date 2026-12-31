@@ -9,6 +9,7 @@ mod fit;
 mod glide;
 mod glyphs;
 mod info;
+mod lines;
 mod material;
 mod menu;
 mod mini;

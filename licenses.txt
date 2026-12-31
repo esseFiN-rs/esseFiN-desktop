@@ -453,10 +453,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Noto Sans (typeface, for subtitles), SIL Open Font License 1.1
+Noto Sans and Noto Sans JP (typefaces, for subtitles), SIL Open Font License 1.1
 ================================================================================
 
+Noto Sans:
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
+
+Noto Sans JP:
+(c) 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
@@ -564,6 +568,22 @@ Texts and tables, GNU General Public License 2.0 or later
 They are used here under version 3 of that licence, which is in the file LICENSE.
 
 ================================================================================
+mpv, only in the program for Windows, GNU General Public License 3.0
+================================================================================
+
+The program has a file libmpv-2.dll inside, which it unpacks into its folder
+"library". That is the video player mpv (https://mpv.io) as a library, with FFmpeg
+(https://ffmpeg.org) and what these two are built with. It is an unchanged build of
+the project mpv-winbuild-cmake, its release 20261210:
+
+- how it is built, and with which versions of what:
+  https://github.com/shinchiro/mpv-winbuild-cmake/tree/20261210
+- the source code of mpv, commit afd386480c: https://github.com/mpv-player/mpv
+- the source code of FFmpeg, commit a08586ab6: https://github.com/FFmpeg/FFmpeg
+
+The text of the licence is in the file LICENSE.
+
+================================================================================
 What esseFiN fetches only when you ask for it
 ================================================================================
 
@@ -571,5 +591,5 @@ What esseFiN fetches only when you ask for it
   mecab-ipadic, under the licence of IPADIC (Nara Institute of Science and
   Technology), and SudachiDict, Apache License 2.0 (Works Applications)
 
-mpv (https://mpv.io) is not part of esseFiN either: it uses the libmpv of your
-system.
+mpv (https://mpv.io) is not part of esseFiN on Linux and macOS: there it uses the
+libmpv of your system.

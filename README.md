@@ -13,7 +13,8 @@ in Rust with [GPUI](https://github.com/zed-industries/gpui) and
 It is not affiliated with Jellyfin.
 
 This is early software. It is developed and tested on Linux with Wayland. The
-Windows and macOS builds are untested, and do not show videos yet.
+Windows build is new and little tested: videos play in it, and HDR films show in
+ordinary colours for now. The macOS build is untested and does not show videos yet.
 
 ## What it does
 
@@ -32,6 +33,8 @@ Windows and macOS builds are untested, and do not show videos yet.
   on the seek bar, picture and sound settings with profiles, Up Next, skipping
   intros, and a small window that stays above the others. Subtitles come from the
   server, from your own files or from online providers.
+- **Furigana**: the readings above the kanji in Japanese subtitles, always or only
+  under the pointer, taken from the subtitle itself or from the dictionary you choose.
 - **Two looks for the player**: a Material one, and a minimal one with everything
   along the bottom edge. You choose in Settings, under Playback.
 - **Your own mpv**: `mpv.conf`, `input.conf`, scripts and shaders, with pages to
@@ -43,9 +46,8 @@ Windows and macOS builds are untested, and do not show videos yet.
 - **Keyboard shortcuts** for everything common. Press F1 or ? in the app to
   list them.
 
-Still to come: music, books and photos, the Japanese study tools (the dictionary
-you can choose at the first start is for them), live TV, watching together, remote
-control, and the server's own settings.
+Still to come: music, books and photos, looking up Japanese words while you watch,
+live TV, watching together, remote control, and the server's own settings.
 
 ## Install
 
@@ -58,7 +60,8 @@ Download the installer for your system from the
   `libmpv.so.2`: package `mpv` on Arch, `libmpv2` on Debian 12, Ubuntu 24.04 and
   newer, `mpv-libs` on Fedora.
 - **Windows** (x86_64): run the `-setup.exe`. It installs for your user only and
-  needs no administrator rights.
+  needs no administrator rights. `essefin-windows-x86_64.exe` is the program alone,
+  which runs without being installed. Both have mpv's library in them.
 - **macOS** (Apple silicon): open the `.dmg` and drag esseFiN to Applications. The
   app is not signed with an Apple developer certificate, so macOS stops it the first
   time: then choose Open Anyway in System Settings, Privacy & Security.

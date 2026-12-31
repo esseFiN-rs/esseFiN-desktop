@@ -103,7 +103,7 @@ const PROBLEMS: usize = 5;
 impl MpvPage {
     pub fn new(player: &Player, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let config = player.mpv_config();
-        config.keys(Shows { without: NOT_YET, ..Default::default() }, Vec::new());
+        config.keys(Shows { japanese: true, without: NOT_YET, ..Default::default() }, Vec::new());
         let mut watch = config.watch();
         let state = watch.borrow_and_update().clone();
         let _following = cx.spawn_in(window, async move |this, cx| {

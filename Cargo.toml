@@ -1,6 +1,6 @@
 [package]
 name = "essefin"
-version = "0.1.0-beta"
+version = "0.1.1-beta"
 edition = "2024"
 rust-version = "1.95"
 description = "Jellyfin, but with finesse"
@@ -15,7 +15,7 @@ dirs = "6"
 env_logger = "0.11"
 futures-channel = "0.3"
 # Jellyfin and playback, with no window.
-essefin-engine = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d" }
+essefin-engine = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "f338b533257429a3f41dc450afbf04bc60155a81" }
 # GPUI Kit = GPUI + gpui-base + gpui-component + Lucide icons, re-exported as one
 # crate. Pinned exactly; Cargo.lock pins everything else. `gpui-fast` is the GPUI
 # that can show a video between a page and its controls.
@@ -40,13 +40,19 @@ wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 x11rb = "0.13"
 
 [target.'cfg(windows)'.dependencies]
+# mpv's library is packed inside the program.
+libloading = "0.8"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "optimization", "xz"] }
+# mpv's picture goes into the window with it. The version is GPUI's.
+windows = { version = "0.62", default-features = false, features = ["Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi"] }
 # The version in the list of installed apps, after an update.
 windows-registry = "0.6.1"
 
 [dev-dependencies]
 # The pretend Jellyfin server of the engine's own tests.
-fake-server = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d" }
+fake-server = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "f338b533257429a3f41dc450afbf04bc60155a81" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "optimization", "xz"] }
 tokio = { version = "1", features = ["time"] }
 # A bus of two, that nobody else is on.
 zbus = { version = "6", default-features = false, features = ["tokio", "service", "p2p"] }

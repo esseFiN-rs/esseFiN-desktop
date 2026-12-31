@@ -2,6 +2,8 @@
 //! that draws on it. The window never waits for that thread: it may stand still while the window
 //! is hidden.
 
+#[cfg(windows)]
+mod chain;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod egl;
 
@@ -85,9 +87,9 @@ pub struct Spot {
 }
 
 impl Spot {
-    fn new(shared: Arc<Shared>, window: &mut Window) -> anyhow::Result<(Self, Target)> {
+    fn new(shared: Arc<Shared>, window: &mut Window, cx: &mut App) -> anyhow::Result<(Self, Target)> {
         let surface = window.enable_window_composition()?.create_native_surface()?;
-        match target(&surface, window) {
+        match target(&surface, window, cx) {
             Ok(target) => Ok((Self { surface, window: window.window_handle(), size: Arc::default(), shared }, target)),
             Err(e) => {
                 window.enable_window_composition()?.remove_surface(surface.id())?;
@@ -144,9 +146,9 @@ pub struct Video {
 
 impl Video {
     /// It, and the word that it failed later on.
-    pub fn new(player: &Player, window: &mut Window) -> anyhow::Result<(Self, oneshot::Receiver<String>)> {
+    pub fn new(player: &Player, window: &mut Window, cx: &mut App) -> anyhow::Result<(Self, oneshot::Receiver<String>)> {
         let shared = Arc::<Shared>::default();
-        let (spot, target) = Spot::new(shared.clone(), window)?;
+        let (spot, target) = Spot::new(shared.clone(), window, cx)?;
         let (done, over) = oneshot::channel();
         let (failed, problem) = oneshot::channel();
         let (player, on, size) = (player.clone(), shared.clone(), spot.size.clone());
@@ -169,7 +171,7 @@ impl Video {
     /// has the next. For that the new place has to be drawn. The answer comes when it is over; after
     /// a failure it is still where it was. `within`: later than that it stays.
     pub fn go(&self, within: Option<Duration>, window: &mut Window, cx: &mut App) -> anyhow::Result<(Spot, Task<anyhow::Result<()>>)> {
-        let (spot, target) = Spot::new(self.shared.clone(), window)?;
+        let (spot, target) = Spot::new(self.shared.clone(), window, cx)?;
         let (done, answer) = oneshot::channel();
         let spots = self.spots.clone();
         let old = spots.borrow().last().cloned();
@@ -230,13 +232,15 @@ impl std::ops::Drop for Video {
     }
 }
 
+#[cfg(windows)]
+use chain::{Target, draw, target};
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use egl::Target;
-#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "freebsd")))]
 type Target = ();
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-fn target(surface: &WindowCompositionSurface, window: &Window) -> anyhow::Result<egl::Target> {
+fn target(surface: &WindowCompositionSurface, window: &Window, _: &mut App) -> anyhow::Result<egl::Target> {
     use raw_window_handle::{HasDisplayHandle, RawDisplayHandle, RawWindowHandle};
     let display = HasDisplayHandle::display_handle(window).map_err(|e| anyhow::anyhow!("no display: {e}"))?.as_raw();
     let handle = surface.platform_surface()?.platform_handle()?;
@@ -310,12 +314,12 @@ fn draw(player: &Player, mut target: Target, mut place: Arc<Size>, shared: &Arc<
     Ok(())
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-fn target(_: &WindowCompositionSurface, _: &Window) -> anyhow::Result<()> {
-    anyhow::bail!("esseFiN shows videos on Linux only so far")
+#[cfg(not(any(windows, target_os = "linux", target_os = "freebsd")))]
+fn target(_: &WindowCompositionSurface, _: &Window, _: &mut App) -> anyhow::Result<()> {
+    anyhow::bail!("esseFiN shows videos on Linux and Windows only so far")
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "freebsd")))]
 fn draw(_: &Player, _: (), _: Arc<Size>, _: &Arc<Shared>) -> anyhow::Result<()> {
     Ok(())
 }

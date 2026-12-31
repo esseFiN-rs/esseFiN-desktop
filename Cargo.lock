@@ -2098,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "essefin"
-version = "0.1.0-beta"
+version = "0.1.1-beta"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2113,12 +2113,14 @@ dependencies = [
  "image",
  "libloading 0.8.9",
  "log",
+ "lzma-rust2",
  "material-colors",
  "raw-window-handle",
  "serde_json",
  "tokio",
  "wayland-client",
  "wayland-protocols",
+ "windows 0.62.2",
  "windows-registry",
  "x11rb",
  "zbus 6.11.1",
@@ -2127,7 +2129,7 @@ dependencies = [
 [[package]]
 name = "essefin-engine"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d#6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2137,6 +2139,7 @@ dependencies = [
  "if-addrs",
  "image",
  "include_dir",
+ "japanese",
  "jellyfin-api",
  "log",
  "lru",
@@ -2228,7 +2231,7 @@ checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
 [[package]]
 name = "fake-server"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d#6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
 dependencies = [
  "axum",
  "chrono",
@@ -4365,9 +4368,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "japanese"
+version = "0.1.0"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
+dependencies = [
+ "lindera",
+ "log",
+ "mpv",
+ "serde",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "jellyfin-api"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d#6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
 dependencies = [
  "bytes",
  "futures-util",
@@ -4939,6 +4954,9 @@ name = "lzma-rust2"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "mac"
@@ -5070,7 +5088,7 @@ checksum = "7ebb8d8732c6a6df3d8f032a82911cfc747e00efb95cc46e8d0acd5b5b88570c"
 [[package]]
 name = "media-rules"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d#6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
 dependencies = [
  "jellyfin-api",
  "libc",
@@ -5167,7 +5185,7 @@ dependencies = [
 [[package]]
 name = "mpv"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d#6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
 dependencies = [
  "libloading 0.9.1",
  "serde_json",
@@ -8060,7 +8078,7 @@ dependencies = [
 [[package]]
 name = "subtitle-files"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d#6b902bdd7ad01b1a399c32ab8d6ead7efaf3ff6d"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=f338b533257429a3f41dc450afbf04bc60155a81#f338b533257429a3f41dc450afbf04bc60155a81"
 dependencies = [
  "chardetng",
  "encoding_rs",

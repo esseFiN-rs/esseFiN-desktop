@@ -5,6 +5,8 @@ mod above;
 mod info;
 #[cfg(test)]
 mod info_tests;
+#[cfg(test)]
+mod line_tests;
 mod outside;
 #[cfg(all(test, any(target_os = "linux", target_os = "freebsd")))]
 mod outside_tests;
@@ -20,11 +22,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use essefin_engine::dictionaries::Dictionaries;
 use essefin_engine::jellyfin::route::Route;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::settings::app::{AppSettings, PlayerControls};
 use essefin_engine::settings::desktop::DesktopSettings;
+use essefin_engine::video::player::info::{Output, OutputMode};
 use essefin_engine::video::player::{Around, Frame, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
 use essefin_engine::video::user_mpv::forward::Key;
 use essefin_engine::video::user_mpv::keys::{KeyMods, Mouse};
@@ -35,6 +39,7 @@ use gpui_kit::*;
 
 use super::controls::Controls;
 use super::finder;
+use super::lines::Lines;
 use super::menu::Row;
 use super::offers::Drop;
 use super::osd::{Ask, Osd, Side};
@@ -71,6 +76,8 @@ pub struct Desk {
     /// Its own folder: remembered shows, added subtitles, and `mpv/` with the user's own settings.
     pub folder: PathBuf,
     pub cache: PathBuf,
+    /// For the readings of Japanese subtitles.
+    pub dictionaries: Dictionaries,
     /// Where the pictures of the user are.
     pub pictures: Option<PathBuf>,
     /// The window shows the video. Otherwise mpv does what `mpv` says.
@@ -91,6 +98,7 @@ pub enum Said {
 pub struct PlayerPage {
     player: Player,
     controls: Entity<Controls>,
+    lines: Entity<Lines>,
     /// Something of the window is over it.
     covered: bool,
     app: AppSettings,
@@ -175,6 +183,7 @@ impl PlayerPage {
             settings: desk.settings,
             folder: desk.folder,
             cache: desk.cache,
+            dictionaries: Some(desk.dictionaries),
             pictures: desk.pictures,
             texts: &TEXTS,
             drawn: desk.drawn,
@@ -189,6 +198,10 @@ impl PlayerPage {
         let controls = cx.new(|cx| Controls::new(Osd::default(), cx));
         let (mut state, mut position, mut events) = (player.watch(), player.position(), player.events());
         player.info().program(info::program(&desk.config, window));
+        if cfg!(windows) {
+            let own = OutputMode::Composition;
+            player.info().output(Output { requested: own, effective: own, ..Default::default() });
+        }
         let (mut facts, mut found) = (player.info().watch(), player.finder().watch());
         Self::tour(window, cx);
         let _following = [
@@ -249,9 +262,11 @@ impl PlayerPage {
             cx.on_release(|this, cx| this.over(cx)),
         ];
         super::ends::opened(cx.weak_entity(), cx);
+        let lines = cx.new(|cx| Lines::new(player.lines(), cx));
         Self {
             player,
             controls,
+            lines,
             covered: false,
             app: desk.app,
             settings,
@@ -398,7 +413,7 @@ impl PlayerPage {
     fn enter_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.drawn && self.video.is_none() {
             let failed = cx.weak_entity();
-            match Video::new(&self.player, window) {
+            match Video::new(&self.player, window, cx) {
                 Ok((video, problem)) => {
                     self.spot = video.spot();
                     self.video = Some(video);
@@ -670,6 +685,11 @@ impl PlayerPage {
             ("audio", _, Ok(index)) => p.set_audio(index),
             ("subtitle", _, Ok(index)) => p.set_subtitle(index),
             ("second", _, Ok(index)) => p.set_second_subtitle(index),
+            ("furigana", which, _) => {
+                if let Some((which, _)) = shown::FURIGANA.iter().find(|(_, name)| *name == which) {
+                    p.set_furigana(*which);
+                }
+            }
             ("timing", row, _) => {
                 p.timing_chosen(row.into());
                 if row == "by-hand" {
@@ -794,6 +814,7 @@ impl PlayerPage {
             touch: false,
             statistics: false,
             timing: c.has_timing(),
+            lines: small.is_none(),
         };
         if now != self.told {
             self.told = now;
@@ -813,6 +834,8 @@ impl Render for PlayerPage {
             cx.defer(move |cx| _ = this.update(cx, |this, cx| this.show(cx)));
         }
         self.tell_window(window, cx);
+        // (What is not deferred lies under the video.)
+        let over = div().relative().size_full().child(self.lines.clone()).child(self.controls.clone());
         div()
             .id("player-page")
             .relative()
@@ -828,7 +851,7 @@ impl Render for PlayerPage {
                 this.hangs(&files, cx);
             }))
             .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| this.falls(files, cx)))
-            .when(self.open(), |d| d.children(self.spot.as_ref().map(Spot::place)).child(deferred(div().size_full().child(self.controls.clone()))))
+            .when(self.open(), |d| d.children(self.spot.as_ref().map(Spot::place)).child(deferred(over)))
     }
 }
 

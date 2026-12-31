@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use essefin_engine::api::Client;
+use essefin_engine::japanese::shown::Readings;
 use essefin_engine::video::player::{self as engine, PlayerState, Position, Preview, Track};
 use gpui_kit::{RenderImage, SharedString};
 
@@ -146,6 +147,17 @@ fn bubble(state: &PlayerState, p: &engine::Playing, here: &Here) -> Bubble {
     }
 }
 
+/// Which readings show, and what that is called in an id.
+pub const FURIGANA: [(Readings, &str); 3] = [(Readings::All, "all"), (Readings::Hover, "hover"), (Readings::Off, "off")];
+
+fn furigana_name(which: Readings) -> SharedString {
+    tr(match which {
+        Readings::All => "FuriganaAll",
+        Readings::Hover => "FuriganaOnHover",
+        Readings::Off => "Off",
+    })
+}
+
 fn tracks(state: &PlayerState) -> Tracks {
     let t = &state.tracks;
     let id = |id: &str| SharedString::from(format!("{PANEL}{id}"));
@@ -165,6 +177,11 @@ fn tracks(state: &PlayerState) -> Tracks {
         let under = Level { rows: lines("second", &t.second), value: now.into(), ..Default::default() };
         Line { under: Some(under), ..row("second", "PlayerSecondarySubtitles", "closed_caption", "") }
     });
+    let furigana = state.furigana.map(|now| {
+        let rows = FURIGANA.iter().map(|(which, name)| Line { id: id(&format!("furigana/{name}")), name: furigana_name(*which), chosen: *which == now, ..Default::default() });
+        let under = Level { rows: rows.collect(), value: furigana_name(now), note: tr("FuriganaTip"), ..Default::default() };
+        Line { under: Some(under), ..row("furigana", "Furigana", "subtitles", &furigana_name(now)) }
+    });
     let timing = (!state.timing.rows.is_empty()).then(|| {
         let t = &state.timing;
         let rows = t.rows.iter().map(|r| Line {
@@ -181,7 +198,7 @@ fn tracks(state: &PlayerState) -> Tracks {
     });
     let find = row("find", "SubFindRow", "search", "U");
     let add = row("add", "SubAddFile", "folder_open", "");
-    Tracks { audio: lines("audio", &t.audio), subtitles: lines("subtitle", &t.subtitles), more: second.into_iter().chain(timing).chain([find, add]).collect() }
+    Tracks { audio: lines("audio", &t.audio), subtitles: lines("subtitle", &t.subtitles), more: second.into_iter().chain(furigana).chain(timing).chain([find, add]).collect() }
 }
 
 pub fn loudness(level: engine::Level) -> Loudness {
@@ -194,6 +211,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use essefin_engine::japanese::shown::Readings;
     use essefin_engine::video::player::{
         self as engine, Asks, Chapter, Playing, PlayerState, Position, Queue, SkipOffer, SubtitleDelay, Timing, Track, Tracks, Volume,
     };
@@ -366,5 +384,18 @@ mod tests {
         let l = loudness(level);
         assert_eq!((l.icon, l.percent, l.at, l.mark, l.dimmed), ("volume_up", 120., 0.9, Some(0.75), true));
         assert_eq!(loudness(engine::Level { mark: -1., ..level }).mark, None);
+    }
+
+    /// Only a Japanese track that is drawn here has readings.
+    #[test]
+    fn the_readings_have_a_row() {
+        let more = |furigana| osd(&PlayerState { furigana, ..plays() }, &at(), &here()).tracks.more;
+        assert!(more(None).iter().all(|l| l.name != "Furigana"));
+        let row = more(Some(Readings::Hover)).into_iter().find(|l| l.name == "Furigana").unwrap();
+        assert_eq!(row.detail, "On hover");
+        let under = row.under.unwrap();
+        assert_eq!((under.value.as_ref(), under.note.as_ref()), ("On hover", "Shift+F switches furigana on and off."));
+        let rows: Vec<_> = under.rows.iter().map(|l| (l.id.as_ref(), l.name.as_ref(), l.chosen)).collect();
+        assert_eq!(rows, [("panel:furigana/all", "All", false), ("panel:furigana/hover", "On hover", true), ("panel:furigana/off", "Off", false)]);
     }
 }

@@ -4,6 +4,8 @@
 pub mod awake;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub mod bus;
+#[cfg(any(windows, test))]
+pub mod library;
 pub mod media;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub mod mpris;

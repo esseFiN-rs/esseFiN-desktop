@@ -26,7 +26,7 @@ impl Watching<'_> {
     fn on_screen(&mut self) -> bool {
         self.t.page.read_with(self.t.cx, |p, _| p.open())
     }
-    fn shrinks(&mut self) -> Entity<Mini> {
+    pub fn shrinks(&mut self) -> Entity<Mini> {
         self.t.cx.simulate_keystrokes("p");
         let page = self.t.page.clone();
         self.t.until("the small window", |cx| page.read_with(cx, |p, _| p.small.as_ref().is_some_and(|s| s.there)));
@@ -39,7 +39,7 @@ impl Watching<'_> {
         VisualTestContext::from_window(window, self.t.cx).simulate_resize(size(px(1920.), px(1080.)));
         self.t.cx.run_until_parked();
     }
-    fn does(&mut self, does: Does) {
+    pub fn does(&mut self, does: Does) {
         let (view, _) = self.small().unwrap();
         view.update(self.t.cx, |_, cx| cx.emit(does));
         self.t.cx.run_until_parked();

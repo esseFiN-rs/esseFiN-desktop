@@ -1,0 +1,64 @@
+# Builds esseFiN on Windows, runs it there with a pretend server and keeps
+# pictures of what was to be seen. For branches called trial/…
+name: Windows trial
+
+on:
+  push:
+    branches: ["trial/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch mpv's library
+        run: |
+          python packaging/windows/fetch-mpv.py target/mpv
+          echo "ESSEFIN_MPV=$(cygpath -m "$PWD/target/mpv")" >> "$GITHUB_ENV"
+      - name: Build
+        run: cargo build --release --locked
+      - name: Build the pretend server
+        run: |
+          rev=$(sed -n 's/^fake-server = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          cargo install --git https://github.com/esseFiN-rs/esseFiN-engine --rev "$rev" --root tools --target-dir target fake-server
+      - name: Run it
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install --quiet pillow
+          # As somebody has it who downloads it: alone in a folder.
+          mkdir out/Downloads | Out-Null
+          copy target/release/essefin.exe out/Downloads/essefin-windows-x86_64.exe
+          python trials/windows/trial.py out/Downloads/essefin-windows-x86_64.exe tools/bin/fake-server.exe out/pictures
+      - name: Run it on a computer without Vulkan
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem C:\Windows\System32\vulkan-1*.dll) {
+            takeown /f $file.FullName | Out-Null
+            icacls $file.FullName /grant "${env:USERNAME}:F" | Out-Null
+            Rename-Item $file.FullName ($file.Name + ".away")
+          }
+          Get-Command vulkan-1.dll -ErrorAction SilentlyContinue | Format-List Source
+          python trials/windows/trial.py out/Downloads/essefin-windows-x86_64.exe tools/bin/fake-server.exe out/pictures/no-vulkan short
+      - name: What it said
+        if: always()
+        run: |
+          ls -lR out/Downloads out/profile*/cache/library
+          tail -n 60 out/pictures/*.log out/pictures/no-vulkan/*.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-trial
+          path: out/pictures
+          retention-days: 3

@@ -51,7 +51,7 @@ impl EventEmitter<Closed> for Shortcuts {}
 
 impl Shortcuts {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let shows = Shows { without: NOT_YET, ..Default::default() };
+        let shows = Shows { japanese: true, without: NOT_YET, ..Default::default() };
         Self { rows: rows(&|key| tr(key).into(), shows, Os::current()), scroll: ScrollHandle::new(), focus: cx.focus_handle() }
     }
 

@@ -140,13 +140,14 @@ pub fn desk(app: AppSettings) -> Desk {
     // It may still write when the test is over; the next run begins with an empty one.
     std::mem::forget(folder);
     let mpv = [("vo", "null"), ("ao", "null")].map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec();
-    Desk { app, settings: DesktopSettings::in_memory(), config: here.clone(), folder: here, cache, pictures: None, drawn: false, mpv, bus: None }
+    let dictionaries = dictionaries(app.clone(), false);
+    Desk { app, settings: DesktopSettings::in_memory(), config: here.clone(), folder: here, cache, dictionaries, pictures: None, drawn: false, mpv, bus: None }
 }
 
 /// Such a player without anything around it.
 pub fn player(session: Arc<Session>) -> Player {
     let Desk { settings, folder, cache, mpv, .. } = desk(session.settings.app().clone());
-    Player::new(session, PlayerOptions { settings, folder, cache, pictures: None, texts: &TEXTS, drawn: false, display: None, name: crate::NAME.into(), mpv })
+    Player::new(session, PlayerOptions { settings, folder, cache, dictionaries: None, pictures: None, texts: &TEXTS, drawn: false, display: None, name: crate::NAME.into(), mpv })
 }
 
 /// A film of so many seconds on this server, with two sound tracks and two of subtitles.

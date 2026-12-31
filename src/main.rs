@@ -76,6 +76,8 @@ fn main() -> anyhow::Result<()> {
     if system::updates::begin(&updates, &of_the_program) {
         return Ok(());
     }
+    #[cfg(windows)]
+    system::library::bring(&profile.cache);
     let storage = Storage::load_from_dir(&profile.config);
     let settings = AppSettings::new(storage.clone());
     let dictionaries = Dictionaries::new(settings.clone());
@@ -91,6 +93,7 @@ fn main() -> anyhow::Result<()> {
         config: profile.config.clone(),
         folder: profile.data.clone(),
         cache: profile.cache.join("video"),
+        dictionaries: dictionaries.clone(),
         pictures: dirs::picture_dir(),
         drawn: true,
         mpv: Vec::new(),
@@ -111,6 +114,8 @@ fn main() -> anyhow::Result<()> {
                 include_bytes!("../assets/fonts/MaterialIcons-Regular.ttf").as_slice().into(),
                 // Subtitles look like this.
                 essefin_engine::video::subtitle_look::FONT.into(),
+                essefin_engine::video::subtitle_look::JAPANESE_FONTS[0].into(),
+                essefin_engine::video::subtitle_look::JAPANESE_FONTS[1].into(),
             ])
             .expect("bundled fonts load");
         shell::bind_keys(cx);
