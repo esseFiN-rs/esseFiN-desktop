@@ -7,7 +7,8 @@ mod rows;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use essefin_engine::preferences::{self, Card, Page, Preferences, Tab};
+use essefin_engine::dictionaries::Dictionaries;
+use essefin_engine::preferences::{self, Card, Page, Preferences, Tab, japanese};
 use essefin_engine::settings::app::AppSettings;
 use essefin_engine::settings::desktop::DesktopSettings;
 use gpui_kit::assets::IconName as Lucide;
@@ -34,6 +35,7 @@ pub struct Recolour;
 
 pub struct SettingsPage {
     app: AppSettings,
+    dictionaries: Dictionaries,
     desktop: DesktopSettings,
     tab: Tab,
     search: Entity<InputState>,
@@ -48,6 +50,7 @@ pub struct SettingsPage {
     whole: bool,
     scroll: ScrollHandle,
     _following: Task<()>,
+    _fetching: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -60,7 +63,7 @@ fn card(name: impl Into<SharedString>, p: Palette) -> Div {
 }
 
 impl SettingsPage {
-    pub fn new(app: AppSettings, desktop: DesktopSettings, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(app: AppSettings, dictionaries: Dictionaries, desktop: DesktopSettings, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("SearchSettings")));
         let _subscriptions = vec![
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
@@ -70,8 +73,14 @@ impl SettingsPage {
             }),
             cx.on_release(|this, _| this.preferences = None),
         ];
+        let mut states = dictionaries.watch();
+        let _fetching = cx.spawn(async move |this, cx| {
+            while states.changed().await.is_ok() && this.update(cx, |_, cx| cx.notify()).is_ok() {}
+        });
         Self {
             app,
+            dictionaries,
+            _fetching,
             desktop,
             tab: Tab::Appearance,
             search,
@@ -132,6 +141,8 @@ impl SettingsPage {
         if looks.cards.iter().flat_map(|c| &c.rows).any(|r| r.id == id) {
             preferences::set_appearance(&self.app, &TEXTS, id, value);
             cx.emit(Recolour);
+        } else if id.starts_with("dictionary:") {
+            japanese::set(&self.dictionaries, &TEXTS, id, value);
         } else if let Some(preferences) = &self.preferences {
             preferences.set(id, value);
         }
@@ -142,9 +153,18 @@ impl SettingsPage {
     fn now(&mut self, cx: &App) -> Rc<Vec<Page>> {
         let looks = preferences::appearance(&self.app, &TEXTS);
         let theirs = self.preferences.as_ref().map(Preferences::pages).unwrap_or_default();
-        if self.shown.first() != Some(&looks) || !Arc::ptr_eq(&theirs, &self.theirs) {
+        let words = japanese::card(&self.dictionaries, &TEXTS);
+        let same = |p: &Page| p.tab != Tab::Subtitles || p.cards.last() == Some(&words);
+        if self.shown.first() != Some(&looks) || !Arc::ptr_eq(&theirs, &self.theirs) || !self.shown.iter().all(same) {
+            let with = |page: &Page| {
+                let mut page = page.clone();
+                if page.tab == Tab::Subtitles {
+                    page.cards.push(words.clone());
+                }
+                page
+            };
             let own = self.mpv.as_ref().map(|mpv| mpv.read(cx).page());
-            self.shown = Rc::new(std::iter::once(looks).chain(theirs.iter().cloned()).chain(own).collect());
+            self.shown = Rc::new(std::iter::once(looks).chain(theirs.iter().map(with)).chain(own).collect());
             self.theirs = theirs;
         }
         self.shown.clone()

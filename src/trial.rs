@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use essefin_engine::api::DeviceInfo;
 use essefin_engine::api::models::{BaseItemDto, BaseItemKind, MediaType};
+use essefin_engine::dictionaries::Dictionaries;
 use essefin_engine::jellyfin::connection::{ConnectionMode, ServerInfo};
 use essefin_engine::jellyfin::session::{Session, save_server};
 use essefin_engine::jellyfin::sign_in::{Options, SignIn, SignInState};
@@ -218,11 +219,35 @@ fn show<'a, V: Render>(_pictures: Folder, cx: &'a mut TestAppContext, build: imp
 
 /// The whole window, as the program opens it.
 pub fn open(storage: Storage, tokens: Arc<dyn TokenStore>, cx: &mut TestAppContext) -> Trial<'_, Shell> {
+    AppSettings::new(storage.clone()).set_welcomed(true);
+    let dictionaries = dictionaries(AppSettings::new(storage.clone()), true);
+    first(storage, tokens, dictionaries, cx)
+}
+
+/// Dictionaries that come at once, or never.
+pub fn dictionaries(app: AppSettings, come: bool) -> Dictionaries {
+    let folder = Folder::new();
+    let root = folder.0.clone();
+    // (As in `desk`.)
+    std::mem::forget(folder);
+    let there = root.clone();
+    Dictionaries::with(app, root, move |dictionary, _, _| {
+        if !come {
+            return Err(std::io::Error::other("no line").into());
+        }
+        let folder = there.join(dictionary.pin().folder);
+        std::fs::create_dir_all(&folder)?;
+        Ok(std::fs::write(folder.join("metadata.json"), "{}")?)
+    })
+}
+
+/// The program as it is at its very first start.
+pub fn first(storage: Storage, tokens: Arc<dyn TokenStore>, dictionaries: Dictionaries, cx: &mut TestAppContext) -> Trial<'_, Shell> {
     let settings = AppSettings::new(storage.clone());
     let _pictures = set_up(&settings, cx);
     let sign_in = SignIn::with(storage, tokens, device(), options());
     cx.update(|cx| shell::finish_at_the_end(sign_in.clone(), cx));
-    show(_pictures, cx, |window, cx| Shell::new(settings.clone(), sign_in, desk(settings), window, cx))
+    show(_pictures, cx, |window, cx| Shell::new(settings.clone(), dictionaries, sign_in, desk(settings), window, cx))
 }
 
 impl<V> Trial<'_, V> {

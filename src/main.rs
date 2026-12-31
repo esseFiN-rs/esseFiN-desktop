@@ -14,6 +14,7 @@ mod system;
 mod trial;
 mod words;
 
+use essefin_engine::dictionaries::Dictionaries;
 use essefin_engine::jellyfin::session::device_info;
 use essefin_engine::jellyfin::sign_in::{Options, SignIn};
 use essefin_engine::settings::app::AppSettings;
@@ -63,6 +64,8 @@ fn main() -> anyhow::Result<()> {
     essefin_engine::program::reach_servers(&of_the_program);
     let storage = Storage::load_from_dir(&profile.config);
     let settings = AppSettings::new(storage.clone());
+    let dictionaries = Dictionaries::new(settings.clone());
+    dictionaries.start();
     let device = device_info(&storage, NAME, env!("CARGO_PKG_VERSION"));
     // For trying the app without asking the local network who is there.
     let look_for_servers = std::env::var_os("ESSEFIN_NO_SEARCH").is_none();
@@ -108,7 +111,7 @@ fn main() -> anyhow::Result<()> {
             titlebar: Some(TitlebarOptions { title: Some(NAME.into()), ..TitleBar::title_bar_options() }),
             ..TitleBar::window_options()
         };
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(settings, sign_in, desk, window, cx))).detach_and_log_err(cx);
+        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(settings, dictionaries, sign_in, desk, window, cx))).detach_and_log_err(cx);
     });
     Ok(())
 }

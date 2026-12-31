@@ -21,6 +21,7 @@ gpui_kit::assets::icon_assets!(
         Clapperboard,
         CodeXml,
         Disc3,
+        Download,
         Ellipsis,
         FileText,
         Film,

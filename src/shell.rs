@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use essefin_engine::dictionaries::{Dictionaries, Dictionary, State, States};
 use essefin_engine::jellyfin::account::Saving;
 use essefin_engine::jellyfin::connection::{ErrorKind, ServerInfo};
 use essefin_engine::api::models::BaseItemDto;
@@ -32,11 +33,12 @@ use crate::pages::servers::{List, Servers};
 use crate::pages::mpv::MpvPage;
 use crate::pages::settings::SettingsPage;
 use crate::pages::sign_in::{Desk, Login, cannot_connect};
+use crate::pages::welcome::{self, Welcome};
 use crate::player::{self, Desk as PlayerDesk, PlayerPage};
 use crate::places::{FAVOURITES, HOME, Places, SETTINGS};
 use crate::debug::Debug;
 use crate::shortcuts::{Closed, ShowShortcuts, Shortcuts};
-use crate::words::tr;
+use crate::words::{tr, tr_with};
 
 actions!(essefin, [GoBack, GoForward, ToggleFullscreen, ToggleDebug, CloseWindow, Quit]);
 
@@ -95,6 +97,8 @@ enum Stage {
 
 pub struct Shell {
     settings: AppSettings,
+    /// The questions of the first start, until they are answered. Everything else waits behind.
+    welcome: Option<Entity<Welcome>>,
     sign_in: SignIn,
     stage: Stage,
     places: Places,
@@ -116,11 +120,13 @@ pub struct Shell {
     _following: Task<()>,
     /// Whether the server takes what is changed of the account.
     _saving: Task<()>,
+    /// Whether the dictionaries come.
+    _fetching: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Shell {
-    pub fn new(settings: AppSettings, sign_in: SignIn, desk: PlayerDesk, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(settings: AppSettings, dictionaries: Dictionaries, sign_in: SignIn, desk: PlayerDesk, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Gallery::until_closed(cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -137,7 +143,7 @@ impl Shell {
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
-        let settings_page = cx.new(|cx| SettingsPage::new(settings.clone(), desk.settings.clone(), window, cx));
+        let settings_page = cx.new(|cx| SettingsPage::new(settings.clone(), dictionaries.clone(), desk.settings.clone(), window, cx));
         let _subscriptions = vec![
             // The desktop turned light or dark. It also says so only after the window is there, so
             // this is what makes the first page dark.
@@ -150,9 +156,24 @@ impl Shell {
             }),
         ];
         sign_in.start();
+        let welcome = (!settings.welcomed()).then(|| {
+            let page = cx.new(|cx| Welcome::new(settings.clone(), dictionaries.clone(), cx));
+            cx.subscribe_in(&page, window, |this, _, said: &welcome::Said, window, cx| match said {
+                welcome::Said::Recolour => this.colour(this.source, window, cx),
+                welcome::Said::Done => {
+                    this.welcome = None;
+                    this.focus.focus(window, cx);
+                    this.shown_afresh(cx);
+                }
+            })
+            .detach();
+            page
+        });
         let (places, momentum) = (Places::default(), Momentum::default());
         Self {
             settings,
+            _fetching: Self::follow_dictionaries(&dictionaries, window, cx),
+            welcome,
             sign_in,
             stage: Self::starting(window, cx),
             places,
@@ -172,6 +193,46 @@ impl Shell {
         }
     }
 
+    /// Says so when one could not be fetched.
+    fn follow_dictionaries(all: &Dictionaries, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        let (all, mut states) = (all.clone(), all.watch());
+        cx.spawn_in(window, async move |this, cx| {
+            let mut before: Arc<States> = Arc::default();
+            loop {
+                let now = states.borrow_and_update().clone();
+                for (dictionary, state) in now.iter() {
+                    let State::Failed(_) = state else { continue };
+                    if before.contains(&(*dictionary, state.clone())) {
+                        continue;
+                    }
+                    let (all, dictionary) = (all.clone(), *dictionary);
+                    let note = Notification::error(tr_with("DictionaryNotDownloaded", &[dictionary.name()])).id1::<Dictionary>(dictionary.name()).action(move |_, _, cx| {
+                        let all = all.clone();
+                        Button::new("dictionary-again").label(tr("Retry")).on_click(cx.listener(move |note, _, window, cx| {
+                            all.get(dictionary);
+                            note.dismiss(window, cx);
+                        }))
+                    });
+                    if this.update_in(cx, |this, window, cx| this.note(note, window, cx)).is_err() {
+                        return;
+                    }
+                }
+                before = now;
+                if states.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    /// Also over a video.
+    fn note(&self, note: Notification, window: &mut Window, cx: &mut Context<Self>) {
+        match self.player.clone() {
+            Some(player) => player.update(cx, |player, cx| player.note(note, window, cx)),
+            None => window.push_notification(note, cx),
+        }
+    }
+
     /// Says so when the server did not take a change of the settings.
     fn follow_saving(session: &Session, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         let (account, mut saving) = (session.account.clone(), session.account.saving());
@@ -188,11 +249,7 @@ impl Shell {
                         note.dismiss(window, cx);
                     }))
                 });
-                let shown = this.update_in(cx, |this, window, cx| match this.player.clone() {
-                    Some(player) => player.update(cx, |player, cx| player.note(note, window, cx)),
-                    None => window.push_notification(note, cx),
-                });
-                if shown.is_err() {
+                if this.update_in(cx, |this, window, cx| this.note(note, window, cx)).is_err() {
                     break;
                 }
             }
@@ -419,6 +476,9 @@ impl Shell {
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
+        if self.welcome.is_some() {
+            return;
+        }
         if let Some(mpv) = self.configuring(cx) {
             return mpv.read(cx).back();
         }
@@ -575,6 +635,9 @@ impl Shell {
     }
 
     fn page(&self, p: Palette, cx: &App) -> AnyElement {
+        if let Some(welcome) = &self.welcome {
+            return welcome.clone().into_any_element();
+        }
         match &self.stage {
             Stage::Starting { long, .. } => self.start_page(*long).into_any_element(),
             Stage::Servers(page) => page.clone().into_any_element(),
@@ -717,7 +780,7 @@ impl Shell {
         // Changes that are not saved cannot be left by the rail: there is none beside them.
         let mpv = self.configuring(cx);
         let alone = mpv.as_ref().is_some_and(|mpv| mpv.read(cx).is_open());
-        let inside = matches!(self.stage, Stage::SignedIn(..)) && !alone;
+        let inside = matches!(self.stage, Stage::SignedIn(..)) && !alone && self.welcome.is_none();
         // Shortcuts need focus somewhere inside the window.
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);

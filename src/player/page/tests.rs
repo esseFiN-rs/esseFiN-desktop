@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+use essefin_engine::settings::ColorStyle;
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::video::player::PlayerState;
@@ -261,6 +262,7 @@ fn the_look_is_changed_in_the_gears_menu(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_panel_takes_the_colours_of_the_video(cx: &mut TestAppContext) {
     let mut w = watch(cx);
+    w.t.page.read_with(w.t.cx, |page, _| page.app.set_color_style(ColorStyle::Faithful));
     let plain = w.controls().read_with(w.t.cx, |c, _| c.style);
     let film = BaseItemDto { backdrop_image_tags: Some(vec!["behind".into()]), ..trial::film(&w.fake, 1, 60) };
     w.play(film);

@@ -1,3 +1,4 @@
+use essefin_engine::dictionaries::Dictionary;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::settings::app::{AppSettings, PlayerControls};
 use essefin_engine::settings::desktop::DesktopSettings;
@@ -37,7 +38,8 @@ fn open<'a>(cx: &'a mut TestAppContext, before: impl FnOnce(&crate::player::Desk
     let (mut made, theirs) = (None, session.clone());
     let t = trial::page(cx, |window, cx| {
         let player = cx.new(|cx| PlayerPage::new(theirs, desk.clone(), window, cx));
-        let mut page = SettingsPage::new(desk.app, desk.settings, window, cx);
+        let dictionaries = trial::dictionaries(desk.app.clone(), true);
+        let mut page = SettingsPage::new(desk.app, dictionaries, desk.settings, window, cx);
         page.follow(Some(&player.read(cx).engine()), window, cx);
         page.opened(cx);
         made = Some(player);
@@ -190,6 +192,23 @@ fn subtitles_are_shown_as_they_will_be(cx: &mut TestAppContext) {
         p.t.until("the answer", |cx| cx.update(|window, _| window.try_find("subtitlesOwn").is_some() == there));
         assert_eq!(extra(&p).contains("sub-font="), there);
     }
+}
+
+#[gpui_kit::test]
+fn dictionaries_are_fetched_used_and_removed(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.tab(Tab::Subtitles);
+    p.click("dictionary:ipadic:get");
+    p.t.until("the dictionary", |cx| cx.update(|window, _| window.try_find("dictionary:ipadic:remove").is_some()));
+    assert_eq!(p.app.dictionaries().in_use, Some(Dictionary::Ipadic));
+    p.click("dictionary:none:use");
+    assert_eq!(p.app.dictionaries().in_use, None);
+    p.click("dictionary:ipadic:use");
+    assert_eq!(p.app.dictionaries().in_use, Some(Dictionary::Ipadic));
+    p.click("dictionary:ipadic:remove");
+    p.t.until("its end", |cx| cx.update(|window, _| window.try_find("dictionary:ipadic:get").is_some()));
+    p.search("kanji");
+    assert!(p.there("dictionary:sudachidict:get"));
 }
 
 #[gpui_kit::test]

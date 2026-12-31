@@ -5,6 +5,7 @@ pub mod mpv;
 pub mod servers;
 pub mod settings;
 pub mod sign_in;
+pub mod welcome;
 
 use essefin_engine::jellyfin::sign_in::Problem;
 use gpui_kit::*;

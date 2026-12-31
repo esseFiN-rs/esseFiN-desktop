@@ -467,6 +467,12 @@ pub fn on_video(source: u32, style: ColorStyle) -> Palette {
     Palette::from(&schemes(source, style).1)
 }
 
+/// The colours that this style makes of a source, light or dark.
+pub fn of(source: u32, style: ColorStyle, dark: bool) -> Palette {
+    let (light, night) = schemes(source, style);
+    Palette::from(if dark { &night } else { &light })
+}
+
 /// The colour everything is made from right now.
 pub fn source(cx: &App) -> u32 {
     cx.global::<State>().source

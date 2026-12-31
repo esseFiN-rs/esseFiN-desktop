@@ -149,6 +149,11 @@ impl SettingsPage {
                 let select = ColorSelect::new(&state).featured_colors(COLOURS.iter().filter_map(|c| colour(c)).collect()).accessibility_label(row.label.clone()).h(HIGH).rounded(px(12.));
                 wide(div()).id(SharedString::from(id)).test_support().child(select).into_any_element()
             }
+            Kind::Actions { now, buttons } => {
+                let said = (!now.is_empty()).then(|| div().text_sm().text_color(p.on_surface_variant).child(now.clone()));
+                let buttons: Vec<Button> = buttons.iter().map(|button| self.action(&id, button, cx)).collect();
+                h_flex().id(SharedString::from(id)).test_support().flex_wrap().gap_2().children(said).children(buttons).into_any_element()
+            }
             Kind::Button(ask) => {
                 let ask = ask.clone();
                 pill(SharedString::from(id.clone()), None, ask.title.clone())
@@ -158,6 +163,12 @@ impl SettingsPage {
             }
             Kind::Look(_) => div().into_any_element(),
         }
+    }
+
+    fn action(&self, id: &str, button: &Choice, cx: &mut Context<Self>) -> Button {
+        let (id, value) = (id.to_owned(), button.value.clone());
+        let name = SharedString::from(format!("{id}:{}", value.as_str().unwrap_or_default()));
+        pill(name, None, button.label.clone()).outline().on_click(cx.listener(move |this, _, _, cx| this.set(&id, &value, cx)))
     }
 
     fn pills(&self, row: &Row, options: &[Choice], now: Option<usize>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
