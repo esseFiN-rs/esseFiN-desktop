@@ -14,6 +14,7 @@ use super::glide::Glide;
 use super::offers::OFFER;
 use super::osd::{Ask, Side};
 use super::over::What;
+use super::shift;
 
 actions!(player, [NextControl, PreviousControl]);
 
@@ -73,6 +74,8 @@ pub(super) struct Presence {
     /// Where the pointer was when it last counted.
     at: Option<Point<Pixels>>,
     pub over: bool,
+    /// It is on a card over the video.
+    pub on_card: bool,
     /// A button of the mouse is down.
     down: bool,
     wheel: Steps,
@@ -94,6 +97,7 @@ impl Presence {
             focused: None,
             at: None,
             over: false,
+            on_card: false,
             down: false,
             wheel: Steps::default(),
             alone: false,
@@ -158,7 +162,7 @@ impl Controls {
 
     /// The pointer is on them.
     pub(super) fn over_controls(&self) -> bool {
-        self.presence.over && self.shown()
+        (self.presence.over || self.presence.on_card && self.shift.is_some()) && self.shown()
     }
 
     /// Closes what is open over the video, one thing at a time. False: nothing was.
@@ -306,6 +310,8 @@ impl Controls {
             }
             ("volume-slider", "right" | "up") => Ask::Louder(true),
             ("volume-slider", "left" | "down") => Ask::Louder(false),
+            ("shift-slider", "right" | "up") => self.shift_by(shift::STEP).map_or(Ask::Active, Ask::Shift),
+            ("shift-slider", "left" | "down") => self.shift_by(-shift::STEP).map_or(Ask::Active, Ask::Shift),
             // They belong to the button that has the keys.
             (_, "enter" | "space") => {
                 self.activity(cx);

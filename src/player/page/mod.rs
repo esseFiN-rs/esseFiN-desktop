@@ -9,6 +9,8 @@ mod small;
 #[cfg(test)]
 mod small_tests;
 #[cfg(test)]
+mod subtitle_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};
@@ -24,7 +26,6 @@ use essefin_engine::video::player::{Around, Frame, Menu, Options, PlayOptions, P
 use essefin_engine::video::user_mpv::forward::Key;
 use essefin_engine::video::user_mpv::keys::{KeyMods, Mouse};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -460,23 +461,12 @@ impl PlayerPage {
                 self.note(Notification::info(text), window, cx);
                 self.copy(frame, cx);
             }
-            PlayerEvent::Forgotten { text, undo, .. } => {
-                let player = self.player.clone();
-                let note = Notification::info(text).action(move |_, _, cx| {
-                    let player = player.clone();
-                    Button::new("undo").label(undo.clone()).on_click(cx.listener(move |note, _, window, cx| {
-                        player.remember_show_again();
-                        note.dismiss(window, cx);
-                    }))
-                });
-                self.note(note, window, cx);
-            }
+            PlayerEvent::Forgotten { text, undo, for_time } => self.undo_note(text, undo, for_time, Player::remember_show_again, window, cx),
+            PlayerEvent::SubtitlesMoved { text, undo, for_time } => self.undo_note(text, undo, for_time, Player::undo_match, window, cx),
             PlayerEvent::Closed { played, last } => cx.emit(Said::Closed { played, last: last.map(Box::new) }),
             PlayerEvent::Wants(what) => self.wanted(what, window, cx),
-            // What shows them comes with the panels for subtitles.
-            PlayerEvent::SubtitlesMoved { .. } | PlayerEvent::SubtitlesChanged { .. } => {}
-            // The pages hear of it from the server.
-            PlayerEvent::Started { .. } | PlayerEvent::Stopped { .. } => {}
+            // The pages hear of it from the server, and a details page from the engine.
+            PlayerEvent::SubtitlesChanged { .. } | PlayerEvent::Started { .. } | PlayerEvent::Stopped { .. } => {}
         }
     }
 
@@ -546,6 +536,9 @@ impl PlayerPage {
         if !whole && self.entered && window.is_fullscreen() {
             return self.fullscreen(window, cx);
         }
+        if self.controls.read(cx).shifts() {
+            return self.player.open_delay_bar(false);
+        }
         if !self.close_info(cx) {
             self.player.leave();
         }
@@ -605,6 +598,8 @@ impl PlayerPage {
             Ask::Reset => p.reset(),
             Ask::Mini => self.wanted(Wants::MiniPlayer, window, cx),
             Ask::Fullscreen => self.fullscreen(window, cx),
+            Ask::Shift(secs) => p.set_subtitle_delay(*secs),
+            Ask::ShiftDone => p.open_delay_bar(false),
             Ask::Info(press) => self.info_asked(press, window, cx),
             Ask::Look(at) => self.look(*at, cx),
             Ask::Mouse { button, double, keys } => self.mouse(*button, *double, keys, window, cx),
@@ -625,10 +620,12 @@ impl PlayerPage {
             ("audio", _, Ok(index)) => p.set_audio(index),
             ("subtitle", _, Ok(index)) => p.set_subtitle(index),
             ("second", _, Ok(index)) => p.set_second_subtitle(index),
-            ("timing", "earlier", _) => p.set_subtitle_delay(self.state.delay.secs - 0.1),
-            ("timing", "later", _) => p.set_subtitle_delay(self.state.delay.secs + 0.1),
-            ("timing", "original", _) => p.set_subtitle_delay(0.),
-            ("timing", "hand", _) => p.open_delay_bar(true),
+            ("timing", row, _) => {
+                p.timing_chosen(row.into());
+                if row == "by-hand" {
+                    self.controls.update(cx, |c, cx| c.close_menu(window, cx));
+                }
+            }
             ("find", ..) => self.wanted(Wants::FindSubtitles, window, cx),
             ("add", ..) => self.pick_subtitles(cx),
             _ => log::warn!("nothing is called {id}"),
@@ -674,6 +671,10 @@ impl PlayerPage {
     }
 
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // They are letters there, and the field takes them after everybody else had a look.
+        if self.controls.read(cx).types(window, cx) && e.keystroke.key != "escape" {
+            return;
+        }
         // (With Shift too it is the picture, and the player's.)
         let copies = e.keystroke.key == "c" && e.keystroke.modifiers.secondary(cx) && !e.keystroke.modifiers.shift;
         if copies && self.controls.read(cx).info_view().read(cx).state.open {
@@ -739,7 +740,7 @@ impl PlayerPage {
             mini: self.here.mini,
             touch: false,
             statistics: false,
-            timing: false,
+            timing: c.has_timing(),
         };
         if now != self.told {
             self.told = now;

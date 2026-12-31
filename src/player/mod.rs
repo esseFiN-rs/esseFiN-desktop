@@ -4,6 +4,7 @@
 mod button;
 mod controls;
 mod ends;
+mod field;
 mod fit;
 mod glide;
 mod glyphs;
@@ -21,6 +22,7 @@ mod rail;
 mod scroll_bar;
 #[cfg(test)]
 mod seen;
+mod shift;
 mod shown;
 mod signs;
 mod style;

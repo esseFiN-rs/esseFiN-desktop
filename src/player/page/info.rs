@@ -4,9 +4,10 @@
 use std::path::Path;
 use std::time::Duration;
 
-use essefin_engine::video::player::Menu;
+use essefin_engine::video::player::{Menu, Player};
 use essefin_engine::video::player::info::{InfoState, Program, Remedy, ScreenFacts, Tab, Window as Facts, WindowShape};
 use gpui_kit::component::{ActiveTheme as _, Theme, WindowExt as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
@@ -201,6 +202,20 @@ impl PlayerPage {
         self.place_notes(window, cx);
         let note = if self.open() { note.placement(Anchor::BottomLeft) } else { note };
         window.push_notification(note, cx);
+    }
+
+    /// Something was done that can be undone for a while.
+    pub(super) fn undo_note(&mut self, text: String, undo: String, for_time: Duration, takes_back: fn(&Player), window: &mut Window, cx: &mut Context<Self>) {
+        let player = self.player.clone();
+        let note = Notification::info(text).action(move |_, _, cx| {
+            let player = player.clone();
+            Button::new("undo").label(undo.clone()).on_click(cx.listener(move |note, _, window, cx| {
+                takes_back(&player);
+                note.dismiss(window, cx);
+            }))
+        });
+        // (A note with a button would stay for ever.)
+        self.note(note.timeout(Some(for_time)), window, cx);
     }
 
     /// Notes stand clear of the controls, and of two lines of subtitles. While one shows they only

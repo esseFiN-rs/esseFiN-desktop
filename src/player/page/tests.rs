@@ -9,6 +9,7 @@ use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::video::player::PlayerState;
 use fake_server::Fake;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 
@@ -66,6 +67,10 @@ impl Watching<'_> {
     }
     pub fn there(&mut self, id: &'static str) -> bool {
         self.t.cx.update(|window, _| window.try_find(id).is_some())
+    }
+    /// How many notes show.
+    pub fn notes(&mut self) -> usize {
+        self.t.cx.update(|window, cx| window.notifications(cx).len())
     }
     pub fn closes(&mut self) {
         self.until("the end", |s| !s.open);

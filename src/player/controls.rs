@@ -10,6 +10,7 @@ use essefin_engine::video::player::info::InfoState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::field::Field;
 use super::fit::Fit;
 use super::glide::Glide;
 use super::info::{Info, Press, Room, Wish};
@@ -38,6 +39,10 @@ pub struct Controls {
     pub(super) over: Option<&'static str>,
     pub(super) tip: bool,
     over_volume: bool,
+    /// Where the pointer is over the slider of the subtitles.
+    pub(super) over_shift: Option<f32>,
+    /// Where seconds are typed, while the subtitles are moved by hand.
+    pub(super) shift: Option<Field>,
     /// The keyboard is on it.
     keys_volume: bool,
     pub(super) presence: Presence,
@@ -82,6 +87,8 @@ impl Controls {
             over: None,
             tip: false,
             over_volume: false,
+            over_shift: None,
+            shift: None,
             keys_volume: false,
             bar: Glide::new(Duration::from_millis(120)),
             volume: Glide::new(Duration::from_millis(200)),
@@ -128,7 +135,7 @@ impl Controls {
         Room::new(fit, Wish {
             open: info.state.open,
             large: info.state.large,
-            gives_way: self.has_tracks(),
+            gives_way: self.has_tracks() || self.shifts(),
             offer: self.offer_width(fit, window),
             card: info.high.get(),
         })
@@ -154,6 +161,7 @@ impl Controls {
     /// Puts it where it has room now.
     fn put_info(&mut self, fit: &Fit, window: &Window, cx: &mut Context<Self>) {
         self.free = self.free(fit, window, cx);
+        self.free.taken.1 = self.free.taken.1.max(self.shift_takes(fit));
         if let Some(place) = self.free.info {
             self.info.update(cx, |info, cx| info.put(place, fit.s, cx));
         }
@@ -266,7 +274,7 @@ impl Controls {
 
     /// They are gone, and the pointer with them.
     pub(super) fn leave_bars(&mut self, cx: &mut Context<Self>) {
-        (self.over, self.over_volume) = (None, false);
+        (self.over, self.over_volume, self.over_shift) = (None, false, None);
         self.no_tip(cx);
         self.look(None, cx);
         self.turn(cx);
@@ -285,6 +293,7 @@ impl Controls {
         match rail {
             Rail::Seek => self.look(Some(at), cx),
             Rail::Volume => cx.emit(Ask::Volume(at)),
+            Rail::Shift => {}
         }
         self.turn(cx);
     }
@@ -299,8 +308,14 @@ impl Controls {
             }
             cx.notify();
         }
-        if rail == Rail::Seek {
-            self.look((over || held.is_some()).then_some(at), cx);
+        let there = (over || held.is_some()).then_some(at);
+        match rail {
+            Rail::Seek => self.look(there, cx),
+            Rail::Shift if self.over_shift != there => {
+                self.over_shift = there;
+                cx.notify();
+            }
+            Rail::Shift | Rail::Volume => {}
         }
     }
 
@@ -312,6 +327,10 @@ impl Controls {
         if rail == Rail::Seek {
             cx.emit(Ask::SeekTo(at));
             self.look(over.then_some(at), cx);
+        }
+        if let (Rail::Shift, Some(secs)) = (rail, self.shift_at(at)) {
+            self.over_shift = over.then_some(at);
+            cx.emit(Ask::Shift(secs));
         }
         self.turn(cx);
     }
@@ -350,6 +369,7 @@ impl Render for Controls {
         let (signs, menu) = (self.signs.follow(&self.osd, now), self.has_menu());
         let offers = self.offers.follow(&self.osd, menu, self.shown(), now);
         self.follow_offer(window, cx);
+        self.follow_shift(window, cx);
         let waves = self.follow_wave(now, cx);
         if presence || signs || offers || waves || self.bar.moves(now) || self.volume.moves(now) {
             window.request_animation_frame();

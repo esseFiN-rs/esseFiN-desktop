@@ -67,6 +67,7 @@ impl Controls {
             let bar = if fit.has_head() { self.floating_top(fit, cx).into_any_element() } else { self.shaded_top(fit, cx).into_any_element() };
             layer(top).child(bar)
         });
+        let shift = self.shift_panel(fit, window, cx).filter(|_| foot > 0.).map(|panel| layer(foot).child(panel));
         let foot = (foot > 0.).then(|| {
             let controls = if fit.panel { self.panel(foot, fit, window, cx).into_any_element() } else { self.shaded_foot(fit, window, cx).into_any_element() };
             layer(foot).child(controls)
@@ -81,6 +82,7 @@ impl Controls {
             .children(top)
             .children(self.info_layer())
             .children(foot)
+            .children(shift)
             .children(self.skip_sign(fit, cx))
             .children(self.offers_layer(fit, window, cx))
             .children(self.over_layer(fit, window, cx))

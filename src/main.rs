@@ -59,6 +59,8 @@ fn main() -> anyhow::Result<()> {
     let profile = Profile::find()?;
     // Before anything else of the engine is used.
     essefin_engine::program::set_up(NAME, env!("CARGO_PKG_VERSION"), profile.folders());
+    let of_the_program = DesktopSettings::load_from_dir(&profile.config)?;
+    essefin_engine::program::reach_servers(&of_the_program);
     let storage = Storage::load_from_dir(&profile.config);
     let settings = AppSettings::new(storage.clone());
     let device = device_info(&storage, NAME, env!("CARGO_PKG_VERSION"));
@@ -68,7 +70,7 @@ fn main() -> anyhow::Result<()> {
     let pictures = profile.cache.join("pictures");
     let desk = player::Desk {
         app: settings.clone(),
-        settings: DesktopSettings::load_from_dir(&profile.config)?,
+        settings: of_the_program,
         config: profile.config.clone(),
         folder: profile.data.clone(),
         cache: profile.cache.join("video"),

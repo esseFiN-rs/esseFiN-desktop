@@ -295,6 +295,13 @@ fn panel(over: &mut Option<Over>) -> Option<&mut Panel> {
 }
 
 impl Controls {
+    /// The rows for the times of the subtitles are open.
+    pub fn has_timing(&self) -> bool {
+        let Some(What::Tracks(panel)) = self.over_all.as_ref().map(|over| &over.what) else { return false };
+        // (The only list that is as low as it can be.)
+        self.osd.tracks.opened(&panel.level).is_some_and(|(_, level)| level.low)
+    }
+
     /// Opens the tracks, their right edge at `right`.
     pub fn open_tracks(&mut self, right: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.open_over("tracks", right, What::Tracks(Panel::new(&self.osd.tracks)), window, cx);

@@ -19,9 +19,6 @@ impl Watching<'_> {
         let controls = self.controls();
         self.t.until(what, |cx| controls.read_with(cx, |c, cx| is_so(&c.info_view().read(cx).state)));
     }
-    fn notes(&mut self) -> usize {
-        self.t.cx.update(|window, cx| window.notifications(cx).len())
-    }
 }
 
 #[gpui_kit::test]

@@ -8,7 +8,7 @@ use gpui_kit::{RenderImage, SharedString};
 
 use super::fit::Has;
 use super::offers::{Drop, Note, Question, Skip, UpNext};
-use super::osd::{Bubble, Osd, Tile};
+use super::osd::{Bubble, Osd, Shift, Tile};
 use super::signs::{Cover, Level as Loudness};
 use super::tracks::{Level, Line, Tracks};
 use crate::look::pictures::Source;
@@ -92,6 +92,7 @@ pub fn osd(state: &PlayerState, position: &Position, here: &Here) -> Osd {
         },
         subtitles_on: state.tracks.subtitles_on(),
         tracks: tracks(state),
+        shift: state.delay.open.then(|| Shift { secs: state.delay.secs, text: state.delay.text.clone().into(), limit: state.delay.limit }),
         skip: state.skip.as_ref().map(|s| Skip { text: s.text.clone().into(), serial: s.serial, lasts: s.for_time }),
         skipped: state.skipped.clone().unwrap_or_default().into(),
         up_next: state.up_next.as_ref().map(|n| UpNext {
@@ -162,17 +163,19 @@ fn tracks(state: &PlayerState) -> Tracks {
         let under = Level { rows: lines("second", &t.second), value: now.into(), ..Default::default() };
         Line { under: Some(under), ..row("second", "PlayerSecondarySubtitles", "closed_caption", "") }
     });
-    let timing = state.delay.possible.then(|| {
-        let mut rows = vec![
-            row("timing/earlier", "SubEarlier", "remove", "G"),
-            row("timing/later", "SubLater", "add", "H"),
-            row("timing/hand", "SubByHand", "tune", ""),
-        ];
-        if state.delay.secs != 0. {
-            rows.push(row("timing/original", "SubOriginal", "undo", ""));
-        }
-        let under = Level { rows, value: state.delay.text.clone().into(), low: true, ..Default::default() };
-        Line { under: Some(under), ..row("timing", "SubTiming", "timer", &state.delay.text) }
+    let timing = (!state.timing.rows.is_empty()).then(|| {
+        let t = &state.timing;
+        let rows = t.rows.iter().map(|r| Line {
+            id: id(&format!("timing/{}", r.id)),
+            name: r.name.clone().into(),
+            detail: r.aside.clone().into(),
+            icon: r.icon,
+            dim: r.disabled,
+            ..Default::default()
+        });
+        let note = [&t.note, &t.percent].into_iter().filter(|text| !text.is_empty()).cloned().collect::<Vec<_>>().join(" ");
+        let under = Level { rows: rows.collect(), value: t.value.clone().into(), note: note.into(), low: true };
+        Line { under: Some(under), ..row("timing", "SubTiming", "timer", &t.value) }
     });
     let find = row("find", "SubFindRow", "search", "U");
     let add = row("add", "SubAddFile", "folder_open", "");
@@ -190,7 +193,7 @@ mod tests {
     use std::time::Duration;
 
     use essefin_engine::video::player::{
-        self as engine, Asks, Chapter, Playing, PlayerState, Position, Queue, SkipOffer, SubtitleDelay, Track, Tracks, Volume,
+        self as engine, Asks, Chapter, Playing, PlayerState, Position, Queue, SkipOffer, SubtitleDelay, Timing, Track, Tracks, Volume,
     };
 
     use super::super::fit::Has;
@@ -299,14 +302,27 @@ mod tests {
         assert_eq!((o.tracks.subtitles[1].detail.as_ref(), o.tracks.subtitles[1].chosen), ("External", true));
         assert_eq!(ids(&o.tracks.more), ["panel:second", "panel:find", "panel:add"]);
         assert_eq!(ids(&o.tracks.more[0].under.as_ref().unwrap().rows), ["panel:second/-1", "panel:second/4"]);
-        // A file that can be moved, and one that was.
-        let delay = |secs, text: &str| SubtitleDelay { secs, text: text.into(), limit: 30., possible: true, open: false };
-        for (moved, rows) in [(delay(0., ""), 3), (delay(0.5, "+0.5 s"), 4)] {
-            let o = osd(&PlayerState { delay: moved.clone(), ..state.clone() }, &at(), &here());
-            assert_eq!(ids(&o.tracks.more), ["panel:second", "panel:timing", "panel:find", "panel:add"]);
-            let level = o.tracks.more[1].under.clone().unwrap();
-            assert_eq!((level.rows.len(), level.value.as_ref(), level.low), (rows, moved.text.as_str(), true));
-        }
+        // A file whose times can be changed.
+        let row = |id: &str, disabled| engine::Row { id: id.into(), name: id.to_uppercase(), icon: "tune", disabled, ..Default::default() };
+        let timing = Timing {
+            value: "Checking…".into(),
+            rows: vec![row("match-stop", false), row("match-track", true)],
+            note: "Checking the timing…".into(),
+            percent: "12 %".into(),
+        };
+        let o = osd(&PlayerState { timing: Arc::new(timing), ..state.clone() }, &at(), &here());
+        assert_eq!(ids(&o.tracks.more), ["panel:second", "panel:timing", "panel:find", "panel:add"]);
+        assert_eq!(o.tracks.more[1].detail, "Checking…");
+        let level = o.tracks.more[1].under.clone().unwrap();
+        assert_eq!((ids(&level.rows), level.value.as_ref(), level.low), (vec!["panel:timing/match-stop", "panel:timing/match-track"], "Checking…", true));
+        assert_eq!((level.rows[0].name.as_ref(), level.rows[0].icon, level.rows[0].dim, level.rows[1].dim), ("MATCH-STOP", "tune", false, true));
+        assert_eq!(level.note, "Checking the timing… 12 %");
+        // It is moved by hand as long as the bar for it is open.
+        let delay = |open| SubtitleDelay { secs: 0.5, text: "+0.5 s".into(), limit: 30., possible: true, open };
+        let moved = |open| osd(&PlayerState { delay: delay(open), ..state.clone() }, &at(), &here()).shift;
+        assert!(moved(false).is_none());
+        let shift = moved(true).unwrap();
+        assert_eq!((shift.secs, shift.text.as_ref(), shift.limit), (0.5, "+0.5 s", 30.));
     }
 
     #[test]

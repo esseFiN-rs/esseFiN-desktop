@@ -1,4 +1,5 @@
-//! The bars that are held and moved along: the place in the film, and the volume.
+//! The bars that are held and moved along: the place in the film, the volume, and how far the
+//! subtitles are moved.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -9,6 +10,7 @@ use super::controls::Controls;
 pub enum Rail {
     Seek,
     Volume,
+    Shift,
 }
 
 /// Over a whole bar: tells where on it the pointer is, and once pressed keeps hold of it wherever

@@ -55,6 +55,8 @@ pub struct Osd {
     pub has: Has,
     pub subtitles_on: bool,
     pub tracks: Tracks,
+    /// The subtitles are being moved by hand.
+    pub shift: Option<Shift>,
     pub skip: Option<Skip>,
     /// "Skipped Intro", for a moment.
     pub skipped: SharedString,
@@ -63,6 +65,16 @@ pub struct Osd {
     pub question: Option<Question>,
     pub drop: Option<Drop>,
     pub fullscreen: bool,
+}
+
+/// How far the subtitles were moved.
+#[derive(Clone, Default, PartialEq)]
+pub struct Shift {
+    pub secs: f64,
+    /// "+0.5 s"
+    pub text: SharedString,
+    /// The slider goes so far to both sides.
+    pub limit: f64,
 }
 
 #[derive(Clone, Default)]
@@ -125,6 +137,10 @@ pub enum Ask {
     Reset,
     Mini,
     Fullscreen,
+    /// The subtitles this many seconds later than in their file.
+    Shift(f64),
+    /// No more moving by hand.
+    ShiftDone,
     /// Something on the playback info.
     Info(Press),
     /// The pointer is over this part of the seek bar, or left it.
