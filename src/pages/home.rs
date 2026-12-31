@@ -6,7 +6,6 @@ use chrono::Utc;
 use essefin_engine::api::models::{BaseItemDto, ImageType};
 use essefin_engine::api::Client;
 use essefin_engine::jellyfin::cards::{self, CardModel, CardOptions};
-use essefin_engine::jellyfin::details::lines::item_cards;
 use essefin_engine::jellyfin::home::sections::{self, RowClick, RowStyle, SpotlightInfo, cover_spotlight, spotlight_info};
 use essefin_engine::jellyfin::home::{Home, HomeState, Spotlight};
 use essefin_engine::jellyfin::images::{CardShape, item_blurhash};
@@ -177,7 +176,7 @@ impl HomePage {
             guide_indicator: &|_| false,
         };
         let mut info = spotlight_info(item, top.from, &context);
-        let covered = self.session.covered(item, true, context.tr_args);
+        let covered = self.session.covered(item, false, context.tr_args);
         if self.session.is_hidden(item) {
             cover_spotlight(&mut info, &covered);
         }
@@ -217,17 +216,13 @@ impl HomePage {
         let tiles = row.style == RowStyle::Buttons || row.id == "smalllibrarytiles";
         let (shape, _) = cards::resolve_shape(&row.items, &row.card);
         let width = picture_width(shape.aspect().unwrap_or(1.) as f32);
-        let options = row.card.clone();
+        let options = CardOptions { width: f64::from(width), scale_factor: f64::from(scale), ..row.card.clone() };
+        let tr_args = |key: &str, args: &[&str]| TEXTS.tr_args(key, args);
         let now = Utc::now();
         let locale = TEXTS.datetime_locale();
-        let context = mediainfo::Ctx {
-            tr: &|key| TEXTS.tr(key),
-            tr_args: &|key, args| TEXTS.tr_args(key, args),
-            locale: &locale,
-            now,
-            guide_indicator: &|_| false,
-        };
-        let cards = item_cards(&self.session, &row.items, &options, true, f64::from(width), f64::from(scale), &context);
+        let covered: Vec<BaseItemDto> = row.items.iter().map(|item| self.session.covered(item, true, &tr_args).into_owned()).collect();
+        // (With the picture of their series: a row without pictures would be a poor home.)
+        let (_, cards) = cards::build_all(&self.session.client, &covered, &options, &locale, now, &tr_args);
         let args: Vec<&str> = row.title_args.iter().map(String::as_str).collect();
         Row { at, shelf: Shelf::new(row.id.clone(), tr_with(row.title_key, &args), row.title_link.clone(), cards, old), tiles }
     }
@@ -507,7 +502,8 @@ mod tests {
             for row in &home.rows {
                 for (item, card) in home.state.rows[row.at].items.iter().zip(&row.shelf.cards).filter(|(item, _)| session.is_hidden(item)) {
                     covered += 1;
-                    assert!(card.image_url.is_none(), "{:?} of {:?}", card.lines, item.name);
+                    let own = item.id.as_deref().unwrap();
+                    assert!(!card.image_url.as_ref().unwrap().contains(own), "{:?} of {:?}", card.lines, item.name);
                 }
             }
             covered
