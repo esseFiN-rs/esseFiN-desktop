@@ -11,6 +11,7 @@ use essefin_engine::jellyfin::details::pictures::without_margins;
 use essefin_engine::jellyfin::images::blurhash_pixels;
 use essefin_engine::jellyfin::pictures::{Picture, Pictures};
 use essefin_engine::runtime;
+use essefin_engine::settings::user::UserSettings;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -19,7 +20,9 @@ use super::material::colour_from_pixels;
 
 /// How much the unpacked pictures may take together.
 const BUDGET: usize = 300 * 1024 * 1024;
-const FADE: Duration = Duration::from_millis(200);
+/// Somebody can want it slower.
+const FADE: Duration = Duration::from_millis(150);
+const SLOW_FADE: Duration = Duration::from_millis(400);
 /// One that could not be had is asked for again when it is drawn after this.
 const AGAIN: Duration = Duration::from_secs(30);
 
@@ -49,6 +52,8 @@ pub struct Gallery {
     loader: Pictures,
     ledger: Ledger<Key, EntityId>,
     held: HashMap<Key, Held>,
+    /// Of who is signed in.
+    settings: Option<UserSettings>,
 }
 
 impl Global for Gallery {}
@@ -56,7 +61,19 @@ impl Global for Gallery {}
 impl Gallery {
     /// Those fetched are kept in this folder too.
     pub fn open(folder: &Path, cx: &mut App) {
-        cx.set_global(Self { loader: Pictures::new(folder.to_owned()), ledger: Ledger::new(BUDGET), held: HashMap::new() });
+        cx.set_global(Self { loader: Pictures::new(folder.to_owned()), ledger: Ledger::new(BUDGET), held: HashMap::new(), settings: None });
+    }
+
+    /// Pictures come as this user wants them to.
+    pub fn of(settings: Option<UserSettings>, cx: &mut App) {
+        cx.global_mut::<Self>().settings = settings;
+    }
+
+    /// Whether there are stand-ins, and how long a picture fades in.
+    fn manner(cx: &App) -> (bool, Duration) {
+        let settings = cx.global::<Self>().settings.as_ref();
+        let fast = settings.is_none_or(UserSettings::enable_fast_fadein);
+        (settings.is_none_or(UserSettings::enable_blurhash), if fast { FADE } else { SLOW_FADE })
     }
 
     /// A view that shows pictures says this first thing each time it is drawn. What it asks for
@@ -221,16 +238,18 @@ impl RenderOnce for Shown {
         let (fit, radius) = (self.fit, self.radius);
         let filling = move |image, fit| img(ImageSource::Render(image)).absolute().size_full().rounded(radius).object_fit(fit);
         let here = self.source.as_ref().and_then(|source| Gallery::ask(source, part, cx).map(|got| (source, got)));
-        let fading = here.as_ref().is_none_or(|(_, (_, since))| since.elapsed() < FADE);
-        let blurred = self.blurhash.filter(|_| fading).and_then(|hash| Gallery::blurred(&hash, part, cx));
+        // (Most pictures are there: then nothing has to be asked.)
+        let fading = here.as_ref().is_none_or(|(_, (_, since))| since.elapsed() < SLOW_FADE);
+        let (stand_ins, fade) = if fading { Gallery::manner(cx) } else { (false, FADE) };
+        let blurred = self.blurhash.filter(|_| stand_ins).and_then(|hash| Gallery::blurred(&hash, part, cx));
         let shown = here.map(|(source, (image, since))| {
             let image = filling(image, fit);
-            if since.elapsed() >= FADE || cx.reduce_motion() {
+            if since.elapsed() >= fade || cx.reduce_motion() {
                 return image.into_any_element();
             }
             let mut name = DefaultHasher::new();
             source.url.hash(&mut name);
-            image.with_animation(("fade", name.finish()), Animation::new(FADE), |image, t| image.opacity(t)).into_any_element()
+            image.with_animation(("fade", name.finish()), Animation::new(fade), |image, t| image.opacity(t)).into_any_element()
         });
         div().relative().size_full().children(blurred.map(|image| filling(image, ObjectFit::Fill))).children(shown)
     }
@@ -238,7 +257,27 @@ impl RenderOnce for Shown {
 
 #[cfg(test)]
 mod tests {
-    use super::{Picture, to_draw};
+    use core::prelude::v1::test;
+    use std::time::Duration;
+
+    use gpui_kit::TestAppContext;
+
+    use super::{Gallery, Picture, to_draw};
+    use crate::trial;
+
+    #[gpui_kit::test]
+    fn pictures_come_as_somebody_wants_them(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let session = trial::session(&fake);
+        let t = trial::page(cx, |_, _| gpui_kit::Empty);
+        let manner = |cx: &mut gpui_kit::VisualTestContext| cx.update(|_, cx| Gallery::manner(cx));
+        assert_eq!(manner(t.cx), (true, Duration::from_millis(150)));
+        t.cx.update(|_, cx| Gallery::of(Some(session.settings.clone()), cx));
+        assert_eq!(manner(t.cx), (true, Duration::from_millis(150)));
+        session.settings.set_enable_blurhash(false);
+        session.settings.set_enable_fast_fadein(false);
+        assert_eq!(manner(t.cx), (false, Duration::from_millis(400)));
+    }
 
     #[test]
     fn colours_are_in_the_order_they_are_drawn_in() {

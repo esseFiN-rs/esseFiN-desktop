@@ -415,6 +415,7 @@ impl Shell {
                 // The rail has the libraries that home finds.
                 cx.observe(&home, |_, _, cx| cx.notify()).detach();
                 self.home_colour = None;
+                Gallery::of(Some(session.settings.clone()), cx);
                 Self::listen(&home, window, cx);
                 Stage::SignedIn(session, home)
             }
@@ -434,6 +435,7 @@ impl Shell {
     /// Whoever was signed in is not any more.
     fn no_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.mpv, self.menus) = (None, None);
+        Gallery::of(None, cx);
         self.pages.clear();
         self._saving = Task::ready(());
         self.settings_page.update(cx, |page, cx| page.follow(None, window, cx));
