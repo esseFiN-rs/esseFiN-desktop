@@ -1,21 +1,22 @@
 //! The page with a real mpv that shows and sounds nothing, and films of the pretend server.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use essefin_engine::settings::ColorStyle;
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::PlayerState;
-use fake_server::Fake;
+use fake_server::{Answer, Fake, Rule};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px};
+use serde_json::json;
 
-use super::{PlayerPage, Said, dropped};
+use super::{AGAIN, PlayerPage, Said, asks, dropped};
 use crate::player::{Ask, Controls};
 use crate::trial::{self, Trial};
 
@@ -277,4 +278,70 @@ fn the_panel_takes_the_colours_of_the_video(cx: &mut TestAppContext) {
     w.play(film);
     let controls = w.controls();
     w.t.until("the colours", |cx| controls.read_with(cx, |c, _| c.style.material && c.style.accent != plain.accent));
+}
+
+// ------------------------------------------------------------- pictures over the seek bar
+
+/// A minute with ten small pictures a second, a hundred to a sheet.
+fn with_sheets(w: &Watching, answer: Answer) -> BaseItemDto {
+    let film = trial::film(&w.fake, 1, 60);
+    let id = film.id.clone().unwrap();
+    w.fake.rule(Rule { path: format!("/Videos/{id}/Trickplay/"), answer, ..Default::default() });
+    let info = json!({ "Width": 320, "Height": 180, "TileWidth": 10, "TileHeight": 10, "ThumbnailCount": 600, "Interval": 100, "Bandwidth": 1 });
+    BaseItemDto { trickplay: serde_json::from_value(json!({ &id: { "320": info } })).unwrap(), ..film }
+}
+
+fn sheets_asked(fake: &Fake) -> usize {
+    fake.seen().iter().filter(|s| s.path.contains("/Trickplay/")).count()
+}
+
+#[test]
+fn a_sheet_is_asked_for_once() {
+    let now = Instant::now();
+    assert!(asks("a", None, None, now));
+    assert!(!asks("a", Some("a"), None, now), "it is on its way");
+    assert!(asks("b", Some("a"), None, now));
+    assert!(!asks("a", None, Some(now), now + AGAIN / 2), "it failed just now");
+    assert!(asks("a", None, Some(now), now + AGAIN));
+}
+
+#[gpui_kit::test]
+fn small_pictures_come_while_the_pointer_moves(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let mut sheet = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(3200, 1800).write_to(&mut sheet, image::ImageFormat::Png).unwrap();
+    let film = with_sheets(&w, Answer::Bytes(sheet.into_inner()));
+    w.play(film);
+    let (page, steps) = (w.t.page.clone(), Cell::new(0));
+    // Each sheet is a sixth of the bar. The first one again is there at once.
+    for (from, asked) in [(0., 1), (0.2, 2), (0., 2)] {
+        w.t.until("the picture", |cx| {
+            steps.set(steps.get() + 1);
+            let at = from + 0.001 * (steps.get() % 100) as f32;
+            page.update(cx, |p, cx| p.look(Some(at), cx));
+            page.read_with(cx, |p, _| p.here.sheet.is_some())
+        });
+        assert_eq!(sheets_asked(&w.fake), asked);
+    }
+}
+
+#[gpui_kit::test]
+fn a_missing_sheet_is_not_asked_for_with_every_step(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let film = with_sheets(&w, Answer::Status(404));
+    let moves = |w: &mut Watching| {
+        for step in 0..20 {
+            w.ask(Ask::Look(Some(0.001 * step as f32)));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    w.play(film.clone());
+    moves(&mut w);
+    assert_eq!(sheets_asked(&w.fake), 1);
+    // Whoever starts the film again wants to know it anew.
+    w.ask(Ask::Stop);
+    w.closes();
+    w.play(film);
+    moves(&mut w);
+    assert_eq!(sheets_asked(&w.fake), 2);
 }

@@ -18,9 +18,10 @@ mod subtitle_tests;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use essefin_engine::dictionaries::Dictionaries;
 use essefin_engine::jellyfin::route::Route;
@@ -64,6 +65,8 @@ const LOOKS: [(&str, PlayerControls, &str); 2] =
     [("look/material", PlayerControls::Material, "PlayerControlsMaterial"), ("look/minimal", PlayerControls::Minimal, "PlayerControlsMinimal")];
 /// So many sheets of small pictures are kept.
 const SHEETS: usize = 6;
+/// One that could not be had is asked for again after this.
+const AGAIN: Duration = Duration::from_secs(5);
 
 /// What the program gives the player.
 #[derive(Clone)]
@@ -115,6 +118,9 @@ pub struct PlayerPage {
     middle: Place,
     /// Small pictures for the seek bar, the latest last.
     sheets: Vec<(String, Arc<RenderImage>)>,
+    /// The one on its way, and those that could not be had, since when.
+    coming: Option<(String, Task<()>)>,
+    failed: HashMap<String, Instant>,
     drawn: bool,
     video: Option<Video>,
     /// Its place in this window.
@@ -130,7 +136,6 @@ pub struct PlayerPage {
     outside: Outside,
     _moves: Task<()>,
     _click: Task<()>,
-    _sheet: Task<()>,
     _colour: Task<()>,
     _following: [Task<()>; 5],
     _subscriptions: Vec<Subscription>,
@@ -161,6 +166,11 @@ fn takes(file: &Path) -> bool {
 pub fn row(r: essefin_engine::video::player::Row) -> Row {
     let essefin_engine::video::player::Row { id, name, aside, icon, chosen, disabled, parent, opens } = r;
     Row { id, name, aside, icon, chosen, disabled, parent, opens }
+}
+
+/// Whether to ask for this sheet: not anew with every step of the pointer over it.
+fn asks(sheet: &str, coming: Option<&str>, failed: Option<Instant>, now: Instant) -> bool {
+    coming != Some(sheet) && failed.is_none_or(|since| now.duration_since(since) >= AGAIN)
 }
 
 impl PlayerPage {
@@ -283,6 +293,8 @@ impl PlayerPage {
             here: Here { client: Some(client), locale: TEXTS.datetime_locale(), ..Default::default() },
             middle,
             sheets: Vec::new(),
+            coming: None,
+            failed: HashMap::new(),
             drawn: desk.drawn,
             video: None,
             spot: None,
@@ -293,7 +305,6 @@ impl PlayerPage {
             told_layout: None,
             outside: Outside::new(desk.bus, window, cx),
             _click: Task::ready(()),
-            _sheet: Task::ready(()),
             _colour: Task::ready(()),
             _following,
             _subscriptions,
@@ -350,6 +361,7 @@ impl PlayerPage {
         if item(&before) != item(&self.state) {
             let info = self.controls.read(cx).info_view();
             info.update(cx, |info, _| info.begin());
+            (self.coming, self.failed) = Default::default();
         }
         self.here.mini = self.offers_small();
         if self.state.open && !before.open {
@@ -454,6 +466,7 @@ impl PlayerPage {
             video.end(cx);
         }
         self._moves = Task::ready(());
+        (self.coming, self.failed) = Default::default();
         self.close_small(cx);
         self.put_away(window, cx);
     }
@@ -772,10 +785,20 @@ impl PlayerPage {
         self.here.sheet = kept;
         self.show(cx);
         let (Some(p), Some(client)) = (missing, self.here.client.clone()) else { return };
+        let coming = self.coming.as_ref().map(|(url, _)| url.as_str());
+        if !asks(&p.url, coming, self.failed.get(&p.url).copied(), Instant::now()) {
+            return;
+        }
         let picture = Gallery::whole(Source { client, url: p.url.clone(), width: p.width }, cx);
-        self._sheet = cx.spawn(async move |this, cx| {
-            let Some(sheet) = picture.await else { return };
+        let url = p.url.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let sheet = picture.await;
             _ = this.update(cx, |this, cx| {
+                this.coming = None;
+                let Some(sheet) = sheet else {
+                    this.failed.insert(p.url, Instant::now());
+                    return;
+                };
                 this.sheets.push((p.url, sheet));
                 if this.sheets.len() > SHEETS {
                     cx.drop_image(this.sheets.remove(0).1, None);
@@ -783,6 +806,7 @@ impl PlayerPage {
                 this.look(this.here.look, cx);
             });
         });
+        self.coming = Some((url, task));
     }
 
     fn hangs(&mut self, files: &ExternalPaths, cx: &mut Context<Self>) {
