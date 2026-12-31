@@ -1,0 +1,54 @@
+# Runs the Linux installer on bare systems, with the program of the latest
+# build, and looks whether it says what is missing: its command is run, and
+# the program has to start after it. For branches called installer/….
+name: Linux installer trial
+
+on:
+  push:
+    branches: ["installer/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: ${{ matrix.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: "archlinux:latest"
+            before: pacman -Syu --noconfirm sudo
+            yes: --noconfirm
+          - system: "ubuntu:22.04"
+            before: apt-get update && apt-get install -y sudo
+            yes: -y
+          - system: "ubuntu:24.04"
+            before: apt-get update && apt-get install -y sudo
+            yes: -y
+          - system: "debian:12"
+            before: apt-get update && apt-get install -y sudo
+            yes: -y
+          - system: "debian:11"
+            before: "true"
+            yes: -y
+          - system: "fedora:latest"
+            before: dnf install -y sudo
+            yes: -y
+          - system: "opensuse/tumbleweed:latest"
+            before: zypper --non-interactive install sudo
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch the latest build
+        run: |
+          curl -fsSL -o build.tar.gz "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/latest/essefin-latest-linux-x86_64.tar.gz"
+          mkdir -p archive
+          tar -xzf build.tar.gz -C archive --strip-components=1
+          cp packaging/linux/install.sh archive/
+          chmod +x archive/install.sh trials/linux/installer.sh
+      - name: Install
+        run: |
+          docker run --rm -v "$PWD:/here" -w /here -e BEFORE="${{ matrix.before }}" -e YES="${{ matrix.yes }}" \
+            "${{ matrix.system }}" sh trials/linux/installer.sh
