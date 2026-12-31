@@ -2,6 +2,7 @@
 
 pub mod home;
 pub mod item_menu;
+pub mod library;
 pub mod mpv;
 pub mod servers;
 pub mod settings;
@@ -27,6 +28,8 @@ use item_menu::{Asked, Select};
 pub enum Said {
     Open(Box<Route>),
     Play(Box<Start>),
+    /// After what plays.
+    Queue(Vec<BaseItemDto>),
     /// A mix that begins with this item.
     Mix(String),
     Menu(Box<Asked>),

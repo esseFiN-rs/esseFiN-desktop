@@ -8,6 +8,7 @@ use essefin_engine::jellyfin::account::Saving;
 use essefin_engine::jellyfin::connection::{ErrorKind, ServerInfo};
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::images::{library_icon, user_image_url};
+use essefin_engine::jellyfin::library::Library;
 use essefin_engine::jellyfin::route::{Route, route_for_item};
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::sign_in::{SignIn, SignInState};
@@ -31,6 +32,7 @@ use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, ic
 use crate::pages::Said;
 use crate::pages::home::HomePage;
 use crate::pages::item_menu::{ItemMenus, Note};
+use crate::pages::library::LibraryPage;
 use crate::pages::servers::{List, Servers};
 use crate::pages::mpv::MpvPage;
 use crate::pages::settings::SettingsPage;
@@ -75,6 +77,13 @@ const FOOT: f32 = 12.;
 /// After this long at the start there is a button to another server.
 const LONG_START: Duration = Duration::from_secs(3);
 const LAST_WORDS: Duration = Duration::from_secs(3);
+/// So many pages stay as they were left.
+const KEPT: usize = 20;
+
+/// How much of the window a page has from side to side.
+pub fn room(window: &Window) -> f32 {
+    f32::from(window.viewport_size().width - RAIL) - SIDE
+}
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -117,6 +126,15 @@ enum Stage {
     SignedIn(Arc<Session>, Entity<HomePage>),
 }
 
+/// A page that was opened, for as long as somebody may come back to it.
+struct Kept {
+    route: Route,
+    view: AnyView,
+    focus: FocusHandle,
+    /// The colour it wants, if it said so.
+    colour: Option<Option<u32>>,
+}
+
 pub struct Shell {
     settings: AppSettings,
     /// The questions of the first start, until they are answered. Everything else waits behind.
@@ -126,6 +144,10 @@ pub struct Shell {
     sign_in: SignIn,
     stage: Stage,
     places: Places,
+    /// The one shown last comes first. Home and the settings are not among them: they are always
+    /// there.
+    pages: Vec<Kept>,
+    home_colour: Option<u32>,
     /// What the colours were made from last; none: the usual purple.
     source: Option<u32>,
     search: Entity<InputState>,
@@ -173,7 +195,7 @@ impl Shell {
         let settings_page = cx.new(|cx| SettingsPage::new(settings.clone(), dictionaries.clone(), desk.settings.clone(), window, cx));
         let _subscriptions = vec![
             // The page with what had the keys is gone, and shortcuts need them somewhere.
-            cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx)),
+            cx.on_focus_lost(window, |this, window, cx| this.keys_to_the_page(window, cx)),
             // The desktop turned light or dark. It also says so only after the window is there, so
             // this is what makes the first page dark.
             cx.observe_window_appearance(window, |this, window, cx| material::apply_mode(this.settings.theme(), Some(window), cx)),
@@ -192,7 +214,7 @@ impl Shell {
                 welcome::Said::Done => {
                     this.welcome = None;
                     this.behind.take().unwrap_or_else(|| this.focus.clone()).focus(window, cx);
-                    this.shown_afresh(cx);
+                    this.shown_afresh(window, cx);
                 }
             })
             .detach();
@@ -208,6 +230,8 @@ impl Shell {
             sign_in,
             stage: Self::starting(window, cx),
             places,
+            pages: Vec::new(),
+            home_colour: None,
             source: None,
             search,
             settings_page,
@@ -340,7 +364,7 @@ impl Shell {
                     window.set_window_title(&title);
                     // The keys go back to the page.
                     if !player.read(cx).open() && window.focused(cx).is_none_or(|f| player.focus_handle(cx).contains(&f, window)) {
-                        this.focus.focus(window, cx);
+                        this.keys_to_the_page(window, cx);
                     }
                     cx.notify();
                 })
@@ -370,7 +394,8 @@ impl Shell {
                 let home = cx.new(|cx| HomePage::new(session.clone(), window, cx));
                 // The rail has the libraries that home finds.
                 cx.observe(&home, |_, _, cx| cx.notify()).detach();
-                cx.subscribe_in(&home, window, |this, _, said: &Said, window, cx| this.said(said, window, cx)).detach();
+                self.home_colour = None;
+                Self::listen(&home, window, cx);
                 Stage::SignedIn(session, home)
             }
         };
@@ -383,12 +408,13 @@ impl Shell {
             self.behind = window.focused(cx);
             self.focus.focus(window, cx);
         }
-        self.shown_afresh(cx);
+        self.shown_afresh(window, cx);
     }
 
     /// Whoever was signed in is not any more.
     fn no_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.mpv, self.menus) = (None, None);
+        self.pages.clear();
         self._saving = Task::ready(());
         self.settings_page.update(cx, |page, cx| page.follow(None, window, cx));
         if let Some(player) = self.player.take() {
@@ -421,7 +447,7 @@ impl Shell {
 
     fn close_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((_, before)) = self.shortcuts.take() {
-            before.and_then(|focus| focus.upgrade()).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
+            before.and_then(|focus| focus.upgrade()).unwrap_or_else(|| self.focus_of_the_page().clone()).focus(window, cx);
             self.cover_the_video(false, window, cx);
         }
     }
@@ -454,7 +480,63 @@ impl Shell {
                     menus.update(cx, |menus, cx| menus.ask(asked.as_ref().clone(), window, cx));
                 }
             }
-            Said::Colour(colour) => self.colour(*colour, window, cx),
+            Said::Queue(items) => {
+                if let Some(player) = &self.player {
+                    player.read(cx).engine().queue(items.clone(), false);
+                }
+            }
+            // (Only pages have one: see `listen`.)
+            Said::Colour(_) => {}
+        }
+    }
+
+    fn listen<T: EventEmitter<Said>>(page: &Entity<T>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe_in(page, window, |this, page, said: &Said, window, cx| {
+            let Said::Colour(colour) = said else { return this.said(said, window, cx) };
+            match this.pages.iter_mut().find(|kept| kept.view.entity_id() == page.entity_id()) {
+                Some(kept) => kept.colour = Some(*colour),
+                None => this.home_colour = *colour,
+            }
+            this.colour_of_the_page(window, cx);
+        })
+        .detach();
+    }
+
+    /// The page that is shown, if it is one of those that come and go.
+    fn kept(&self) -> Option<&Kept> {
+        self.pages.first().filter(|kept| kept.route == *self.places.now() && matches!(self.stage, Stage::SignedIn(..)))
+    }
+
+    /// A page without a colour of its own leaves the one that is there.
+    fn colour_of_the_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = if *self.places.now() == HOME { Some(self.home_colour) } else { self.kept().and_then(|kept| kept.colour) };
+        if let Some(colour) = wanted.filter(|colour| *colour != self.source) {
+            self.colour(colour, window, cx);
+        }
+    }
+
+    fn focus_of_the_page(&self) -> &FocusHandle {
+        self.kept().map_or(&self.focus, |kept| &kept.focus)
+    }
+
+    fn keys_to_the_page(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_of_the_page().focus(window, cx);
+    }
+
+    /// The page for a place; none: it is not built yet.
+    fn build(&self, route: &Route, window: &mut Window, cx: &mut Context<Self>) -> Option<Kept> {
+        let Stage::SignedIn(session, _) = &self.stage else { return None };
+        fn keep<T: Render + Focusable + EventEmitter<Said>>(route: &Route, page: Entity<T>, window: &mut Window, cx: &mut Context<Shell>) -> Kept {
+            Shell::listen(&page, window, cx);
+            Kept { route: route.clone(), focus: page.focus_handle(cx), view: page.into(), colour: None }
+        }
+        match route {
+            Route::Library { .. } | Route::List(_) => {
+                let library = Library::open(session.clone(), route)?;
+                let page = cx.new(|cx| LibraryPage::new(session.clone(), library, window, cx));
+                Some(keep(route, page, window, cx))
+            }
+            _ => None,
         }
     }
 
@@ -467,13 +549,13 @@ impl Shell {
 
     /// What was clicked on a page. Most pages are not built yet, and it says so.
     fn open(&mut self, to: Route, window: &mut Window, cx: &mut Context<Self>) {
-        let there = [HOME, FAVOURITES, SETTINGS].contains(&to) || self.libraries(cx).iter().any(|l| l.route == to);
-        if there { self.go(to, cx) } else { window.push_notification(tr("MessageNotBuiltYet"), cx) }
+        let there = [HOME, FAVOURITES, SETTINGS].contains(&to) || matches!(to, Route::Library { .. } | Route::List(_));
+        if there { self.go(to, window, cx) } else { window.push_notification(tr("MessageNotBuiltYet"), cx) }
     }
 
-    fn libraries(&self, cx: &App) -> Vec<Library> {
+    fn libraries(&self, cx: &App) -> Vec<Tab> {
         let Stage::SignedIn(_, home) = &self.stage else { return Vec::new() };
-        let library = |item: &BaseItemDto| Library {
+        let library = |item: &BaseItemDto| Tab {
             name: item.name.clone().unwrap_or_default().into(),
             icon: icon_for(library_icon(item.collection_type.as_ref().map(|c| c.as_str()))),
             route: route_for_item(item, None),
@@ -481,9 +563,9 @@ impl Shell {
         home.read(cx).libraries().iter().map(library).collect()
     }
 
-    pub fn go(&mut self, to: Route, cx: &mut Context<Self>) {
+    pub fn go(&mut self, to: Route, window: &mut Window, cx: &mut Context<Self>) {
         if self.places.go(to) {
-            self.shown_afresh(cx);
+            self.shown_afresh(window, cx);
         }
     }
 
@@ -529,7 +611,7 @@ impl Shell {
         self.mpv.clone().filter(|mpv| mpv.read(cx).is_there())
     }
 
-    pub fn back(&mut self, cx: &mut Context<Self>) {
+    pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.welcome.is_some() {
             return;
         }
@@ -537,7 +619,7 @@ impl Shell {
             return mpv.read(cx).back();
         }
         match &self.stage {
-            Stage::SignedIn(..) if self.places.back() => self.shown_afresh(cx),
+            Stage::SignedIn(..) if self.places.back() => self.shown_afresh(window, cx),
             Stage::Login(page) if page.read(cx).waits_for_code() => self.sign_in.cancel_quick_connect(),
             Stage::Servers(page) if page.read(cx).busy() => self.sign_in.show_servers(),
             Stage::Starting { .. } | Stage::Login(_) | Stage::CannotConnect(..) => self.sign_in.show_servers(),
@@ -545,15 +627,32 @@ impl Shell {
         }
     }
 
-    fn forward(&mut self, cx: &mut Context<Self>) {
+    fn forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.stage, Stage::SignedIn(..)) && self.configuring(cx).is_none() && self.places.forward() {
-            self.shown_afresh(cx);
+            self.shown_afresh(window, cx);
         }
     }
 
-    fn shown_afresh(&mut self, cx: &mut Context<Self>) {
+    fn shown_afresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What still coasts belongs to the page before.
         self.momentum.stop();
+        let route = self.places.now().clone();
+        if let Some(before) = self.pages.first().filter(|kept| kept.route != route) {
+            Gallery::left(before.view.entity_id(), cx);
+        }
+        if matches!(self.stage, Stage::SignedIn(..)) && ![HOME, SETTINGS].contains(&route) {
+            let page = match self.pages.iter().position(|kept| kept.route == route) {
+                Some(n) => Some(self.pages.remove(n)),
+                None => self.build(&route, window, cx),
+            };
+            self.pages.splice(0..0, page);
+            self.pages.truncate(KEPT);
+        }
+        // (The pages before the sign-in take the keys themselves.)
+        if self.welcome.is_none() && matches!(self.stage, Stage::SignedIn(..)) {
+            self.keys_to_the_page(window, cx);
+            self.colour_of_the_page(window, cx);
+        }
         if matches!(self.stage, Stage::SignedIn(..)) && *self.places.now() == SETTINGS {
             self.settings_page.update(cx, |page, cx| page.opened(cx));
         }
@@ -600,7 +699,7 @@ impl Shell {
                                 icon_button("settings", Lucide::Settings, tr("Settings"))
                                     .occlude()
                                     .selected(*self.places.now() == SETTINGS)
-                                    .on_click(cx.listener(|this, _, _, cx| this.go(SETTINGS, cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| this.go(SETTINGS, window, cx))),
                             )
                             // Around the button, not on it: that would keep the clicks from its menu.
                             .child(div().occlude().child(account))
@@ -652,8 +751,8 @@ impl Shell {
     fn rail(&self, p: Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut libraries = self.libraries(cx);
         let more = libraries.split_off(fitting(f32::from(window.viewport_size().height), libraries.len()));
-        let home = Library { name: tr("Home"), icon: Lucide::House, route: HOME };
-        let favourites = Library { name: tr("Favorites"), icon: Lucide::Heart, route: FAVOURITES };
+        let home = Tab { name: tr("Home"), icon: Lucide::House, route: HOME };
+        let favourites = Tab { name: tr("Favorites"), icon: Lucide::Heart, route: FAVOURITES };
         let tabs: Vec<_> = [home]
             .into_iter()
             .chain(libraries)
@@ -663,7 +762,7 @@ impl Shell {
                 let selected = *self.places.now() == tab.route;
                 let route = tab.route;
                 rail_tab(("tab", n), tab.name, tab.icon, selected, p)
-                    .on_click(cx.listener(move |this, _, _, cx| this.go(route.clone(), cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.go(route.clone(), window, cx)))
             })
             .collect();
         let more = (!more.is_empty()).then(|| self.more(more, p, cx));
@@ -671,7 +770,7 @@ impl Shell {
     }
 
     /// The libraries the rail has no room for.
-    fn more(&self, libraries: Vec<Library>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn more(&self, libraries: Vec<Tab>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = libraries.iter().any(|l| l.route == *self.places.now());
         let this = cx.weak_entity();
         Button::new("more").ghost().p_0().h(px(RAIL_TAB)).w(RAIL).child(rail_tab("more-tab", tr("MoreLibraries"), Lucide::Ellipsis, selected, p)).dropdown_menu_with_anchor(
@@ -680,8 +779,8 @@ impl Shell {
             move |menu, _, _| {
                 libraries.iter().fold(menu.min_w(px(180.)).scrollable(libraries.len() > 12), |menu, l| {
                     let (this, route) = (this.clone(), l.route.clone());
-                    menu.item(PopupMenuItem::new(l.name.clone()).icon(Icon::new(l.icon)).on_click(move |_, _, cx| {
-                        _ = this.update(cx, |this, cx| this.go(route.clone(), cx));
+                    menu.item(PopupMenuItem::new(l.name.clone()).icon(Icon::new(l.icon)).on_click(move |_, window, cx| {
+                        _ = this.update(cx, |this, cx| this.go(route.clone(), window, cx));
                     }))
                 })
             },
@@ -699,7 +798,10 @@ impl Shell {
             Stage::CannotConnect(server, kind) => cannot_connect(&self.sign_in, server, *kind, p).into_any_element(),
             Stage::SignedIn(_, home) if *self.places.now() == HOME => home.clone().into_any_element(),
             Stage::SignedIn(..) if *self.places.now() == SETTINGS => self.settings_page.clone().into_any_element(),
-            Stage::SignedIn(..) => self.place(p, cx).into_any_element(),
+            Stage::SignedIn(..) => match self.kept() {
+                Some(kept) => kept.view.clone().into_any_element(),
+                None => self.place(p, cx).into_any_element(),
+            },
         }
     }
 
@@ -740,7 +842,7 @@ impl Shell {
 }
 
 /// A place the rail leads to.
-struct Library {
+struct Tab {
     name: SharedString,
     icon: Lucide,
     route: Route,
@@ -842,17 +944,17 @@ impl Shell {
         let inside = matches!(self.stage, Stage::SignedIn(..)) && !alone && self.welcome.is_none();
         // Shortcuts need focus somewhere inside the window.
         if window.focused(cx).is_none() {
-            self.focus.focus(window, cx);
+            self.keys_to_the_page(window, cx);
         }
         v_flex()
             .relative()
             .key_context("Shell")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &GoBack, _, cx| this.back(cx)))
-            .on_action(cx.listener(|this, _: &GoForward, _, cx| this.forward(cx)))
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| this.back(window, cx)))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| this.forward(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleFullscreen, window, cx| this.stand.update(cx, |stand, _| stand.toggle(window))))
-            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _, _, cx| this.back(cx)))
-            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|this, _, _, cx| this.forward(cx)))
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _, window, cx| this.back(window, cx)))
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|this, _, window, cx| this.forward(window, cx)))
             .size_full()
             .bg(p.surface_container)
             .text_color(p.on_surface)
@@ -888,6 +990,7 @@ mod tests {
     use std::time::Duration;
 
     use essefin_engine::jellyfin::account::Saving;
+    use essefin_engine::jellyfin::route::{LibraryKind, Route};
     use essefin_engine::jellyfin::sign_in::{QuickConnect, SignInState};
     use essefin_engine::jellyfin::tokens::{MemoryTokens, TokenStore as _};
     use essefin_engine::settings::storage::Storage;
@@ -896,6 +999,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
 
     use super::{Stage, fitting};
+    use crate::pages::library::LibraryPage;
     use crate::trial::{self, Asking, Slow, Trial};
 
     /// The keychain or the server may take their time. Then there is a way out, but not at once:
@@ -1198,7 +1302,7 @@ mod tests {
         t.cx.update(|window, cx| window.click("mpv-set:option contrast", cx));
         t.cx.simulate_input("5");
         t.until("the change", |_| config.watch().borrow().dirty);
-        t.page.update(t.cx, |shell, cx| shell.back(cx));
+        t.page.update_in(t.cx, |shell, window, cx| shell.back(window, cx));
         t.until("the question", |cx| cx.update(|window, _| window.try_find("mpv-question").is_some()));
         t.cx.update(|window, cx| window.click("mpv-yes", cx));
         t.until("the settings", |cx| cx.update(|window, _| window.try_find("settings-mpv-options").is_some()));
@@ -1213,5 +1317,67 @@ mod tests {
         assert!(there(&mut t, "account"));
         t.cx.simulate_keystrokes("escape");
         t.until("no question", |cx| cx.update(|window, _| window.try_find("mpv-question").is_none()));
+    }
+
+    /// The library in the rail with many films, opened and scrolled to one of them.
+    fn at_film(t: &mut Trial<'_, super::Shell>, n: usize) -> gpui_kit::Entity<LibraryPage> {
+        let page = |shell: &super::Shell| shell.kept().and_then(|kept| kept.view.clone().downcast::<LibraryPage>().ok());
+        let shell = t.page.clone();
+        t.until("the library in the rail", |cx| shell.read_with(cx, |shell, cx| shell.libraries(cx).iter().any(|l| l.name == "Many Films")));
+        let route = shell.read_with(t.cx, |shell, cx| shell.libraries(cx).into_iter().find(|l| l.name == "Many Films").unwrap().route);
+        shell.update_in(t.cx, |shell, window, cx| shell.go(route, window, cx));
+        t.until("the films", |cx| cx.update(|window, _| window.try_find(("card", 0usize)).is_some()));
+        let library = shell.read_with(t.cx, |shell, _| page(shell)).expect("a library");
+        library.update(t.cx, |page, cx| page.scroll_to(n, cx));
+        t.until("that film", |cx| shown(cx, n));
+        library
+    }
+
+    fn shown(cx: &mut gpui_kit::VisualTestContext, n: usize) -> bool {
+        cx.update(|window, _| window.try_find(("card", n)).is_some_and(|card| card.visible()))
+    }
+
+    /// Without asking the server for anything again.
+    #[gpui_kit::test]
+    fn back_shows_a_list_where_it_was(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(500);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let library = at_film(&mut t, 300);
+        t.page.update_in(t.cx, |shell, window, cx| shell.go(super::SETTINGS, window, cx));
+        t.until("the settings", |cx| !shown(cx, 300));
+        let lists = || fake.seen().iter().filter(|r| r.path == "/Items").count();
+        let asked = lists();
+        t.cx.simulate_keystrokes("escape");
+        t.until("the same place", |cx| shown(cx, 300));
+        assert_eq!(lists(), asked);
+        // The keys are the list's: Esc ends a selection before it goes back.
+        t.cx.update(|window, cx| window.click_with_modifiers(("card", 300usize), gpui_kit::Modifiers::secondary_key(cx), cx));
+        t.until("the bar", |cx| cx.update(|window, _| window.try_find("selection").is_some()));
+        t.cx.simulate_keystrokes("escape");
+        t.until("no bar", |cx| cx.update(|window, _| window.try_find("selection").is_none()));
+        assert!(shown(t.cx, 300));
+        drop(library);
+    }
+
+    #[gpui_kit::test]
+    fn pages_that_were_left_long_ago_are_let_go(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("home", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::SignedIn(..))));
+        let list = |n: usize| Route::Library { kind: LibraryKind::Movies, parent_id: Some(n.to_string()), collection_type: None, tab: None };
+        for n in 0..25 {
+            shell.update_in(t.cx, |shell, window, cx| shell.go(list(n), window, cx));
+        }
+        let kept = |cx: &mut gpui_kit::VisualTestContext| shell.read_with(cx, |shell, _| shell.pages.iter().map(|kept| kept.route.clone()).collect::<Vec<_>>());
+        assert_eq!(kept(t.cx).len(), 20);
+        assert_eq!((kept(t.cx)[0].clone(), kept(t.cx)[19].clone()), (list(24), list(5)));
+        // The one that is shown again comes first.
+        shell.update_in(t.cx, |shell, window, cx| shell.back(window, cx));
+        assert_eq!(kept(t.cx)[0], list(23));
+        assert_eq!(kept(t.cx).len(), 20);
     }
 }

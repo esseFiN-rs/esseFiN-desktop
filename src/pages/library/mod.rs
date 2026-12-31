@@ -1,0 +1,523 @@
+//! One library or one list: its tabs, its items as cards or rows, and what can be done with them.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::Utc;
+use essefin_engine::api::Client;
+use essefin_engine::api::models::BaseItemDto;
+use essefin_engine::jellyfin::item_menu::Options;
+use essefin_engine::jellyfin::library::drawn::{Draw, row_cards};
+use essefin_engine::jellyfin::library::jump::{JUMP_DELAY_MS, Jump};
+use essefin_engine::jellyfin::library::multiselect::BulkAction;
+use essefin_engine::jellyfin::library::service::{Library, LibraryEvent, LibraryState, View};
+use essefin_engine::jellyfin::rows::CardAction;
+use essefin_engine::jellyfin::session::Session;
+use essefin_engine::jellyfin::start::Start;
+use essefin_engine::runtime;
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{Icon, VirtualListScrollHandle, WindowExt as _, h_flex, v_flex, v_virtual_list};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::{Around, Said, dealt, load_problem_text};
+use crate::look::cards::{self, BETWEEN, Card, Cards, Pick, RIM, Spot, Touched};
+use crate::look::lists::{problem, scrolling};
+use crate::look::material::{Material as _, Palette};
+use crate::look::pictures::Gallery;
+use crate::look::rows::{GROUP, ROW, Row, group_title};
+use crate::look::shelves::{self, Shelf, Shelves};
+use crate::look::widgets::{empty_state, icon_button};
+use crate::shell::{self, GoBack};
+use crate::words::{TEXTS, tr, tr_with};
+
+mod letters;
+#[cfg(test)]
+mod tests;
+mod toolbar;
+
+/// From the panel's edge to a card: with its rim, its picture stands under the headline.
+const SIDE: f32 = 32. - RIM;
+/// Cards that are drawn while nobody knows yet how many there are.
+const WAITING: usize = 60;
+/// Under the last row, so that the bar of a selection does not cover it.
+const FOOT: f32 = 24.;
+
+pub struct LibraryPage {
+    library: Library,
+    session: Arc<Session>,
+    state: LibraryState,
+    /// Of the grid, of the list and of the shelves: only one of them is there.
+    scroll: VirtualListScrollHandle,
+    /// How far other lists were scrolled when they were left.
+    left: HashMap<u64, Point<Pixels>>,
+    shelves: Vec<Shelf>,
+    /// What each shelf was made of.
+    made_of: Vec<Arc<Vec<BaseItemDto>>>,
+    frame: Frame,
+    /// The parts of the filters that are unfolded.
+    open: Vec<&'static str>,
+    jump: Jump,
+    pub focus: FocusHandle,
+    _following: Task<()>,
+    _events: Task<()>,
+    _jumping: Task<()>,
+    _asking: Task<()>,
+}
+
+/// How large everything is, for one room and one list.
+#[derive(Default)]
+struct Frame {
+    of: (u32, u64, u64, usize),
+    columns: usize,
+    picture: Size<f32>,
+    /// Of the rows of the grid, the rows of the list, or the shelves.
+    sizes: Rc<Vec<Size<Pixels>>>,
+}
+
+impl EventEmitter<Said> for LibraryPage {}
+
+impl Focusable for LibraryPage {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+/// Asks for the drawing of `f`, with what only the window knows.
+fn drawn<T>(width: f32, scale: f32, f: impl FnOnce(&Draw) -> T) -> T {
+    let locale = TEXTS.datetime_locale();
+    f(&Draw { width: f64::from(width), scale: f64::from(scale), locale: &locale, now: Utc::now(), tr_args: &|key, args| TEXTS.tr_args(key, args) })
+}
+
+impl LibraryPage {
+    pub fn new(session: Arc<Session>, library: Library, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Gallery::until_closed(cx);
+        let mut state = library.watch();
+        let first = LibraryState::clone(&library.watch().borrow());
+        let _following = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let now = state.borrow_and_update().clone();
+                if this.update_in(cx, |this, window, cx| this.follow(now, window, cx)).is_err() || state.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut events = library.events();
+        let _events = cx.spawn_in(window, async move |this, cx| {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match events.recv().await {
+                    Ok(event) => {
+                        if this.update_in(cx, |this, window, cx| this.told(event, window, cx)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+        Self {
+            library,
+            session,
+            state: first,
+            scroll: VirtualListScrollHandle::new(),
+            left: HashMap::new(),
+            shelves: Vec::new(),
+            made_of: Vec::new(),
+            frame: Frame::default(),
+            open: Vec::new(),
+            jump: Jump::default(),
+            focus: cx.focus_handle(),
+            _following,
+            _events,
+            _jumping: Task::ready(()),
+            _asking: Task::ready(()),
+        }
+    }
+
+    fn follow(&mut self, state: LibraryState, window: &mut Window, cx: &mut Context<Self>) {
+        if state.list != self.state.list {
+            self.left.insert(self.state.list, self.scroll.offset());
+            self.scroll.set_offset(self.left.get(&state.list).copied().unwrap_or_default());
+        }
+        let (mut old, before) = (std::mem::take(&mut self.shelves), std::mem::take(&mut self.made_of));
+        let scale = window.scale_factor();
+        for row in state.rows.iter() {
+            let same = before.iter().position(|items| Arc::ptr_eq(items, &row.items)).and_then(|_| old.iter().position(|shelf| shelf.id == row.id));
+            let shelf = match same {
+                // (It takes a while with hundreds of genres.)
+                Some(n) => old.swap_remove(n),
+                None => {
+                    let (shape, _) = essefin_engine::jellyfin::cards::resolve_shape(&row.items, &row.card);
+                    let width = shelves::picture_width(shape.aspect().unwrap_or(1.) as f32);
+                    let cards = drawn(width, scale, |draw| row_cards(&self.session, row, draw));
+                    Shelf::new(row.id.clone(), text(&row.title), row.link.clone(), cards, &old)
+                }
+            };
+            self.shelves.push(shelf);
+            self.made_of.push(row.items.clone());
+        }
+        // The first part of the filters is unfolded at first.
+        if self.open.is_empty() && self.state.total.is_none() && let Some(first) = state.filters.groups.first() {
+            self.open = vec![first.id];
+        }
+        self.state = state;
+        cx.notify();
+    }
+
+    fn told(&mut self, event: LibraryEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            LibraryEvent::Say { text_key } => window.push_notification(Notification::error(tr(text_key)), cx),
+            LibraryEvent::Ask { question, title_key, text_key, count } => {
+                let library = self.library.clone();
+                window.open_alert_dialog(cx, move |dialog, _, _| {
+                    let library = library.clone();
+                    dialog
+                        .title(tr(title_key))
+                        .description(tr_with(text_key, &[&count.to_string()]))
+                        .ok_text(tr("Delete"))
+                        .cancel_text(tr("ButtonCancel"))
+                        .show_cancel(true)
+                        .on_ok(move |_, _, _| {
+                            library.go_on(question);
+                            true
+                        })
+                });
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ measures
+
+    /// How wide the rows are: the strip of letters stands beside them.
+    fn room(&self, window: &Window) -> f32 {
+        shell::room(window) - 2. * SIDE - if self.has_letters(window) { letters::WIDTH } else { 0. }
+    }
+
+    /// Before they are known, places are kept for cards.
+    fn many(&self) -> usize {
+        if self.state.items.is_empty() && self.waits() { WAITING } else { self.state.items.len() }
+    }
+
+    fn waits(&self) -> bool {
+        self.state.loading && self.state.problem.is_none()
+    }
+
+    fn is_list(&self) -> bool {
+        self.state.look.rows.is_some()
+    }
+
+    fn measure(&mut self, window: &Window) {
+        let (room, many) = (self.room(window), if self.state.view == View::Rows { self.shelves.len() } else { self.many() });
+        let of = (room.to_bits(), self.state.list, self.state.revision, many);
+        if self.frame.of == of && !self.frame.sizes.is_empty() {
+            return;
+        }
+        let row = |height: f32| size(px(room), px(height));
+        let (mut columns, mut picture) = (1, Size::default());
+        let mut sizes: Vec<_> = match self.state.view {
+            // A title of 36, 8 under it, and 32 to the next one.
+            View::Rows => self.shelves.iter().map(|s| row(36. + 8. + s.sizes.first().map_or(0., |s| f32::from(s.height)) + 32.)).collect(),
+            _ if self.is_list() => {
+                let headed = |n| self.state.header(n, &|key, args| TEXTS.tr_args(key, args)).is_some();
+                (0..many).map(|n| row(if headed(n) { ROW + GROUP } else { ROW })).collect()
+            }
+            _ => {
+                let aspect = self.state.look.shape.aspect().unwrap_or(1.) as f32;
+                let card;
+                (columns, card) = cards::grid(room, aspect);
+                picture = cards::picture_of(card, aspect);
+                let any = self.state.items.iter().next().map(|(n, _)| n);
+                let lines = any.and_then(|n| drawn(card, 1., |draw| self.state.card(&self.session, n, draw))).map_or(2, |c| c.lines.len());
+                vec![row(cards::size_of(picture, lines).height + BETWEEN); many.div_ceil(columns)]
+            }
+        };
+        if let Some(last) = sizes.last_mut() {
+            last.height += px(FOOT);
+        }
+        self.frame = Frame { of, columns, picture, sizes: Rc::new(sizes) };
+    }
+
+    /// Puts item `n` at the top.
+    pub fn scroll_to(&mut self, n: usize, cx: &mut Context<Self>) {
+        self.scroll.scroll_to_item(n / self.frame.columns.max(1), ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------ what is done
+
+    /// Several can be selected where something can be done with them.
+    fn pick(&self, n: usize) -> Pick {
+        match () {
+            () if self.state.selection.active() => Pick::Is(self.state.is_selected(n)),
+            () if self.state.actions.is_empty() => Pick::Never,
+            () => Pick::Can,
+        }
+    }
+
+    fn play_all(&mut self, shuffle: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let library = self.library.clone();
+        let asked = runtime::handle().spawn(async move { library.to_play(shuffle).await });
+        self._asking = cx.spawn_in(window, async move |this, cx| {
+            let Ok(answer) = asked.await else { return };
+            _ = this.update_in(cx, |_, window, cx| match answer {
+                Ok(all) if all.items.is_empty() => window.push_notification(tr("MessageNoItemsAvailable"), cx),
+                Ok(all) => cx.emit(Said::Play(Box::new(Start { shuffle: all.shuffle, ..Start::list(all.items, 0) }))),
+                Err(problem) => window.push_notification(Notification::error(load_problem_text(problem)), cx),
+            });
+        });
+    }
+
+    fn queue_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let library = self.library.clone();
+        let asked = runtime::handle().spawn(async move { library.to_play(false).await });
+        self._asking = cx.spawn_in(window, async move |this, cx| {
+            let Ok(answer) = asked.await else { return };
+            _ = this.update_in(cx, |_, window, cx| match answer {
+                Ok(all) => cx.emit(Said::Queue(all.items)),
+                Err(problem) => window.push_notification(Notification::error(load_problem_text(problem)), cx),
+            });
+        });
+    }
+
+    fn play_from(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let library = self.library.clone();
+        let asked = runtime::handle().spawn(async move { library.from_here(n).await });
+        self._asking = cx.spawn_in(window, async move |this, cx| {
+            let Ok(answer) = asked.await else { return };
+            _ = this.update_in(cx, |_, window, cx| match answer {
+                Ok(items) => cx.emit(Said::Play(Box::new(Start::list(items, 0)))),
+                Err(problem) => window.push_notification(Notification::error(load_problem_text(problem)), cx),
+            });
+        });
+    }
+
+    /// A letter without a field to type it in goes to the first item that begins with it.
+    fn key(&mut self, press: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let key = &press.keystroke;
+        let typed = key.key_char.as_deref().filter(|_| !key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform);
+        if self.state.view != View::Items || !typed.is_some_and(|typed| self.jump.push(typed)) {
+            return;
+        }
+        cx.stop_propagation();
+        self._jumping = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(JUMP_DELAY_MS)).await;
+            let Ok((library, typed)) = this.update(cx, |this, cx| {
+                cx.notify();
+                (this.library.clone(), this.jump.take())
+            }) else {
+                return;
+            };
+            let place = runtime::handle().spawn(async move { library.place_of(&typed).await });
+            if let Ok(Some(n)) = place.await {
+                _ = this.update(cx, |this, cx| this.scroll_to(n, cx));
+            }
+        });
+        cx.notify();
+    }
+
+    fn back(&mut self, _: &GoBack, _: &mut Window, cx: &mut Context<Self>) {
+        if self.state.selection.active() { self.library.stop_selecting() } else { cx.propagate() }
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (p, scale, room) = (cx.m3(), window.scale_factor(), self.room(window));
+        let line = || div().w_full().pl(px(SIDE));
+        if self.state.view == View::Rows {
+            if self.state.more_rows && !self.state.loading && range.end + 2 >= self.shelves.len() {
+                self.library.more_rows();
+            }
+            // (A shelf has room for the rim of its cards itself.)
+            return range.filter_map(|n| Some(div().px_8().child(shelves::shelf(self, n, cx)?).into_any_element())).collect();
+        }
+        let many = self.many();
+        if self.is_list() {
+            self.library.need(range.clone());
+            return range
+                .map(|n| {
+                    let Some(model) = drawn(40., scale, |draw| self.state.row(&self.session, n, draw)) else {
+                        return line().child(div().w(px(room)).h(px(ROW)).p_1().child(div().size_full().rounded(px(12.)).bg(p.surface_container_low))).into_any_element();
+                    };
+                    let title = model.header.clone().map(|title| group_title(title, p));
+                    let row = Row { id: ("row", n).into(), at: Spot { row: 0, n }, model: &model, pick: self.pick(n), client: &self.session.client };
+                    line().child(v_flex().w(px(room)).children(title).child(row.draw(p, cx))).into_any_element()
+                })
+                .collect();
+        }
+        let (columns, picture) = (self.frame.columns, self.frame.picture);
+        self.library.need(range.start * columns..(range.end * columns).min(many));
+        range
+            .map(|row| {
+                let cards = (row * columns..((row + 1) * columns).min(many)).map(|n| {
+                    let Some(model) = drawn(picture.width, scale, |draw| self.state.card(&self.session, n, draw)) else {
+                        let blank = div().size_full().rounded(cards::CORNER).bg(p.surface_container_low);
+                        return div().flex_none().p(px(RIM)).child(div().w(px(picture.width)).h(px(picture.height)).child(blank)).into_any_element();
+                    };
+                    let card = Card { id: ("card", n).into(), at: Spot { row: 0, n }, model: &model, picture, pick: self.pick(n), client: &self.session.client };
+                    card.draw(p, cx).into_any_element()
+                });
+                line().child(h_flex().items_start().gap(px(BETWEEN)).children(cards)).into_any_element()
+            })
+            .collect()
+    }
+
+    /// What is under the headline and the buttons.
+    fn body(&mut self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let bare = self.state.items.is_empty() && self.shelves.is_empty();
+        let busy = self.state.loading;
+        let again = cx.listener(|this: &mut Self, _: &ClickEvent, _, _| this.library.again());
+        if self.state.view == View::LiveTv {
+            return empty_state(Lucide::Antenna, &tr("MessageNotBuiltYet"), "", p).into_any_element();
+        }
+        if let Some(what) = self.state.problem.filter(|_| bare) {
+            return problem(what, true, busy, p, again).into_any_element();
+        }
+        if let Some((title, text)) = self.state.nothing {
+            return empty_state(Lucide::Folder, &tr(title), &tr(text), p).id("nothing").test_support().into_any_element();
+        }
+        if self.state.view == View::Rows && bare {
+            return div().flex_1().into_any_element();
+        }
+        let notice = self.state.problem.map(|what| div().px_8().pb_3().child(problem(what, false, busy, p, again)));
+        self.measure(window);
+        // Another list is another element: nothing of the old one is left in it.
+        let list = v_virtual_list(cx.entity(), ("library", self.state.tab), self.frame.sizes.clone(), Self::rows);
+        let strip = self.has_letters(window).then(|| self.letters(p, cx));
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .children(notice)
+            .child(h_flex().flex_1().min_h_0().w_full().items_stretch().child(scrolling(list, &self.scroll, p)).children(strip))
+            .into_any_element()
+    }
+
+    /// What was typed, before it goes there.
+    fn typed(&self, p: Palette) -> Option<impl IntoElement + use<>> {
+        let text = Some(self.jump.text()).filter(|t| !t.is_empty())?.to_uppercase();
+        let sign = div().px_8().py_4().rounded(px(24.)).bg(p.surface_container_high).shadow_lg().text_size(px(40.)).child(text);
+        Some(div().id("typed").absolute().inset_0().flex().items_center().justify_center().child(sign).test_support())
+    }
+
+    /// Over the foot of the list, so that nothing moves when it comes.
+    fn selection(&self, p: Palette, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if !self.state.selection.active() {
+            return None;
+        }
+        let icon = |action| match action {
+            BulkAction::SelectAll => Lucide::ListChecks,
+            BulkAction::Delete => Lucide::Trash,
+            BulkAction::MarkPlayed => Lucide::Check,
+            BulkAction::MarkUnplayed => Lucide::X,
+        };
+        let actions = self.state.actions.iter().map(|&action| {
+            Button::new(action.id())
+                .ghost()
+                .rounded(ButtonRounded::Size(px(20.)))
+                .icon(Icon::new(icon(action)))
+                .label(tr(action.label()))
+                .on_click(cx.listener(move |this, _, _, _| this.library.act(action)))
+        });
+        let bar = h_flex()
+            .id("selection")
+            .occlude()
+            .h(px(56.))
+            .px_2()
+            .gap_1()
+            .rounded_full()
+            .bg(p.surface_container_high)
+            .shadow_lg()
+            .child(icon_button("stop-selecting", Lucide::X, tr("ButtonClose")).on_click(cx.listener(|this, _, _, _| this.library.stop_selecting())))
+            .child(div().px_2().text_sm().font_weight(FontWeight::MEDIUM).child(tr_with("SelectedCount", &[&self.state.selection.count().to_string()])))
+            .children(actions)
+            .test_support();
+        Some(div().absolute().bottom_4().left_0().right_0().flex().justify_center().child(bar))
+    }
+}
+
+fn text(title: &essefin_engine::jellyfin::rows::Title) -> SharedString {
+    title.text(&|key, args| TEXTS.tr_args(key, args)).into()
+}
+
+impl Cards for LibraryPage {
+    fn touched(&mut self, at: Spot, how: Touched, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.state.view == View::Rows;
+        let item = if rows { self.state.rows.get(at.row).and_then(|row| row.items.get(at.n)) } else { self.state.items.get(at.n) };
+        let Some(item) = item.cloned() else { return };
+        let click = if rows { self.state.rows[at.row].click } else { self.state.click(at.n) };
+        if !rows && !self.state.actions.is_empty() {
+            let picks = match how {
+                Touched::Open(keys) => self.state.selection.active() || keys.secondary(cx),
+                Touched::Pick => true,
+                _ => false,
+            };
+            if picks {
+                return self.library.select(at.n);
+            }
+        }
+        if !rows && matches!(how, Touched::Open(_)) && click == CardAction::PlayAllFromHere {
+            return self.play_from(at.n, window, cx);
+        }
+        // What is read of the list from here on.
+        let from_here = || {
+            let items: Vec<_> = (at.n..at.n + 300).map_while(|n| self.state.items.get(n).cloned()).collect();
+            Start::list(items, 0)
+        };
+        let is_menu = matches!(how, Touched::Menu(_));
+        let options = Options {
+            from_here: (is_menu && !rows && item.is_folder != Some(true)).then(from_here),
+            select: !rows && !self.state.actions.is_empty(),
+            ..Default::default()
+        };
+        let library = self.library.clone();
+        let select: super::item_menu::Select = Rc::new(move |_, _| library.select(at.n));
+        let around = Around { click, context: self.state.context.clone(), options, select: Some(select) };
+        if let Some(said) = dealt(&self.session, &item, how, around) {
+            cx.emit(said);
+        }
+    }
+}
+
+impl Shelves for LibraryPage {
+    fn shelf(&self, n: usize) -> Option<&Shelf> {
+        self.shelves.get(n)
+    }
+    fn client(&self) -> &Client {
+        &self.session.client
+    }
+    fn all_of(&mut self, n: usize, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(route) = self.shelves.get(n).and_then(|shelf| shelf.link.clone()) {
+            cx.emit(Said::Open(Box::new(route)));
+        }
+    }
+}
+
+impl Render for LibraryPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        Gallery::redrawn(cx);
+        let p = cx.m3();
+        let body = self.body(p, window, cx);
+        v_flex()
+            .relative()
+            .flex_1()
+            .size_full()
+            .min_h_0()
+            .key_context("Library")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::back))
+            .on_key_down(cx.listener(Self::key))
+            .child(self.head(p, window, cx))
+            .children(self.tabs(p, cx))
+            .child(body)
+            .children(self.selection(p, cx))
+            .children(self.typed(p))
+    }
+}

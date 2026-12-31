@@ -16,7 +16,6 @@ use essefin_engine::jellyfin::rows::CardAction;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::rules::play::duration;
-use essefin_engine::rules::problem::LoadProblem;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -25,17 +24,17 @@ use gpui_kit::*;
 
 use crate::look::icons::icon_for;
 use crate::look::cards::{BETWEEN, Cards, RIM, Spot, Touched, progress_bar};
+use crate::look::lists::problem;
 use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::shelves::{self, Shelf, Shelves, picture_width, row_title};
 use crate::look::widgets::{empty_state, headline, scroll_page};
-use crate::pages::{Around, Said, dealt, load_problem_text};
+use crate::pages::{Around, Said, dealt};
+use crate::shell;
 use crate::words::{TEXTS, tr, tr_with};
 
 /// No wider than sympHH's.
 const WIDEST: f32 = 1320.;
-/// What is beside that column: the rail, the panel's margin, the page's own.
-const BESIDE: f32 = 88. + 12. + 64.;
 const BANNER: f32 = 252.;
 /// The poster on it, as high as the banner's padding leaves.
 const POSTER: Size<f32> = Size { width: 125., height: 188. };
@@ -107,9 +106,9 @@ fn tiles_in_a_row(room: f32) -> (usize, f32) {
     (many as usize, ((room + BETWEEN) / many - BETWEEN).floor())
 }
 
-/// How wide the column of the page is in a window this wide.
-fn column(window: f32) -> f32 {
-    (window - BESIDE).clamp(0., WIDEST)
+/// How wide the column of the page is, with this much room for the page.
+fn column(room: f32) -> f32 {
+    (room - 64.).clamp(0., WIDEST)
 }
 
 impl HomePage {
@@ -354,36 +353,6 @@ impl HomePage {
         }
         v_flex().id(shelf.id.clone()).w_full().min_w_0().gap_3().child(row_title(shelf.title.clone())).child(rows).into_any_element()
     }
-
-    /// What did not come, and the way to ask again.
-    fn problem(&self, problem: LoadProblem, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let again = Button::new("again")
-            .rounded(ButtonRounded::Size(px(20.)))
-            .label(tr("Retry"))
-            .loading(self.state.loading)
-            .on_click(cx.listener(|this, _, _, _| this.home.refresh()));
-        let said = load_problem_text(problem);
-        let icon = if problem == LoadProblem::NoAnswer { Lucide::WifiOff } else { Lucide::ServerOff };
-        if self.rows.is_empty() && self.banner.is_none() {
-            return v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .child(empty_state(icon, &tr("LoadErrorTitle"), &said, p).flex_none())
-                .child(again.primary())
-                .into_any_element();
-        }
-        h_flex()
-            .px_5()
-            .py_3()
-            .gap_4()
-            .rounded(px(16.))
-            .bg(p.surface_container)
-            .child(Icon::new(icon).small().text_color(p.on_surface_variant))
-            .child(div().flex_1().text_sm().child(said))
-            .child(again.outline())
-            .into_any_element()
-    }
 }
 
 /// A click that opens this.
@@ -443,7 +412,9 @@ impl Render for HomePage {
         Gallery::redrawn(cx);
         let p = cx.m3();
         let bare = self.rows.is_empty() && self.banner.is_none();
-        let problem = self.state.problem.filter(|_| !(bare && self.state.loading)).map(|problem| self.problem(problem, p, cx));
+        let problem = self.state.problem.filter(|_| !(bare && self.state.loading)).map(|what| {
+            problem(what, bare, self.state.loading, p, cx.listener(|this, _, _, _| this.home.refresh()))
+        });
         let page = scroll_page("home", &self.scroll);
         if bare && let Some(problem) = problem {
             return page.child(problem);
@@ -458,7 +429,7 @@ impl Render for HomePage {
             }
             None => None,
         };
-        let room = column(f32::from(window.viewport_size().width));
+        let room = column(shell::room(window));
         let rows: Vec<_> = (0..self.rows.len()).map(|n| if self.rows[n].tiles { Some(self.tiles(n, room, p, cx)) } else { shelves::shelf(self, n, cx) }).collect();
         let head = v_flex()
             .gap_1()

@@ -75,6 +75,12 @@ impl Gallery {
         .detach();
     }
 
+    /// This view is not in the window now, but may come back: its pictures may go.
+    pub fn left(part: EntityId, cx: &mut App) {
+        cx.global_mut::<Self>().ledger.closed(&part);
+        Self::tidy(cx);
+    }
+
     fn ask(source: &Source, part: EntityId, cx: &mut App) -> Option<(Arc<RenderImage>, Instant)> {
         let key = Key::Url(source.url.clone(), source.width);
         let this = cx.global_mut::<Self>();

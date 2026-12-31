@@ -221,7 +221,12 @@ impl Card<'_> {
                                         .hover(|s| s.opacity(0.9))
                                         .tooltip(says(tr("Play")))
                                         .child(Icon::new(Lucide::Play).with_size(px(22.)).text_color(p.on_primary))
-                                        .on_click(touch(Touched::Play))
+                                        // (With Ctrl it is the card that is meant, to select it.)
+                                        .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
+                                            cx.stop_propagation();
+                                            let keys = click.modifiers();
+                                            this.touched(at, if keys.secondary(cx) { Touched::Open(keys) } else { Touched::Play }, window, cx);
+                                        }))
                                         .test_support();
                                     d.child(div().absolute().inset_0().flex().items_center().justify_center().child(play))
                                 })

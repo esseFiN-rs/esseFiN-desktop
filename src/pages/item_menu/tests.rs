@@ -29,6 +29,19 @@ fn open(t: &mut Trial<Shell>) {
     t.until("the menu", |cx| offers(cx, "Play from beginning"));
 }
 
+/// The menu does not wait long for the server, so a busy machine may show it without this.
+fn open_with(t: &mut Trial<Shell>, what: &str) {
+    for _ in 0..20 {
+        open(t);
+        if offers(t.cx, what) {
+            return;
+        }
+        t.cx.simulate_keystrokes("escape");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("never offered: {what}");
+}
+
 fn there(cx: &mut gpui_kit::VisualTestContext, what: &'static str) -> bool {
     cx.update(|window, _| window.try_find(what).is_some())
 }
@@ -77,7 +90,8 @@ fn a_key_opens_the_menu(cx: &mut TestAppContext) {
     let t = home(&fake, cx);
     for _ in 0..40 {
         t.cx.simulate_keystrokes("tab shift-f10");
-        std::thread::sleep(Duration::from_millis(20));
+        // (As long as a menu may take: a late one must not come over the next.)
+        std::thread::sleep(Duration::from_millis(170));
         t.cx.run_until_parked();
         if offers(t.cx, "Play from beginning") {
             return;
@@ -114,13 +128,13 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
     fake.rule(Rule { path: format!("/Items/{id}"), answer: Answer::Json(whole), ..Default::default() });
     let mut t = home(&fake, cx);
     let asks = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, cx| window.has_active_dialog(cx));
-    open(&mut t);
+    open_with(&mut t, "Delete media");
     t.cx.update(|window, cx| trial::choose(window, "Delete media", cx));
     t.until("the question", asks);
     t.cx.simulate_keystrokes("escape");
     t.until("no question", |cx| !asks(cx));
     assert_eq!(sent(&fake, "DELETE", "/Items/"), 0);
-    open(&mut t);
+    open_with(&mut t, "Delete media");
     t.cx.update(|window, cx| trial::choose(window, "Delete media", cx));
     t.until("the question once more", asks);
     t.cx.executor().advance_clock(Duration::from_secs(1));
