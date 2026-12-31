@@ -53,6 +53,9 @@ pub struct Osd {
     pub skip_back: u32,
     pub skip_forward: u32,
     pub has: Has,
+    /// Something stands before or after it in the queue.
+    pub previous: bool,
+    pub next: bool,
     pub subtitles_on: bool,
     pub tracks: Tracks,
     /// The subtitles are being moved by hand.

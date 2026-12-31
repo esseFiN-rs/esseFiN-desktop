@@ -90,6 +90,8 @@ pub fn osd(state: &PlayerState, position: &Position, here: &Here) -> Osd {
             mini: here.mini,
             reset: p.can_reset,
         },
+        previous: state.queue.previous,
+        next: state.queue.next,
         subtitles_on: state.tracks.subtitles_on(),
         tracks: tracks(state),
         shift: state.delay.open.then(|| Shift { secs: state.delay.secs, text: state.delay.text.clone().into(), limit: state.delay.limit }),
@@ -280,6 +282,7 @@ mod tests {
         let more = PlayerState { tracks: Arc::new(tracks), queue: Queue { next: true, ..Default::default() }, ..plays() };
         let o = osd(&more, &at(), &Here { mini: false, ..here() });
         assert_eq!((o.has, o.subtitles_on), (Has { tracks: true, subtitles: true, queue: true, mini: false, ..none }, true));
+        assert_eq!((o.previous, o.next), (false, true));
     }
 
     fn ids(lines: &[Line]) -> Vec<&str> {

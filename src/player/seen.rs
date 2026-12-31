@@ -31,6 +31,8 @@ pub fn osd() -> Osd {
         skip_back: 10,
         skip_forward: 30,
         has: ALL,
+        previous: true,
+        next: true,
         ..Default::default()
     }
 }

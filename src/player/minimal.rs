@@ -289,8 +289,8 @@ impl Controls {
             Some(Button::new("play", play, named(tr(play_name), "K"), ask(Ask::PlayPause), tip)),
             fits.skip.then(|| skip("back", Side::Back, osd.skip_back, "replay", "Rewind", "J")),
             fits.skip.then(|| skip("forward", Side::Forward, osd.skip_forward, "fast_forward", "FastForward", "L")),
-            fits.queue.then(|| Button::new("previous", "skip_previous", named(tr("Previous"), "Shift+P"), ask(Ask::Previous), tip)),
-            fits.queue.then(|| Button::new("next", "skip_next", named(tr("Next"), "N"), ask(Ask::Next), tip)),
+            fits.queue.then(|| Button { usable: osd.previous, ..Button::new("previous", "skip_previous", named(tr("Previous"), "Shift+P"), ask(Ask::Previous), tip) }),
+            fits.queue.then(|| Button { usable: osd.next, ..Button::new("next", "skip_next", named(tr("Next"), "N"), ask(Ask::Next), tip) }),
         ]
     }
 

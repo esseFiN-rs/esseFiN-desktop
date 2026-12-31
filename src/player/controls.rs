@@ -401,6 +401,7 @@ mod tests {
 
     use super::super::osd::{Ask, Osd, Side};
     use super::super::seen::{Seen, open, osd};
+    use super::super::style::Style;
 
     const ROW: [&str; 14] = [
         "play", "back", "forward", "previous", "next", "volume", "time", "chapter", "tracks", "subtitles", "reset", "settings", "mini", "fullscreen",
@@ -510,6 +511,25 @@ mod tests {
         });
         assert_eq!(s.asked(), []);
         assert_eq!(s.t.page.read_with(s.t.cx, |c, _| c.time().0).as_ref(), "12:05");
+    }
+
+    #[gpui_kit::test]
+    fn at_an_end_of_the_queue_one_button_leads_nowhere(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 1280., 720.);
+        let both = |s: &mut Seen| {
+            s.press("previous");
+            s.press("next");
+            s.asked().into_iter().filter(|a| matches!(a, Ask::Previous | Ask::Next)).collect::<Vec<_>>()
+        };
+        for style in [None, Some(Style::material(&crate::look::material::on_video(0xb3261e, essefin_engine::settings::ColorStyle::Faithful)))] {
+            if let Some(style) = style {
+                s.tell(|c, cx| c.dress(style, cx));
+            }
+            for (previous, next, asks) in [(true, true, vec![Ask::Previous, Ask::Next]), (false, true, vec![Ask::Next]), (true, false, vec![Ask::Previous])] {
+                s.show(Osd { previous, next, ..osd() });
+                assert_eq!(both(&mut s), asks);
+            }
+        }
     }
 
     #[gpui_kit::test]
