@@ -96,10 +96,16 @@ pub fn row_title(title: SharedString) -> Div {
     div().font_family(DISPLAY_FONT).text_lg().font_weight(FontWeight::MEDIUM).child(title)
 }
 
+/// How far a row has been scrolled, and how far it can be, as it was drawn last.
+fn place_of(scroll: &VirtualListScrollHandle) -> (Pixels, Pixels) {
+    (-scroll.offset().x, scroll.max_offset().x)
+}
+
 /// Row `n` of the page.
 pub fn shelf<T: Shelves>(page: &T, n: usize, cx: &mut Context<T>) -> Option<AnyElement> {
     let shelf = page.shelf(n)?;
-    let (at, far) = (-shelf.scroll.offset().x, shelf.scroll.max_offset().x);
+    let (at, far) = place_of(&shelf.scroll);
+    let (scroll, this) = (shelf.scroll.clone(), cx.entity_id());
     let arrow = |id: &'static str, icon: Lucide, tip: &str, on: bool, cx: &mut Context<T>| {
         Button::new((id, n))
             .ghost()
@@ -147,7 +153,17 @@ pub fn shelf<T: Shelves>(page: &T, n: usize, cx: &mut Context<T>) -> Option<AnyE
             )
             .child(
                 // The first picture lines up with the title.
-                div().h(shelf.sizes.first().map_or(px(0.), |s| s.height)).ml(px(-RIM)).child(
+                div()
+                    .h(shelf.sizes.first().map_or(px(0.), |s| s.height))
+                    .ml(px(-RIM))
+                    // How far the row goes is known from here on. The arrows were drawn before that.
+                    .on_children_prepainted(move |_, _, cx| {
+                        let arrows = |(at, far): (Pixels, Pixels)| (far > px(0.), at <= px(0.), at >= far);
+                        if arrows(place_of(&scroll)) != arrows((at, far)) {
+                            cx.defer(move |cx| cx.notify(this));
+                        }
+                    })
+                    .child(
                     h_virtual_list(cx.entity(), SharedString::from(format!("cards-{id}")), shelf.sizes.clone(), move |this, range: Range<usize>, _, cx| {
                         let p = cx.m3();
                         let Some(shelf) = this.shelf(n) else { return Vec::new() };

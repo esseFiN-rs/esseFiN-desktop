@@ -321,7 +321,7 @@ impl ItemMenus {
                     .gap_1()
                     .p_4()
                     .rounded(px(16.))
-                    .bg(if block.is_version { p.secondary_container } else { p.surface_container_low })
+                    .bg(if block.is_version { p.surface_container_high } else { p.surface_container_low })
                     .child(h_flex().gap_2().child(title).child(copy))
                     .children(block.lines.iter().map(line))
             };

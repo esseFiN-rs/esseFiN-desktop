@@ -50,7 +50,7 @@ fn shows(cx: &mut VisualTestContext, n: usize) -> bool {
     cx.update(|window, _| window.try_find(("card", n)).is_some_and(|card| card.visible()))
 }
 
-fn there(cx: &mut VisualTestContext, what: &'static str) -> bool {
+fn there(cx: &mut VisualTestContext, what: impl Into<gpui_kit::ElementId>) -> bool {
     cx.update(|window, _| window.try_find(what).is_some())
 }
 
@@ -325,6 +325,23 @@ fn suggestions_are_rows_of_cards(cx: &mut TestAppContext) {
     let heard = said(&page, t.cx);
     click_words(t.cx, (first, 0usize));
     t.until("the route", |_| heard.borrow().iter().any(|s| s.contains("details")));
+}
+
+/// The arrows depend on how wide the row turned out, which is only known once it stands there.
+#[gpui_kit::test]
+fn a_row_that_became_too_long_has_arrows(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = open(&fake, library(LibraryKind::Movies, 1, 1), cx);
+    let page = t.page.clone();
+    t.cx.simulate_resize(size(px(4000.), px(800.)));
+    t.until("the rows", |cx| page.read_with(cx, |page, _| !page.shelves.shelves.is_empty()));
+    t.until("room for all", |cx| !there(cx, ("on", 0usize)));
+    t.cx.simulate_resize(size(px(960.), px(600.)));
+    t.cx.run_until_parked();
+    assert!(there(t.cx, ("on", 0usize)));
+    t.cx.simulate_resize(size(px(4000.), px(800.)));
+    t.cx.run_until_parked();
+    assert!(!there(t.cx, ("on", 0usize)));
 }
 
 // --------------------------------------------------------------- selecting
