@@ -19,7 +19,7 @@ use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::settings::storage::Storage;
 use fake_server::film::Film;
 use fake_server::{Answer, Fake, Rule, SERVER_ID, TOKEN, USER_ID};
-use gpui_kit::{AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window, px, size};
+use gpui_kit::{App, AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window, px, size};
 
 use crate::look::material;
 use crate::look::pictures::Gallery;
@@ -263,4 +263,19 @@ impl<V> Trial<'_, V> {
             std::thread::sleep(PAUSE);
         }
     }
+}
+
+/// Which line of the open menu is called so.
+pub fn line(window: &mut Window, name: &str) -> Option<usize> {
+    use gpui_kit::test::TestWindowExt as _;
+    window.try_find("popup-menu")?;
+    let menu = window.within("popup-menu");
+    (0..80usize).find(|n| menu.try_find(*n).is_some_and(|line| line.label() == Some(name)))
+}
+
+/// Clicks on that line.
+pub fn choose(window: &mut Window, name: &str, cx: &mut App) {
+    use gpui_kit::test::TestWindowExt as _;
+    let line = line(window, name).unwrap_or_else(|| panic!("no line \"{name}\""));
+    window.within("popup-menu").click(line, cx);
 }

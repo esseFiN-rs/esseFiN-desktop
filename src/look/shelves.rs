@@ -1,0 +1,172 @@
+//! A titled row of cards that scrolls sideways, with arrows and the way to all of them.
+
+use std::ops::Range;
+use std::rc::Rc;
+
+use essefin_engine::api::Client;
+use essefin_engine::jellyfin::cards::CardModel;
+use essefin_engine::jellyfin::route::Route;
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::{Disableable as _, Icon, VirtualListScrollHandle, h_flex, h_virtual_list, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::cards::{BETWEEN, Card, Cards, Pick, RIM, Spot, lines_of, size_of};
+use super::material::{DISPLAY_FONT, Material as _};
+use crate::words::tr;
+
+pub struct Shelf {
+    /// The same after a refresh: the row keeps its place then.
+    pub id: SharedString,
+    pub title: SharedString,
+    pub link: Option<Route>,
+    pub cards: Vec<CardModel>,
+    pub picture: Size<f32>,
+    pub sizes: Rc<Vec<Size<Pixels>>>,
+    pub scroll: VirtualListScrollHandle,
+}
+
+/// A page with such rows.
+pub trait Shelves: Cards + Render {
+    fn shelf(&self, n: usize) -> Option<&Shelf>;
+    fn client(&self) -> &Client;
+    /// "See all" of this row.
+    fn all_of(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>);
+}
+
+/// The width of a card's picture in a row.
+pub fn picture_width(aspect: f32) -> f32 {
+    match aspect {
+        a if a > 1.2 => 240.,
+        a if a > 0.8 => 168.,
+        _ => 152.,
+    }
+}
+
+impl Shelf {
+    /// `old`: the rows that were here before. One with the same id is still scrolled as far.
+    pub fn new(id: impl Into<SharedString>, title: SharedString, link: Option<Route>, cards: Vec<CardModel>, old: &[Shelf]) -> Self {
+        let id = id.into();
+        let aspect = cards.first().map_or(1., |c| c.aspect);
+        let width = picture_width(aspect);
+        let picture = size(width, (width / aspect).round());
+        let card = size_of(picture, lines_of(&cards));
+        let scroll = old.iter().find(|o| o.id == id).map_or_else(VirtualListScrollHandle::new, |o| o.scroll.clone());
+        Self { id, title, link, sizes: Rc::new(vec![size(px(card.width), px(card.height)); cards.len()]), cards, picture, scroll }
+    }
+}
+
+/// Where a row stands after a click on one of its arrows: as many whole cards on as are in view.
+/// All in pixels; `at` is how far it has been scrolled.
+fn turned(at: f32, view: f32, card: f32, count: usize, on: bool) -> f32 {
+    let page = (view / card).floor().max(1.) * card;
+    if on {
+        let far = (count as f32 * card - BETWEEN - view).max(0.);
+        ((at / card).floor() * card + page).min(far)
+    } else {
+        ((at / card).ceil() * card - page).max(0.)
+    }
+}
+
+pub fn row_title(title: SharedString) -> Div {
+    div().font_family(DISPLAY_FONT).text_lg().font_weight(FontWeight::MEDIUM).child(title)
+}
+
+/// Row `n` of the page.
+pub fn shelf<T: Shelves>(page: &T, n: usize, cx: &mut Context<T>) -> Option<AnyElement> {
+    let shelf = page.shelf(n)?;
+    let (at, far) = (-shelf.scroll.offset().x, shelf.scroll.max_offset().x);
+    let arrow = |id: &'static str, icon: Lucide, tip: &str, on: bool, cx: &mut Context<T>| {
+        Button::new((id, n))
+            .ghost()
+            .rounded(ButtonRounded::Size(px(20.)))
+            .icon(Icon::new(icon))
+            .tooltip(tr(tip))
+            .disabled(if on { at >= far } else { at <= px(0.) })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let Some(shelf) = this.shelf(n) else { return };
+                let (now, view) = (shelf.scroll.offset(), shelf.scroll.bounds().size.width);
+                let Some(card) = shelf.sizes.first().map(|s| f32::from(s.width) + BETWEEN) else { return };
+                let to = turned(-f32::from(now.x), f32::from(view), card, shelf.cards.len(), on);
+                shelf.scroll.set_offset(point(px(-to), now.y));
+                cx.notify();
+            }))
+    };
+    let link = shelf.link.is_some().then(|| {
+        Button::new(("see-all", n))
+            .ghost()
+            .rounded(ButtonRounded::Size(px(20.)))
+            .label(tr("SeeAll"))
+            .on_click(cx.listener(move |this, _, window, cx| this.all_of(n, window, cx)))
+    });
+    let arrows = (far > px(0.)).then(|| {
+        h_flex()
+            .gap_1()
+            .child(arrow("back", Lucide::ChevronLeft, "Previous", false, cx))
+            .child(arrow("on", Lucide::ChevronRight, "Next", true, cx))
+    });
+    let id = shelf.id.clone();
+    Some(
+        v_flex()
+            .id(id.clone())
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .child(
+                h_flex()
+                    .h(px(36.))
+                    .justify_between()
+                    .items_center()
+                    .child(row_title(shelf.title.clone()).truncate())
+                    // The arrows of all rows stand in one line, whether there is more to see or not.
+                    .child(h_flex().flex_none().gap_1().children(link).children(arrows)),
+            )
+            .child(
+                // The first picture lines up with the title.
+                div().h(shelf.sizes.first().map_or(px(0.), |s| s.height)).ml(px(-RIM)).child(
+                    h_virtual_list(cx.entity(), SharedString::from(format!("cards-{id}")), shelf.sizes.clone(), move |this, range: Range<usize>, _, cx| {
+                        let p = cx.m3();
+                        let Some(shelf) = this.shelf(n) else { return Vec::new() };
+                        let card = |at: usize| {
+                            let model = shelf.cards.get(at)?;
+                            let id = ElementId::from((shelf.id.clone(), at));
+                            let card = Card { id, at: Spot { row: n, n: at }, model, picture: shelf.picture, pick: Pick::Never, client: this.client() };
+                            Some(card.draw(p, cx).into_any_element())
+                        };
+                        range.filter_map(card).collect()
+                    })
+                    .gap(px(BETWEEN))
+                    .track_scroll(&shelf.scroll),
+                ),
+            )
+            .into_any_element(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::turned;
+
+    /// Ten cards of 100 px in a view of 350: three whole ones.
+    #[test]
+    fn an_arrow_turns_by_the_whole_cards_in_view() {
+        assert_eq!(turned(0., 350., 100., 10, true), 300.);
+        assert_eq!(turned(300., 350., 100., 10, false), 0.);
+        // Scrolled by hand to the middle of a card: it is whole afterwards.
+        assert_eq!(turned(150., 350., 100., 10, true), 400.);
+        assert_eq!(turned(450., 350., 100., 10, false), 200.);
+    }
+
+    #[test]
+    fn an_arrow_stops_at_the_ends() {
+        // The last card ends where the view ends: there is no gap after it.
+        assert_eq!(turned(600., 350., 100., 10, true), 650. - super::BETWEEN);
+        assert_eq!(turned(100., 350., 100., 10, false), 0.);
+        assert_eq!(turned(0., 350., 100., 2, true), 0.);
+        // Not even one card fits.
+        assert_eq!(turned(0., 60., 100., 10, true), 100.);
+    }
+}

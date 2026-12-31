@@ -28,7 +28,9 @@ use crate::look::material::{self, DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
 use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header};
-use crate::pages::home::{HomePage, Said};
+use crate::pages::Said;
+use crate::pages::home::HomePage;
+use crate::pages::item_menu::{ItemMenus, Note};
 use crate::pages::servers::{List, Servers};
 use crate::pages::mpv::MpvPage;
 use crate::pages::settings::SettingsPage;
@@ -131,6 +133,8 @@ pub struct Shell {
     /// What the player of a session needs, and that player while somebody is signed in.
     desk: PlayerDesk,
     player: Option<Entity<PlayerPage>>,
+    /// The menus of all items, and what comes of them.
+    menus: Option<Entity<ItemMenus>>,
     /// The user's own settings of that player's mpv.
     mpv: Option<Entity<MpvPage>>,
     /// The sheet of all keys, and what had the keys before.
@@ -209,6 +213,7 @@ impl Shell {
             settings_page,
             desk,
             player: None,
+            menus: None,
             mpv: None,
             shortcuts: None,
             debug: None,
@@ -357,17 +362,15 @@ impl Shell {
                     cx.notify();
                 })
                 .detach();
-                (self.player, self.mpv) = (Some(player), Some(mpv));
+                let menus = cx.new(|cx| ItemMenus::new(session.clone(), engine, window, cx));
+                cx.subscribe_in(&menus, window, |this, _, said: &Said, window, cx| this.said(said, window, cx)).detach();
+                cx.subscribe_in(&menus, window, |this, _, Note(note): &Note, window, cx| note.take().into_iter().for_each(|note| this.note(note, window, cx))).detach();
+                (self.player, self.mpv, self.menus) = (Some(player), Some(mpv), Some(menus));
                 self._saving = Self::follow_saving(&session, window, cx);
                 let home = cx.new(|cx| HomePage::new(session.clone(), window, cx));
                 // The rail has the libraries that home finds.
                 cx.observe(&home, |_, _, cx| cx.notify()).detach();
-                cx.subscribe_in(&home, window, |this, _, said: &Said, window, cx| match said {
-                    Said::Open(route) => this.open(route.as_ref().clone(), window, cx),
-                    Said::Play(start) => this.play(start.as_ref().clone(), window, cx),
-                    Said::Colour(colour) => this.colour(*colour, window, cx),
-                })
-                .detach();
+                cx.subscribe_in(&home, window, |this, _, said: &Said, window, cx| this.said(said, window, cx)).detach();
                 Stage::SignedIn(session, home)
             }
         };
@@ -385,7 +388,7 @@ impl Shell {
 
     /// Whoever was signed in is not any more.
     fn no_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.mpv = None;
+        (self.mpv, self.menus) = (None, None);
         self._saving = Task::ready(());
         self.settings_page.update(cx, |page, cx| page.follow(None, window, cx));
         if let Some(player) = self.player.take() {
@@ -433,6 +436,25 @@ impl Shell {
     fn play(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(player) = &self.player {
             player.update(cx, |player, cx| player.play(start, window, cx));
+        }
+    }
+
+    /// What a page or the menu of an item asks for.
+    fn said(&mut self, said: &Said, window: &mut Window, cx: &mut Context<Self>) {
+        match said {
+            Said::Open(route) => self.open(route.as_ref().clone(), window, cx),
+            Said::Play(start) => self.play(start.as_ref().clone(), window, cx),
+            Said::Mix(id) => {
+                if let Some(player) = &self.player {
+                    player.read(cx).engine().play_mix(id.clone());
+                }
+            }
+            Said::Menu(asked) => {
+                if let Some(menus) = &self.menus {
+                    menus.update(cx, |menus, cx| menus.ask(asked.as_ref().clone(), window, cx));
+                }
+            }
+            Said::Colour(colour) => self.colour(*colour, window, cx),
         }
     }
 
@@ -855,6 +877,7 @@ impl Shell {
                         .child(corner_cover(true, PANEL_CORNER, p.surface_container)),
                 ),
             )
+            .children(self.menus.clone())
             .into_any_element()
     }
 }

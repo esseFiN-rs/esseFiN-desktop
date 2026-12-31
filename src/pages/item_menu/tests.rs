@@ -1,0 +1,156 @@
+use core::prelude::v1::test;
+use std::time::Duration;
+
+use fake_server::{Answer, Fake, Rule};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};
+
+use crate::shell::Shell;
+use crate::trial::{self, Trial};
+
+const RESUME: &str = "resume";
+
+/// Home, with one film that was begun.
+fn home<'a>(fake: &Fake, cx: &'a mut TestAppContext) -> Trial<'a, Shell> {
+    trial::begun(fake, trial::film(fake, 1, 60), 10);
+    let (storage, tokens) = trial::again(fake);
+    let mut t = trial::open(storage, tokens, cx);
+    t.until("the film", |cx| cx.update(|window, _| window.try_find((RESUME, 0usize)).is_some()));
+    t
+}
+
+/// The right button on the first card of "Continue watching".
+fn open(t: &mut Trial<Shell>) {
+    let at = t.cx.update(|window, _| window.find((RESUME, 0usize)).bounds().center());
+    t.cx.simulate_mouse_move(at, None, Modifiers::default());
+    t.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    t.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    t.until("the menu", |cx| offers(cx, "Play from beginning"));
+}
+
+fn there(cx: &mut gpui_kit::VisualTestContext, what: &'static str) -> bool {
+    cx.update(|window, _| window.try_find(what).is_some())
+}
+
+/// The open menu has this line.
+fn offers(cx: &mut gpui_kit::VisualTestContext, what: &str) -> bool {
+    cx.update(|window, _| trial::line(window, what).is_some())
+}
+
+fn sent(fake: &Fake, method: &str, path: &str) -> usize {
+    fake.seen().iter().filter(|r| r.method == method && r.path.starts_with(path)).count()
+}
+
+#[gpui_kit::test]
+fn a_card_has_a_menu_that_marks(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = home(&fake, cx);
+    open(&mut t);
+    // What comes with a later stage is not offered.
+    assert!(!offers(t.cx, "Add to playlist") && !offers(t.cx, "Edit metadata"));
+    t.cx.update(|window, cx| trial::choose(window, "Mark played", cx));
+    t.until("the mark", |_| sent(&fake, "POST", "/UserPlayedItems/") == 1);
+    t.until("no menu", |cx| !offers(cx, "Play from beginning"));
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_menu_and_not_the_page(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = home(&fake, cx);
+    t.cx.update(|window, cx| window.click("settings", cx));
+    t.cx.simulate_keystrokes("escape");
+    t.until("home again", |cx| there(cx, "banner-play"));
+    open(&mut t);
+    t.cx.simulate_keystrokes("escape");
+    t.until("no menu", |cx| !offers(cx, "Play from beginning"));
+    assert!(there(t.cx, "banner-play"));
+    // The keys are the page's again.
+    t.cx.simulate_keystrokes("f1");
+    t.until("the sheet of keys", |cx| there(cx, "shortcut-0"));
+}
+
+/// KUR-025: also with the keyboard, on the card that has the focus.
+#[gpui_kit::test]
+fn a_key_opens_the_menu(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let t = home(&fake, cx);
+    for _ in 0..40 {
+        t.cx.simulate_keystrokes("tab shift-f10");
+        std::thread::sleep(Duration::from_millis(20));
+        t.cx.run_until_parked();
+        if offers(t.cx, "Play from beginning") {
+            return;
+        }
+        t.cx.simulate_keystrokes("escape");
+    }
+    panic!("no card got the focus");
+}
+
+/// KUR-028: what was taken out of the row can be put back for six seconds.
+#[gpui_kit::test]
+fn removing_from_continue_watching_can_be_undone(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let id = trial::film(&fake, 1, 60).id.unwrap();
+    fake.rule(Rule { path: format!("/UserItems/{id}/UserData"), answer: Answer::Json(serde_json::json!({})), ..Default::default() });
+    let mut t = home(&fake, cx);
+    open(&mut t);
+    t.cx.update(|window, cx| trial::choose(window, "Remove from continue watching", cx));
+    t.until("the note", |cx| there(cx, "undo-mark"));
+    let before = sent(&fake, "POST", "/UserItems/");
+    t.cx.executor().advance_clock(Duration::from_secs(1));
+    t.cx.update(|window, cx| window.click("undo-mark", cx));
+    t.until("the position back", |_| sent(&fake, "POST", "/UserItems/") > before);
+}
+
+#[gpui_kit::test]
+fn deleting_asks_first(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let film = trial::film(&fake, 1, 60);
+    let id = film.id.clone().unwrap();
+    let mut whole = serde_json::to_value(&film).unwrap();
+    whole["CanDelete"] = true.into();
+    whole["UserData"] = serde_json::json!({ "PlaybackPositionTicks": 100_000_000 });
+    fake.rule(Rule { path: format!("/Items/{id}"), answer: Answer::Json(whole), ..Default::default() });
+    let mut t = home(&fake, cx);
+    let asks = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, cx| window.has_active_dialog(cx));
+    open(&mut t);
+    t.cx.update(|window, cx| trial::choose(window, "Delete media", cx));
+    t.until("the question", asks);
+    t.cx.simulate_keystrokes("escape");
+    t.until("no question", |cx| !asks(cx));
+    assert_eq!(sent(&fake, "DELETE", "/Items/"), 0);
+    open(&mut t);
+    t.cx.update(|window, cx| trial::choose(window, "Delete media", cx));
+    t.until("the question once more", asks);
+    t.cx.executor().advance_clock(Duration::from_secs(1));
+    t.cx.update(|window, cx| window.click("ok", cx));
+    t.until("the end of the film", |_| sent(&fake, "DELETE", "/Items/") == 1);
+}
+
+/// The buttons on the picture are there while the pointer is.
+#[gpui_kit::test]
+fn a_card_has_buttons_under_the_pointer(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = home(&fake, cx);
+    let at = t.cx.update(|window, _| window.find((RESUME, 0usize)).bounds().center());
+    t.cx.simulate_mouse_move(at, None, Modifiers::default());
+    t.cx.run_until_parked();
+    t.cx.update(|window, cx| window.within((RESUME, 0usize)).click("mark-favorite", cx));
+    t.until("the favourite", |_| sent(&fake, "POST", "/UserFavoriteItems/") == 1);
+    // It opened nothing.
+    assert!(there(t.cx, "banner-play"));
+    t.cx.update(|window, cx| window.within((RESUME, 0usize)).click("play-card", cx));
+    t.until("the player", |cx| !there(cx, "banner-play"));
+}
+
+/// Without the pointer on it a card is only its picture, and a click opens it.
+#[gpui_kit::test]
+fn the_buttons_take_no_clicks_while_nobody_sees_them(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let t = home(&fake, cx);
+    t.cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+    t.cx.run_until_parked();
+    let seen = t.cx.update(|window, _| window.within((RESUME, 0usize)).try_find("play-card").is_some_and(|b| b.visible()));
+    assert!(!seen);
+}

@@ -28,13 +28,14 @@ pub mod tests {
         let mut files = vec![own.join("src/shell.rs"), own.join("src/shortcuts.rs")];
         find(&own.join("src/pages"), &mut files);
         find(&own.join("src/player"), &mut files);
-        // (That one has names of the desktop's bus.)
-        files.retain(|file| !file.ends_with("page/outside_tests.rs"));
+        find(&own.join("src/look"), &mut files);
+        // (Tests have names of the server and of the desktop's bus, which are no texts.)
+        files.retain(|file| !file.file_name().unwrap().to_string_lossy().ends_with("tests.rs"));
         let mut asked = Vec::new();
         for file in files {
             let code = std::fs::read_to_string(file).unwrap();
-            // (It is a name, and no text.)
-            asked.extend(code.split('"').skip(1).step_by(2).filter(|s| looks_like_a_key(s) && *s != "OpenGL").map(str::to_owned));
+            // (These are names, and no texts.)
+            asked.extend(code.split('"').skip(1).step_by(2).filter(|s| looks_like_a_key(s) && !["OpenGL", "UserRound"].contains(s)).map(str::to_owned));
             asked.extend(code.split("tr(\"").skip(1).filter_map(|s| s.split_once('"')).map(|(key, _)| key.to_owned()));
         }
         assert!(asked.len() > 20, "only {asked:?}");

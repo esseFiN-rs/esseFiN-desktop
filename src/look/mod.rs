@@ -6,9 +6,11 @@
 
 pub mod assets;
 pub mod backdrop;
+pub mod cards;
 pub mod icons;
 pub mod ledger;
 pub mod material;
 pub mod pictures;
 pub mod scroll;
+pub mod shelves;
 pub mod widgets;

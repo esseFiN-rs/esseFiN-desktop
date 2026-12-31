@@ -1,17 +1,83 @@
 //! What is shown in the window's panel.
 
 pub mod home;
+pub mod item_menu;
 pub mod mpv;
 pub mod servers;
 pub mod settings;
 pub mod sign_in;
 pub mod welcome;
 
+use essefin_engine::api::models::BaseItemDto;
+use essefin_engine::jellyfin::marks::{Mark, marked};
+use essefin_engine::jellyfin::route::{Route, route_for_item};
+use essefin_engine::jellyfin::rows::{CardAction, item_action};
+use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::sign_in::Problem;
+use essefin_engine::jellyfin::start::Start;
+use essefin_engine::rules::problem::LoadProblem;
 use gpui_kit::*;
 
+use crate::look::cards::Touched;
 use crate::look::material::Palette;
 use crate::words::tr;
+use item_menu::{Asked, Select};
+
+/// What a page asks of the window around it.
+pub enum Said {
+    Open(Box<Route>),
+    Play(Box<Start>),
+    /// A mix that begins with this item.
+    Mix(String),
+    Menu(Box<Asked>),
+    /// The colour of what is at the top; none: the usual one.
+    Colour(Option<u32>),
+}
+
+/// Where a card stands, as far as it matters for what is done with it.
+pub struct Around {
+    /// What a click does.
+    pub click: CardAction,
+    /// Goes with an item when it is opened.
+    pub context: Option<String>,
+    pub options: essefin_engine::jellyfin::item_menu::Options,
+    pub select: Option<Select>,
+}
+
+/// What comes of a touch on a card. The list it stands in, from this one on, is the page's own
+/// business: none here for [`CardAction::PlayAllFromHere`].
+pub fn dealt(session: &Session, item: &BaseItemDto, how: Touched, around: Around) -> Option<Said> {
+    let play = || Said::Play(Box::new(Start::resume(item.clone())));
+    match how {
+        Touched::Open(_) => match item_action(around.click, item) {
+            CardAction::Link => Some(Said::Open(Box::new(route_for_item(item, around.context.as_deref())))),
+            CardAction::Play => Some(play()),
+            CardAction::InstantMix => item.id.clone().map(Said::Mix),
+            CardAction::PlayAllFromHere | CardAction::None => None,
+        },
+        Touched::Play => Some(play()),
+        Touched::Played => {
+            session.marks.played(item, !marked(item, Mark::Played));
+            None
+        }
+        Touched::Favourite => {
+            session.marks.favorite(item, !marked(item, Mark::Favorite));
+            None
+        }
+        Touched::Menu(at) => Some(Said::Menu(Box::new(Asked { item: item.clone(), options: around.options, at, select: around.select }))),
+        Touched::Pick => None,
+    }
+}
+
+/// Why something did not come.
+pub fn load_problem_text(problem: LoadProblem) -> SharedString {
+    tr(match problem {
+        LoadProblem::NoAnswer => "LoadErrorNoAnswer",
+        LoadProblem::Server => "LoadErrorServer",
+        LoadProblem::NotAllowed => "LoadErrorNotAllowed",
+        LoadProblem::Gone => "ItemGone",
+    })
+}
 
 /// Which text says so.
 pub fn problem_text(problem: Problem) -> SharedString {

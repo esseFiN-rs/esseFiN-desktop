@@ -1,31 +1,35 @@
 //! Home: what to go on with, then the rows of the user's home page.
 
-use std::ops::Range;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use chrono::Utc;
 use essefin_engine::api::models::{BaseItemDto, ImageType};
+use essefin_engine::api::Client;
 use essefin_engine::jellyfin::cards::{self, CardModel, CardOptions};
-use essefin_engine::jellyfin::home::sections::{Row, RowStyle, SpotlightInfo, spotlight_info};
+use essefin_engine::jellyfin::home::sections::{self, RowClick, RowStyle, SpotlightInfo, spotlight_info};
 use essefin_engine::jellyfin::home::{Home, HomeState, Spotlight};
 use essefin_engine::jellyfin::images::{CardShape, backdrop_image_url, backdrop_max_width, item_blurhash};
+use essefin_engine::jellyfin::item_menu::Options;
 use essefin_engine::jellyfin::mediainfo;
 use essefin_engine::jellyfin::route::{Route, route_for_item};
+use essefin_engine::jellyfin::rows::CardAction;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::rules::play::duration;
 use essefin_engine::rules::problem::LoadProblem;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, VirtualListScrollHandle, h_flex, h_virtual_list, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::look::icons::icon_for;
+use crate::look::cards::{BETWEEN, Cards, RIM, Spot, Touched, progress_bar};
 use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
+use crate::look::shelves::{self, Shelf, Shelves, picture_width, row_title};
 use crate::look::widgets::{empty_state, headline, scroll_page};
+use crate::pages::{Around, Said, dealt, load_problem_text};
 use crate::words::{TEXTS, tr, tr_with};
 
 /// No wider than sympHH's.
@@ -37,23 +41,13 @@ const BANNER: f32 = 252.;
 const POSTER: Size<f32> = Size { width: 125., height: 188. };
 /// The libraries, as tiles: how narrow one gets at most, how high it is.
 const TILE: Size<f32> = Size { width: 232., height: 56. };
-/// Around a card's picture, so that the hover tint shows.
-const RIM: f32 = 8.;
-const BETWEEN: f32 = 8.;
-
-pub enum Said {
-    Open(Box<Route>),
-    Play(Box<Start>),
-    /// The colour of what is at the top; none: the usual one.
-    Colour(Option<u32>),
-}
 
 pub struct HomePage {
     home: Home,
     session: Arc<Session>,
     state: HomeState,
     banner: Option<Banner>,
-    rows: Vec<Shelf>,
+    rows: Vec<Row>,
     scroll: ScrollHandle,
     _following: Task<()>,
     _colour: Task<()>,
@@ -74,19 +68,12 @@ struct Banner {
 }
 
 /// A row as it is drawn.
-struct Shelf {
+struct Row {
     /// Its place among the rows of the service.
     at: usize,
-    id: SharedString,
-    title: SharedString,
-    link: Option<Route>,
-    cards: Vec<CardModel>,
+    shelf: Shelf,
     /// As small tiles in rows, not as cards that scroll sideways.
     tiles: bool,
-    /// Width of the pictures, and how high they are.
-    picture: Size<Pixels>,
-    sizes: Rc<Vec<Size<Pixels>>>,
-    scroll: VirtualListScrollHandle,
 }
 
 impl EventEmitter<Said> for HomePage {}
@@ -113,18 +100,6 @@ fn is_duration(text: &str) -> bool {
     text.ends_with('m') && text.chars().all(|c| c.is_ascii_digit() || matches!(c, 'h' | 'm' | ' '))
 }
 
-/// Where a row stands after a click on one of its arrows: as many whole cards on as are in view.
-/// All in pixels; `at` is how far it has been scrolled.
-fn turned(at: f32, view: f32, card: f32, count: usize, on: bool) -> f32 {
-    let page = (view / card).floor().max(1.) * card;
-    if on {
-        let far = (count as f32 * card - BETWEEN - view).max(0.);
-        ((at / card).floor() * card + page).min(far)
-    } else {
-        ((at / card).ceil() * card - page).max(0.)
-    }
-}
-
 /// How many tiles go in a row of a column this wide, and how wide each is: as many as fit, each
 /// a little wider than the narrowest, so that a full row ends where the column does.
 fn tiles_in_a_row(room: f32) -> (usize, f32) {
@@ -135,15 +110,6 @@ fn tiles_in_a_row(room: f32) -> (usize, f32) {
 /// How wide the column of the page is in a window this wide.
 fn column(window: f32) -> f32 {
     (window - BESIDE).clamp(0., WIDEST)
-}
-
-/// The width of a card's picture.
-fn picture_width(aspect: f32) -> f32 {
-    match aspect {
-        a if a > 1.2 => 240.,
-        a if a > 0.8 => 168.,
-        _ => 152.,
-    }
 }
 
 impl HomePage {
@@ -187,7 +153,7 @@ impl HomePage {
                 _ = this.update(cx, |_, cx| cx.emit(Said::Colour(colour)));
             });
         }
-        let old = std::mem::take(&mut self.rows);
+        let old: Vec<Shelf> = std::mem::take(&mut self.rows).into_iter().map(|row| row.shelf).collect();
         let scale = window.scale_factor();
         self.rows = state
             .rows
@@ -195,10 +161,7 @@ impl HomePage {
             .enumerate()
             // The buttons of Live TV come with its pages.
             .filter(|(_, row)| row.style != RowStyle::LiveTvButtons && !row.items.is_empty())
-            .map(|(at, row)| {
-                let scroll = old.iter().find(|o| o.id == row.id).map_or_else(VirtualListScrollHandle::new, |o| o.scroll.clone());
-                self.shelf(at, row, scale, scroll)
-            })
+            .map(|(at, row)| self.row_of(at, row, scale, &old))
             .collect();
         self.state = state;
         cx.notify();
@@ -246,7 +209,7 @@ impl HomePage {
         }
     }
 
-    fn shelf(&self, at: usize, row: &Row, scale: f32, scroll: VirtualListScrollHandle) -> Shelf {
+    fn row_of(&self, at: usize, row: &sections::Row, scale: f32, old: &[Shelf]) -> Row {
         // The libraries are in the rail already: here they need no more than a line.
         let tiles = row.style == RowStyle::Buttons || row.id == "smalllibrarytiles";
         let (shape, _) = cards::resolve_shape(&row.items, &row.card);
@@ -255,24 +218,12 @@ impl HomePage {
         let now = Utc::now();
         let locale = TEXTS.datetime_locale();
         let (_, cards) = cards::build_all(&self.session.client, &row.items, &options, &locale, now, &|key, args| TEXTS.tr_args(key, args));
-        let aspect = cards.first().map_or(1., |c| c.aspect);
-        let picture = size(px(width), px((width / aspect).round()));
-        // The title is 20 px high, each line under it 16.
-        let lines = cards.iter().map(|c| c.lines.iter().filter(|l| !l.is_empty()).count()).max().unwrap_or(0);
-        let words = if lines == 0 { 0. } else { 8. + 20. + 16. * (lines - 1) as f32 };
-        let card = size(px(width + 2. * RIM), picture.height + px(2. * RIM + words));
         let args: Vec<&str> = row.title_args.iter().map(String::as_str).collect();
-        Shelf {
-            at,
-            id: row.id.clone().into(),
-            title: tr_with(row.title_key, &args),
-            link: row.title_link.clone(),
-            sizes: Rc::new(vec![card; cards.len()]),
-            cards,
-            tiles,
-            picture,
-            scroll,
-        }
+        Row { at, shelf: Shelf::new(row.id.clone(), tr_with(row.title_key, &args), row.title_link.clone(), cards, old), tiles }
+    }
+
+    fn item(&self, at: Spot) -> Option<&BaseItemDto> {
+        self.state.rows.get(self.rows.get(at.row)?.at)?.items.get(at.n)
     }
 
     // ------------------------------------------------------------ drawing
@@ -359,14 +310,13 @@ impl HomePage {
 
     /// The libraries: a picture and a name each, in rows.
     fn tiles(&self, n: usize, room: f32, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let shelf = &self.rows[n];
+        let Row { shelf, .. } = &self.rows[n];
         let (in_a_row, wide) = tiles_in_a_row(room);
-        let at = shelf.at;
-        let tile = |(n, card): (usize, &CardModel), cx: &mut Context<Self>| {
+        let tile = |(at, card): (usize, &CardModel), cx: &mut Context<Self>| {
             let source = card.image_url.clone().map(|url| Source { client: self.session.client.clone(), url, width: 0 });
             let name = card.lines.first().filter(|l| !l.is_empty()).unwrap_or(&card.fallback_text).clone();
             h_flex()
-                .id(("tile", n))
+                .id(("tile", at))
                 .flex_none()
                 .w(px(wide))
                 .h(px(TILE.height))
@@ -377,10 +327,8 @@ impl HomePage {
                 .bg(p.surface_container_low)
                 .cursor_pointer()
                 .hover(|s| s.bg(p.surface_container_high))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(item) = this.state.rows.get(at).and_then(|row| row.items.get(n)) {
-                        cx.emit(Said::Open(Box::new(route_for_item(item, None))));
-                    }
+                .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
+                    this.touched(Spot { row: n, n: at }, Touched::Open(click.modifiers()), window, cx);
                 }))
                 .child(
                     div()
@@ -407,152 +355,6 @@ impl HomePage {
         v_flex().id(shelf.id.clone()).w_full().min_w_0().gap_3().child(row_title(shelf.title.clone())).child(rows).into_any_element()
     }
 
-    fn row(&self, n: usize, cx: &mut Context<Self>) -> AnyElement {
-        let shelf = &self.rows[n];
-        let (at, far) = (-shelf.scroll.offset().x, shelf.scroll.max_offset().x);
-        let arrow = |id: &'static str, icon: Lucide, tip: &str, on: bool, cx: &mut Context<Self>| {
-            Button::new((id, n))
-                .ghost()
-                .rounded(ButtonRounded::Size(px(20.)))
-                .icon(Icon::new(icon))
-                .tooltip(tr(tip))
-                .disabled(if on { at >= far } else { at <= px(0.) })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let Some(shelf) = this.rows.get(n) else { return };
-                    let (now, view) = (shelf.scroll.offset(), shelf.scroll.bounds().size.width);
-                    let card = f32::from(shelf.sizes[0].width) + BETWEEN;
-                    let to = turned(-f32::from(now.x), f32::from(view), card, shelf.cards.len(), on);
-                    shelf.scroll.set_offset(point(px(-to), now.y));
-                    cx.notify();
-                }))
-        };
-        let link = shelf.link.clone().map(|route| {
-            Button::new(("see-all", n))
-                .ghost()
-                .rounded(ButtonRounded::Size(px(20.)))
-                .label(tr("SeeAll"))
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Said::Open(Box::new(route.clone())))))
-        });
-        let arrows = (far > px(0.)).then(|| {
-            h_flex()
-                .gap_1()
-                .child(arrow("back", Lucide::ChevronLeft, "Previous", false, cx))
-                .child(arrow("on", Lucide::ChevronRight, "Next", true, cx))
-        });
-        v_flex()
-            .id(shelf.id.clone())
-            .w_full()
-            .min_w_0()
-            .gap_2()
-            .child(
-                h_flex()
-                    .h(px(36.))
-                    .justify_between()
-                    .items_center()
-                    .child(row_title(shelf.title.clone()).truncate())
-                    // The arrows of all rows stand in one line, whether there is more to see or not.
-                    .child(h_flex().flex_none().gap_1().children(link).children(arrows)),
-            )
-            .child(
-                // The first picture lines up with the title.
-                div().h(shelf.sizes[0].height).ml(px(-RIM)).child(
-                    h_virtual_list(cx.entity(), SharedString::from(format!("cards-{}", shelf.id)), shelf.sizes.clone(), move |this, range: Range<usize>, _, cx| {
-                        let p = cx.m3();
-                        range.filter_map(|card| this.card(n, card, p, cx)).collect()
-                    })
-                    .gap(px(BETWEEN))
-                    .track_scroll(&shelf.scroll),
-                ),
-            )
-            .into_any_element()
-    }
-
-    fn card(&self, row: usize, n: usize, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let shelf = self.rows.get(row)?;
-        let card = shelf.cards.get(n)?;
-        let corner = px(16.);
-        let source = card.image_url.clone().map(|url| Source { client: self.session.client.clone(), url, width: 0 });
-        let mut lines = card.lines.iter().filter(|l| !l.is_empty()).cloned();
-        let title = lines.next();
-        let mark = match (card.played, card.badge.as_str()) {
-            (true, _) => Some(Icon::new(Lucide::Check).with_size(px(14.)).text_color(p.surface).into_any_element()),
-            (false, "") => None,
-            (false, count) => Some(count.to_owned().into_any_element()),
-        };
-        let nothing = source.is_none().then(|| {
-            v_flex()
-                .absolute()
-                .inset_0()
-                .p_3()
-                .gap_2()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(icon_for(&card.icon)).with_size(px(32.)).text_color(p.on_surface_variant))
-                // Its name is under it already, if it has one there.
-                .when(title.is_none(), |d| {
-                    d.child(div().w_full().text_xs().text_center().text_color(p.on_surface_variant).line_clamp(2).child(card.fallback_text.clone()))
-                })
-        });
-        let at = shelf.at;
-        Some(
-            v_flex()
-                .id((shelf.id.clone(), n))
-                .size_full()
-                .p(px(RIM))
-                .rounded(px(20.))
-                .cursor_pointer()
-                .hover(|s| s.bg(p.hover()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(item) = this.state.rows.get(at).and_then(|row| row.items.get(n)) {
-                        cx.emit(Said::Open(Box::new(route_for_item(item, None))));
-                    }
-                }))
-                .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .size_full()
-                        .w(shelf.picture.width)
-                        .h(shelf.picture.height)
-                        .rounded(corner)
-                        .bg(p.surface_container_high)
-                        .children(nothing)
-                        .child(
-                            picture(source, card.blurhash.clone())
-                                .corners(corner)
-                                .fit(if card.cover { ObjectFit::Cover } else { ObjectFit::Contain }),
-                        )
-                        .children(mark.map(|mark| {
-                            h_flex()
-                                .absolute()
-                                .top_2()
-                                .right_2()
-                                .h(px(22.))
-                                .min_w(px(22.))
-                                .px_1()
-                                .justify_center()
-                                .rounded_full()
-                                .bg(p.primary)
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.surface)
-                                .child(mark)
-                        }))
-                        .when(card.progress >= 0., |d| {
-                            d.child(div().absolute().left_2().right_2().bottom_2().child(progress_on_picture(card.progress, p)))
-                        }),
-                )
-                .child(
-                    v_flex()
-                        .pt_2()
-                        .px_1()
-                        .children(title.map(|t| div().text_sm().line_height(px(20.)).font_weight(FontWeight::MEDIUM).truncate().child(t)))
-                        .children(lines.map(|t| div().text_xs().line_height(px(16.)).text_color(p.on_surface_variant).truncate().child(t))),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// What did not come, and the way to ask again.
     fn problem(&self, problem: LoadProblem, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let again = Button::new("again")
@@ -560,7 +362,7 @@ impl HomePage {
             .label(tr("Retry"))
             .loading(self.state.loading)
             .on_click(cx.listener(|this, _, _, _| this.home.refresh()));
-        let said = problem_text(problem);
+        let said = load_problem_text(problem);
         let icon = if problem == LoadProblem::NoAnswer { Lucide::WifiOff } else { Lucide::ServerOff };
         if self.rows.is_empty() && self.banner.is_none() {
             return v_flex()
@@ -590,39 +392,6 @@ fn opens(route: &Route, cx: &mut Context<HomePage>) -> impl Fn(&ClickEvent, &mut
     move |_, _, cx| _ = this.update(cx, |_, cx| cx.emit(Said::Open(Box::new(route.clone()))))
 }
 
-fn row_title(title: SharedString) -> Div {
-    div().font_family(DISPLAY_FONT).text_lg().font_weight(FontWeight::MEDIUM).child(title)
-}
-
-fn problem_text(problem: LoadProblem) -> SharedString {
-    tr(match problem {
-        LoadProblem::NoAnswer => "LoadErrorNoAnswer",
-        LoadProblem::Server => "LoadErrorServer",
-        LoadProblem::NotAllowed => "LoadErrorNotAllowed",
-        LoadProblem::Gone => "ItemGone",
-    })
-}
-
-/// How much was watched, on something of the page's own colours.
-fn progress_bar(done: f32, p: Palette) -> Div {
-    bar(done, p.primary, p.on_surface.opacity(0.2))
-}
-
-/// The same on a picture, which may be light or dark: a light bar in a dark one.
-fn progress_on_picture(done: f32, p: Palette) -> Div {
-    let light = if p.primary.l > p.surface.l { p.primary } else { p.surface };
-    bar(done, light, black().opacity(0.55))
-}
-
-fn bar(done: f32, full: Hsla, empty: Hsla) -> Div {
-    div()
-        .w_full()
-        .h(px(4.))
-        .rounded_full()
-        .bg(empty)
-        .child(div().h_full().w(relative(done.clamp(0., 1.))).rounded_full().bg(full))
-}
-
 /// Where the banner and the first rows will be.
 fn waiting(p: Palette) -> impl Iterator<Item = Div> {
     (0..2).map(move |_| {
@@ -633,6 +402,40 @@ fn waiting(p: Palette) -> impl Iterator<Item = Div> {
                 .children((0..8).map(|_| div().flex_none().w(px(240.)).h(px(135.)).rounded(px(16.)).bg(p.surface_container_low))),
         )
     })
+}
+
+impl Cards for HomePage {
+    fn touched(&mut self, at: Spot, how: Touched, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.item(at) else { return };
+        let row = &self.state.rows[self.rows[at.row].at];
+        let around = Around {
+            click: match row.click {
+                RowClick::Link => CardAction::Link,
+                RowClick::InstantMix => CardAction::InstantMix,
+                RowClick::None => CardAction::None,
+            },
+            context: None,
+            options: Options { in_resume: row.id.starts_with("resume"), ..Default::default() },
+            select: None,
+        };
+        if let Some(said) = dealt(&self.session, item, how, around) {
+            cx.emit(said);
+        }
+    }
+}
+
+impl Shelves for HomePage {
+    fn shelf(&self, n: usize) -> Option<&Shelf> {
+        self.rows.get(n).map(|row| &row.shelf)
+    }
+    fn client(&self) -> &Client {
+        &self.session.client
+    }
+    fn all_of(&mut self, n: usize, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(route) = self.rows.get(n).and_then(|row| row.shelf.link.clone()) {
+            cx.emit(Said::Open(Box::new(route)));
+        }
+    }
 }
 
 impl Render for HomePage {
@@ -656,7 +459,7 @@ impl Render for HomePage {
             None => None,
         };
         let room = column(f32::from(window.viewport_size().width));
-        let rows: Vec<_> = (0..self.rows.len()).map(|n| if self.rows[n].tiles { self.tiles(n, room, p, cx) } else { self.row(n, cx) }).collect();
+        let rows: Vec<_> = (0..self.rows.len()).map(|n| if self.rows[n].tiles { Some(self.tiles(n, room, p, cx)) } else { shelves::shelf(self, n, cx) }).collect();
         let head = v_flex()
             .gap_1()
             .child(headline(tr("Home")))
@@ -671,7 +474,7 @@ impl Render for HomePage {
                 .children(banner)
                 .children(problem)
                 .children(self.rows_to_come().then(|| waiting(p)).into_iter().flatten())
-                .children(rows),
+                .children(rows.into_iter().flatten()),
         )
     }
 }
@@ -681,7 +484,7 @@ mod tests {
     use fake_server::Rule;
     use gpui_kit::TestAppContext;
 
-    use super::{HomePage, SpotlightInfo, banner_line, column, tiles_in_a_row, turned};
+    use super::{HomePage, SpotlightInfo, banner_line, column, tiles_in_a_row};
     use crate::trial;
 
     fn info(subtitle: &str, meta: &[&str], left: Option<i64>) -> SpotlightInfo {
@@ -735,25 +538,5 @@ mod tests {
         assert_eq!(column(2560.), super::WIDEST);
         // Narrower than one tile: one, and it is not wider than the column.
         assert_eq!(tiles_in_a_row(200.), (1, 200.));
-    }
-
-    /// Ten cards of 100 px in a view of 350: three whole ones.
-    #[test]
-    fn an_arrow_turns_by_the_whole_cards_in_view() {
-        assert_eq!(turned(0., 350., 100., 10, true), 300.);
-        assert_eq!(turned(300., 350., 100., 10, false), 0.);
-        // Scrolled by hand to the middle of a card: it is whole afterwards.
-        assert_eq!(turned(150., 350., 100., 10, true), 400.);
-        assert_eq!(turned(450., 350., 100., 10, false), 200.);
-    }
-
-    #[test]
-    fn an_arrow_stops_at_the_ends() {
-        // The last card ends where the view ends: there is no gap after it.
-        assert_eq!(turned(600., 350., 100., 10, true), 650. - super::BETWEEN);
-        assert_eq!(turned(100., 350., 100., 10, false), 0.);
-        assert_eq!(turned(0., 350., 100., 2, true), 0.);
-        // Not even one card fits.
-        assert_eq!(turned(0., 60., 100., 10, true), 100.);
     }
 }

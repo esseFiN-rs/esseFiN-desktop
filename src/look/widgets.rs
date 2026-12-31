@@ -224,6 +224,13 @@ pub struct ScrollPage {
     content: Div,
 }
 
+impl ScrollPage {
+    pub fn padding(mut self, sides: Pixels, gap: Pixels) -> Self {
+        self.content = self.content.p(sides).gap(gap);
+        self
+    }
+}
+
 impl ParentElement for ScrollPage {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.content.extend(elements);
