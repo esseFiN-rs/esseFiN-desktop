@@ -102,11 +102,7 @@ With Rust 1.95 or newer, and on Linux the development packages for Wayland, X11
     cargo run --release
 
 Cargo fetches the engine from its own repository,
-[esseFiN-engine](https://github.com/esseFiN-rs/esseFiN-engine). While that is
-private, git has to be signed in to GitHub (`gh auth setup-git` does it) and
-cargo has to use git for fetching:
-
-    CARGO_NET_GIT_FETCH_WITH_CLI=true cargo run --release
+[esseFiN-engine](https://github.com/esseFiN-rs/esseFiN-engine).
 
 To look around without a server of your own, clone the engine beside this
 folder and run:
