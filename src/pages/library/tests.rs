@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use essefin_engine::jellyfin::library::Library;
 use essefin_engine::jellyfin::route::{LibraryKind, Route};
+use essefin_engine::rules::problem::LoadProblem;
 use fake_server::{Answer, Fake, Rule};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
@@ -123,9 +124,20 @@ fn a_failure_is_shown_and_can_be_asked_again(cx: &mut TestAppContext) {
     fake.rule(Rule { path: "/Items".into(), answer: Answer::Status(500), ..Default::default() });
     let mut t = open(&fake, library(LibraryKind::Movies, FILMS, 0), cx);
     t.until("the problem", |cx| there(cx, "again"));
+    // There is nothing to put in order.
+    let ways = ["sort", "filter", "look"];
+    assert!(ways.iter().all(|way| !there(t.cx, *way)));
     fake.clear();
     t.cx.update(|window, cx| window.click("again", cx));
     t.until("the films", |cx| shows(cx, 4) && !there(cx, "again"));
+    assert!(ways.iter().all(|way| there(t.cx, *way)));
+    // Something new did not come, and the films are still there.
+    t.page.update(t.cx, |page, cx| {
+        page.state.problem = Some(LoadProblem::NoAnswer);
+        cx.notify();
+    });
+    t.cx.run_until_parked();
+    assert!(there(t.cx, "again") && ways.iter().all(|way| there(t.cx, *way)));
 }
 
 #[gpui_kit::test]

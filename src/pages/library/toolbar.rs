@@ -29,6 +29,8 @@ impl LibraryPage {
         let has = s.buttons;
         let items = s.view == View::Items;
         let none = s.total.unwrap_or(0) == 0;
+        // It did not come: there is nothing to put in order, only the button to try again.
+        let came = s.problem.is_none() || !self.is_bare();
         let button = |id, icon, tip: &str| icon_button(id, icon, tr(tip));
         let play = has.play_all.then(|| button("play-all", Lucide::Play, "HeaderPlayAll").disabled(none).on_click(cx.listener(|this, _, window, cx| this.play_all(false, window, cx))));
         let shuffle = has.shuffle.then(|| {
@@ -44,12 +46,12 @@ impl LibraryPage {
                 .tooltip(tr("ResetFilters"))
                 .on_click(cx.listener(|this, _, _, _| this.library.reset_filters()))
         });
-        let sort = has.sort.then(|| {
+        let sort = (has.sort && came).then(|| {
             let now = s.sort.choices().find(|c| c.on).filter(|_| window.viewport_size().width >= px(NARROW));
             let button = button("sort", Lucide::ArrowDownUp, "Sort").when_some(now, |b, now| b.label(text(&now.text)));
             Choices { menu: s.sort.clone(), on_pick: self.picks(Library::pick_sort), folds: None }.hang("sort-menu", button, |_, _| ())
         });
-        let filter = has.filter.then(|| {
+        let filter = (has.filter && came).then(|| {
             let this = cx.weak_entity();
             let on_fold = Rc::new(move |id: &'static str, _: &mut Window, cx: &mut App| {
                 _ = this.update(cx, |this, cx| {
@@ -65,7 +67,7 @@ impl LibraryPage {
             Choices { menu: s.filters.clone(), on_pick: self.picks(Library::pick_filter), folds: Some((self.open.clone(), on_fold)) }
                 .hang("filter-menu", button, move |_, _| library.ask_filters())
         });
-        let look = has.look.then(|| {
+        let look = (has.look && came).then(|| {
             let icon = if self.is_list() { Lucide::List } else { Lucide::LayoutGrid };
             Choices { menu: s.looks.clone(), on_pick: self.picks(Library::pick_look), folds: None }.hang("look-menu", button("look", icon, "ViewSettings"), |_, _| ())
         });

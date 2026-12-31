@@ -203,6 +203,11 @@ impl LibraryPage {
         self.state.loading && self.state.problem.is_none()
     }
 
+    /// There is nothing, not even from before.
+    fn is_bare(&self) -> bool {
+        self.state.items.is_empty() && self.shelves.shelves.is_empty()
+    }
+
     fn is_list(&self) -> bool {
         self.state.look.rows.is_some()
     }
@@ -397,7 +402,7 @@ impl LibraryPage {
 
     /// What is under the headline and the buttons.
     fn body(&mut self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let bare = self.state.items.is_empty() && self.shelves.shelves.is_empty();
+        let bare = self.is_bare();
         let busy = self.state.loading;
         let again = cx.listener(|this: &mut Self, _: &ClickEvent, _, _| this.library.again());
         if self.state.view == View::LiveTv {
