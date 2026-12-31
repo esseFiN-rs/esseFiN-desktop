@@ -217,6 +217,7 @@ fn it_has_keys_of_its_own(cx: &mut TestAppContext) {
     for other in ["g", "shift-k", "alt-p", "ctrl-p"] {
         assert_eq!(keys(other), [], "{other}");
     }
+    assert_eq!(keys(if cfg!(target_os = "macos") { "cmd-q" } else { "ctrl-q" }), [Does::Quit]);
     keys("-");
     assert_eq!(s.place().w, 436.);
     s.t.cx.simulate_keystrokes("+ =");

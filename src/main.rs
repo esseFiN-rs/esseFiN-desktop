@@ -74,7 +74,7 @@ fn main() -> anyhow::Result<()> {
     let device = device_info(&storage, NAME, env!("CARGO_PKG_VERSION"));
     // For trying the app without asking the local network who is there.
     let look_for_servers = std::env::var_os("ESSEFIN_NO_SEARCH").is_none();
-    let sign_in = SignIn::with(storage, profile.tokens, device, Options { look_for_servers, ..Options::default() });
+    let sign_in = SignIn::with(storage, profile.tokens, device, Options { look_for_servers, home_pages: Some(profile.cache.join("home")), ..Options::default() });
     let pictures = profile.cache.join("pictures");
     let desk = player::Desk {
         app: settings.clone(),

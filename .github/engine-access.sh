@@ -10,6 +10,7 @@ set -eu
 
 engine=${ENGINE:-https://github.com/esseFiN-rs/esseFiN-engine}
 export GIT_TERMINAL_PROMPT=0
+export GCM_INTERACTIVE=never
 # Outside the checkout: the token that lies there is for that repository alone.
 cd "${RUNNER_TEMP:-/tmp}"
 

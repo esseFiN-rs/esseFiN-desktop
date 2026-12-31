@@ -16,7 +16,7 @@ use super::glide::Glide;
 use super::osd::{Osd, Side};
 use super::style::Style;
 use crate::look::pictures::{Source, picture};
-use crate::words::tr;
+use crate::words::{tr, tr_with};
 
 /// Waiting shows after this: most waits are shorter.
 const WAIT: Duration = Duration::from_millis(300);
@@ -44,31 +44,9 @@ pub struct Level {
     pub dimmed: bool,
 }
 
-/// Where the sign of a skip stands: its centre from the left, its radius, and how large its parts are.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Place {
-    pub centre: f32,
-    pub radius: f32,
-    pub k: f32,
-}
-
-/// `taken`: how much of the window panels cover at its left and right edge.
-pub(super) fn skip_place(fit: &Fit, side: Side, taken: (f32, f32)) -> Place {
-    let free = fit.width - taken.0 - taken.1;
-    // How far that side reaches towards the middle.
-    let reach = (free * 0.46).max((free * 0.5).min(220.)).min(fit.height * 0.9);
-    let k = (reach / 480.).clamp(1., 1.9).max(fit.s);
-    let radius = 62. * k;
-    let inside = (reach * 0.42).max(radius + 16.);
-    let centre = if side == Side::Back { taken.0 + inside } else { fit.width - taken.1 - inside };
-    Place { centre, radius, k }
-}
-
 /// Something that shows for a moment.
 struct Sign<T> {
     what: Option<T>,
-    /// Since when it is there, also when it was changed meanwhile.
-    since: Option<Instant>,
     shown: Glide,
     _over: Task<()>,
 }
@@ -76,7 +54,7 @@ struct Sign<T> {
 impl<T> Sign<T> {
     fn new(comes: u64, goes: u64) -> Self {
         let glide = Glide::uneven(Duration::from_millis(comes), Duration::from_millis(goes));
-        Self { what: None, since: None, shown: glide, _over: Task::ready(()) }
+        Self { what: None, shown: glide, _over: Task::ready(()) }
     }
 
     /// `of`: where among the signs this one is.
@@ -85,7 +63,6 @@ impl<T> Sign<T> {
         T: 'static,
     {
         let now = cx.background_executor().now();
-        self.since = self.since.filter(|_| self.what.is_some()).or(Some(now));
         self.what = Some(what);
         self.shown.turn(true, now);
         self._over = cx.spawn(async move |this, cx| {
@@ -120,7 +97,7 @@ pub(super) struct Signs {
     waits: Option<Instant>,
     flash: Sign<(&'static str, SharedString)>,
     level: Sign<Level>,
-    skip: Sign<(Side, SharedString)>,
+    skip: Sign<(Side, i64)>,
 }
 
 impl Default for Signs {
@@ -147,11 +124,10 @@ impl Signs {
         self.covers.turn(osd.cover.is_some(), now);
         self.told.turn(osd.cover.as_ref().is_some_and(|c| !c.text.is_empty()), now);
         self.waits = if osd.buffering && osd.cover.is_none() { self.waits.or(Some(now)) } else { None };
-        // Rings turn, and the arrows of a skip run.
+        // Rings turn.
         osd.cover.is_some()
             || self.waits.is_some()
-            || self.skip.at(now).is_some()
-            || [&self.covers, &self.told, &self.flash.shown].iter().any(|g| g.moves(now))
+            || [&self.covers, &self.told, &self.flash.shown, &self.skip.shown].iter().any(|g| g.moves(now))
     }
 }
 
@@ -218,41 +194,6 @@ pub(super) fn ring(size: f32, now: Instant, still: bool, st: Style) -> impl Into
     .size(px(size))
 }
 
-/// Three arrowheads that light up one after another in the direction of the skip.
-fn arrows(side: Side, k: f32, passed: Option<Duration>, st: Style) -> impl IntoElement {
-    let (wide, high, apart) = (17. * k, 20. * k, 3. * k);
-    let lit = move |n: usize| {
-        let Some(passed) = passed else { return 1. };
-        let t = (passed.as_millis() % 780) as f32 / 780. - n as f32 * 0.17;
-        if t > 0. && t < 0.5 { (t * 360.).to_radians().sin() } else { 0. }
-    };
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            for n in 0..3 {
-                let place = if side == Side::Back { 2 - n } else { n };
-                let left = bounds.origin + point(px(place as f32 * (wide + apart)), px(0.));
-                let mut head = |down: f32, colour: Hsla| {
-                    let (flat, tip) = if side == Side::Back { (wide, 0.) } else { (0., wide) };
-                    let mut path = PathBuilder::fill();
-                    path.move_to(left + point(px(flat), px(down)));
-                    path.line_to(left + point(px(tip), px(down + high / 2.)));
-                    path.line_to(left + point(px(flat), px(down + high)));
-                    path.close();
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, colour);
-                    }
-                };
-                let light = 0.46 + 0.54 * lit(n);
-                head(1.5, black().opacity(0.5 * light));
-                head(0., st.text.opacity(light));
-            }
-        },
-    )
-    .w(px(3. * wide + 2. * apart))
-    .h(px(high))
-}
-
 impl Controls {
     /// An icon, a text or both, for so long.
     pub fn flash(&mut self, icon: &'static str, text: SharedString, lasts: Duration, cx: &mut Context<Self>) {
@@ -270,8 +211,8 @@ impl Controls {
     }
 
     /// How far it went since the first press of this run.
-    pub fn skipped(&mut self, side: Side, text: SharedString, lasts: Duration, cx: &mut Context<Self>) {
-        self.signs.skip.show((side, text), lasts, |s| &mut s.skip, cx);
+    pub fn skipped(&mut self, side: Side, secs: i64, lasts: Duration, cx: &mut Context<Self>) {
+        self.signs.skip.show((side, secs), lasts, |s| &mut s.skip, cx);
     }
 
     /// What lies right on the video: under the controls.
@@ -345,35 +286,36 @@ impl Controls {
         all
     }
 
-    /// Over the controls: it stands at the side.
+    /// A slight mark at the edge it went towards, over the controls. The picture stays free.
     pub(super) fn skip_sign(&self, fit: &Fit, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let st = self.style;
-        let now = cx.background_executor().now();
-        let ((side, text), shown) = self.signs.skip.at(now)?;
-        let Place { centre, radius, k } = skip_place(fit, *side, self.free.taken);
-        let passed = self.signs.skip.since.filter(|_| !cx.reduce_motion()).map(|since| now.saturating_duration_since(since));
-        let words = |colour: Hsla| div().text_size(px(15. * k)).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().text_color(colour).child(text.clone());
-        Some(
-            div()
-                .id("skip-sign")
-                .test_support()
-                .role(Role::Status)
-                .aria_label(text.clone())
-                .absolute()
-                .left(px(centre - radius))
-                .top(px((fit.height - self.free.sheet) / 2. - radius))
-                .size(px(2. * radius))
-                .rounded_full()
-                .bg(st.ground.opacity(0.55))
-                .opacity(shown)
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(7. * k))
-                .child(arrows(*side, k, passed, st))
-                .child(div().relative().child(words(black().opacity(0.5)).absolute().top(px(1.5))).child(words(st.text))),
-        )
+        let (st, s) = (self.style, fit.s);
+        let (&(side, secs), shown) = self.signs.skip.at(cx.background_executor().now())?;
+        let (high, round) = (px(28. * s), px(14. * s));
+        let count = secs.to_string();
+        let name = if secs == 1 { tr("ValueOneSecond") } else { tr_with("ValueSeconds", &[&count]) };
+        let mark = div()
+            .id("skip-sign")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(name)
+            .absolute()
+            .top(px((fit.height - self.free.sheet) / 2.) - high / 2.)
+            .h(high)
+            .flex()
+            .items_center()
+            .gap(px(2. * s))
+            .bg(st.ground.opacity(0.5))
+            .opacity(shown)
+            .text_size(px(13. * s))
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
+            .text_color(st.text);
+        let arrow = |name| glyph(name, 18. * s, st.text);
+        let text = tr_with("ValueSecondsShort", &[&count]);
+        Some(match side {
+            Side::Back => mark.left(px(self.free.taken.0)).rounded_r(round).pl(px(6. * s)).pr(px(12. * s)).child(arrow("keyboard_double_arrow_left")).child(text),
+            Side::Forward => mark.right(px(self.free.taken.1)).rounded_l(round).pl(px(12. * s)).pr(px(6. * s)).child(text).child(arrow("keyboard_double_arrow_right")),
+        })
     }
 }
 
@@ -409,12 +351,15 @@ fn level_pill(level: &Level, st: Style) -> impl IntoElement + use<> {
 mod tests {
     use std::time::Duration;
 
+    use essefin_engine::settings::ColorStyle;
     use gpui_kit::{Bounds, Pixels, TestAppContext, point, px, size};
 
-    use super::super::fit::Fit;
+    use crate::look::material::on_video;
+
     use super::super::osd::{Osd, Side};
-    use super::super::seen::{Seen, open, osd};
-    use super::{Cover, Level, skip_place};
+    use super::super::seen::{open, osd};
+    use super::super::style::Style;
+    use super::{Cover, Level};
 
     const VOLUME: Level = Level { icon: "volume_up", percent: 65., at: 0.65, mark: None, dimmed: false };
 
@@ -532,38 +477,35 @@ mod tests {
         assert!(s.place("level").is_some() && s.place("flash").is_none());
     }
 
-    #[test]
-    fn a_skip_shows_on_its_side() {
-        let place = |w, h, side, taken| {
-            let p = skip_place(&Fit::new(w, h), side, taken);
-            [p.centre, p.radius, p.k].map(|v| (v * 100.).round() / 100.)
-        };
-        assert_eq!(place(1280., 720., Side::Back, (0., 0.)), [247.3, 76.05, 1.23]);
-        assert_eq!(place(1280., 720., Side::Forward, (0., 0.)), [1032.7, 76.05, 1.23]);
-        // Beside a panel.
-        assert_eq!(place(1280., 720., Side::Back, (464., 0.)), [621.65, 62., 1.]);
-        assert_eq!(place(1280., 720., Side::Forward, (464., 0.)), [1122.35, 62., 1.]);
-        // It keeps away from the edge.
-        assert_eq!(place(320., 180., Side::Back, (0., 0.)), [78., 62., 1.]);
+    /// A slight marker at the edge, not something in front of the picture. It says how far.
+    #[gpui_kit::test]
+    fn a_skip_is_marked_at_the_edge_it_goes_to(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 1280., 720.);
+        for style in [Style::material(&on_video(0x0b57d0, ColorStyle::Faithful)), Style::minimal()] {
+            s.tell(|c, cx| c.dress(style, cx));
+            s.tell(|c, cx| c.skipped(Side::Forward, 30, ms(750), cx));
+            s.after(300);
+            let mark = s.place("skip-sign").unwrap();
+            assert_eq!((mark.right(), mark.center().y), (px(1280.), px(360.)));
+            assert!(mark.size.width <= px(80.) && mark.size.height <= px(32.), "{mark:?}");
+            assert_eq!(s.name("skip-sign"), "30 seconds");
+            s.tell(|c, cx| c.skipped(Side::Back, 10, ms(750), cx));
+            assert_eq!(s.place("skip-sign").unwrap().left(), px(0.));
+        }
     }
 
     /// Presses in a row keep it, and it says what they come to.
     #[gpui_kit::test]
     fn a_skip_stays_while_more_come(cx: &mut TestAppContext) {
         let mut s = open(cx, osd(), 1280., 720.);
-        let skip = |s: &mut Seen, side, text: &'static str| s.tell(move |c, cx| c.skipped(side, text.into(), ms(750), cx));
-        skip(&mut s, Side::Forward, "30 seconds");
-        assert_eq!(s.place("skip-sign").unwrap().center().y, px(360.));
-        assert!((s.place("skip-sign").unwrap().center().x - px(1032.7)).abs() < px(0.5));
+        s.tell(|c, cx| c.skipped(Side::Forward, 30, ms(750), cx));
         s.after(700);
-        skip(&mut s, Side::Forward, "60 seconds");
+        s.tell(|c, cx| c.skipped(Side::Forward, 60, ms(750), cx));
         assert_eq!(s.name("skip-sign"), "60 seconds");
         s.after(700);
         assert!(s.place("skip-sign").is_some());
         s.after(60);
         s.after(230);
         assert!(s.place("skip-sign").is_none());
-        skip(&mut s, Side::Back, "10 seconds");
-        assert!((s.place("skip-sign").unwrap().center().x - px(247.3)).abs() < px(0.5));
     }
 }

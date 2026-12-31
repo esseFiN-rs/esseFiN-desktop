@@ -207,7 +207,6 @@ impl PlayerPage {
         window.push_notification(note, cx);
     }
 
-    /// Something was done that can be undone for a while.
     /// A frame was saved in this file.
     pub(super) fn saved_note(&mut self, text: String, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let note = Notification::info(text).action(move |_, _, cx| {
@@ -221,6 +220,7 @@ impl PlayerPage {
         self.note(note.timeout(Some(SAVED)), window, cx);
     }
 
+    /// Something was done that can be undone for a while.
     pub(super) fn undo_note(&mut self, text: String, undo: String, for_time: Duration, takes_back: fn(&Player), window: &mut Window, cx: &mut Context<Self>) {
         let player = self.player.clone();
         let note = Notification::info(text).action(move |_, _, cx| {

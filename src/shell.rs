@@ -228,6 +228,8 @@ impl Shell {
                 _ => {}
             }),
         ];
+        let shell = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| shell.update(cx, |this, cx| this.may_close(window, cx)).unwrap_or(true));
         sign_in.start();
         let welcome = (!settings.welcomed()).then(|| {
             let page = cx.new(|cx| Welcome::new(settings.clone(), dictionaries.clone(), cx));
@@ -436,6 +438,17 @@ impl Shell {
             self.focus.focus(window, cx);
         }
         self.shown_afresh(window, cx);
+    }
+
+    /// Asks about mpv's settings that are not saved yet, and says no until that is answered.
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(config) = self.mpv.as_ref().map(|page| page.read(cx).config().clone()) else { return true };
+        if !config.watch().borrow().dirty {
+            return true;
+        }
+        window.activate_window();
+        config.close();
+        false
     }
 
     /// Where the home page is kept for the next start: beside what the player keeps.
@@ -919,9 +932,9 @@ impl Shell {
         const FACE: Pixels = px(32.);
         let user = session.user();
         let url = user.id.as_deref().and_then(|id| user_image_url(&session.client, id, user.primary_image_tag.as_deref()));
-        let source = url.map(|url| Source { client: session.client.clone(), url, width: 64 });
+        let source = url.map(|url| Source { client: session.client.clone(), url, width: 96 });
         let name: SharedString = user.name.clone().unwrap_or_default().into();
-        let server: SharedString = session.server.name.clone().into();
+        let server = tr_with("AccountServer", &[&session.server.name]);
         let sign_in = self.sign_in.clone();
         Button::new("account")
             .ghost()
@@ -929,28 +942,20 @@ impl Shell {
             .tooltip(name.clone())
             .p_0()
             .size(FACE)
-            .child(
-                div()
-                    .relative()
-                    .size(FACE)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .overflow_hidden()
-                    .bg(p.secondary_container)
-                    .child(Icon::new(Lucide::UserRound).with_size(px(16.)).text_color(p.on_secondary_container))
-                    .children(source.map(|s| div().absolute().size_full().child(picture(Some(s), None).corners(FACE / 2.)))),
-            )
+            .child(face(FACE, source.clone(), p))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let (change, out) = (sign_in.clone(), sign_in.clone());
-                menu.min_w(px(200.))
-                    .label(name.clone())
-                    .label(server.clone())
+                let who = {
+                    let (name, server, source) = (name.clone(), server.clone(), source.clone());
+                    PopupMenuItem::element(move |_, cx| who(name.clone(), server.clone(), source.clone(), cx.m3()))
+                };
+                menu.min_w(px(240.))
+                    .max_w(px(320.))
+                    .item(who.accessibility_label(format!("{name}, {server}")).disabled(true))
                     .separator()
-                    .item(PopupMenuItem::new(tr("KeyboardShortcuts")).icon(Icon::new(Lucide::Keyboard)).action(Box::new(ShowShortcuts)))
-                    .item(PopupMenuItem::new(tr("ButtonChangeServer")).icon(Icon::new(Lucide::Server)).on_click(move |_, _, _| change.show_servers()))
-                    .item(PopupMenuItem::new(tr("ButtonSignOut")).icon(Icon::new(Lucide::LogOut)).on_click(move |_, _, _| out.sign_out()))
+                    .item(line(Lucide::Keyboard, "KeyboardShortcuts").action(Box::new(ShowShortcuts)))
+                    .item(line(Lucide::Server, "ButtonChangeServer").on_click(move |_, _, _| change.show_servers()))
+                    .item(line(Lucide::LogOut, "ButtonSignOut").on_click(move |_, _, _| out.sign_out()))
             })
     }
 
@@ -1054,6 +1059,50 @@ struct Tab {
     route: Route,
 }
 
+/// The picture of who is signed in, or a sign for one.
+fn face(size: Pixels, source: Option<Source>, p: Palette) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(p.secondary_container)
+        .child(Icon::new(Lucide::UserRound).with_size(size / 2.).text_color(p.on_secondary_container))
+        .children(source.map(|s| div().absolute().size_full().child(picture(Some(s), None).corners(size / 2.))))
+}
+
+/// The head of the account's menu: a person, and below, small, the server they are on.
+fn who(name: SharedString, server: SharedString, source: Option<Source>, p: Palette) -> impl IntoElement {
+    let text = |id: &'static str, text: SharedString| div().id(id).test_support().aria_label(text.clone()).w_full().truncate().child(text);
+    h_flex()
+        .w_full()
+        .py(px(8.))
+        .gap(px(12.))
+        .child(face(px(40.), source, p).id("account-face").test_support())
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(text("account-user", name).text_size(px(17.)).line_height(px(24.)).font_family(DISPLAY_FONT).font_weight(FontWeight::MEDIUM).text_color(p.on_surface))
+                .child(text("account-server", server).text_size(px(12.)).line_height(px(16.)).text_color(p.on_surface_variant)),
+        )
+}
+
+/// Something to do in the account's menu.
+fn line(icon: Lucide, key: &'static str) -> PopupMenuItem {
+    let name = tr(key);
+    let text = name.clone();
+    let row = PopupMenuItem::element(move |_, cx| {
+        let icon = Icon::new(icon).with_size(px(18.)).text_color(cx.m3().on_surface_variant);
+        h_flex().w_full().h(px(36.)).gap(px(12.)).child(icon).child(text.clone())
+    });
+    row.accessibility_label(name)
+}
+
 fn rail_tab(id: impl Into<ElementId>, label: SharedString, icon: Lucide, selected: bool, p: Palette) -> Stateful<Div> {
     let fg = if selected { p.on_secondary_container } else { p.on_surface_variant };
     v_flex()
@@ -1115,8 +1164,16 @@ impl Render for Shell {
                     player.update(cx, |player, cx| player.commanded(*command, window, cx));
                 }
             }))
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
-            .on_action(|_: &Quit, _, cx| cx.quit())
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                if this.may_close(window, cx) {
+                    window.remove_window();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                if this.may_close(window, cx) {
+                    cx.quit();
+                }
+            }))
             .child(self.under_the_sheet(window, cx))
             // (Over the controls of a video.)
             .children(sheet.map(|sheet| deferred(div().absolute().inset_0().child(sheet)).with_priority(1)))
@@ -1461,6 +1518,55 @@ mod tests {
         t.until("home once more", |cx| shell.read_with(cx, |shell, _| *shell.places.now() == crate::places::HOME));
     }
 
+    /// The program ends over a film: the server keeps the place all the same.
+    #[gpui_kit::test]
+    fn the_end_of_the_program_says_where_the_film_was(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        trial::begun(&fake, trial::film(&fake, 1, 60), 10);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        t.until("the large button", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
+        t.cx.update(|window, cx| window.click("banner-play", cx));
+        let heard = |path: &str| fake.seen().iter().any(|r| r.path == path);
+        t.until("the film", |_| heard("/Sessions/Playing"));
+        t.cx.quit();
+        assert!(heard("/Sessions/Playing/Stopped"));
+    }
+
+    /// However the window is closed.
+    #[gpui_kit::test]
+    fn what_is_not_saved_is_asked_about_before_the_window_closes(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        t.until("home", |cx| cx.update(|window, _| window.try_find("settings").is_some()));
+        t.cx.update(|window, cx| window.click("settings", cx));
+        t.cx.run_until_parked();
+        t.cx.update(|window, cx| window.click(("settings-tab", 8usize), cx));
+        t.cx.run_until_parked();
+        t.cx.update(|window, cx| window.click("settings-mpv-options", cx));
+        t.until("the page", |cx| cx.update(|window, _| window.try_find("mpv").is_some()));
+        let config = t.page.read_with(t.cx, |shell, cx| shell.mpv.as_ref().unwrap().read(cx).config().clone());
+        t.cx.simulate_keystrokes("/");
+        t.cx.simulate_input("contrast");
+        t.until("the option", |cx| cx.update(|window, _| window.try_find("mpv-set:option contrast").is_some()));
+        t.cx.update(|window, cx| window.click("mpv-set:option contrast", cx));
+        t.cx.simulate_input("5");
+        t.until("the change", |_| config.watch().borrow().dirty);
+        type Way = fn(&mut gpui_kit::VisualTestContext);
+        let ways: [Way; 3] = [|cx| cx.simulate_keystrokes("ctrl-w"), |cx| cx.simulate_keystrokes("ctrl-q"), |cx| assert!(!cx.simulate_close())];
+        for way in ways {
+            way(t.cx);
+            t.until("the question", |cx| cx.update(|window, _| window.try_find("mpv-question").is_some()));
+            t.cx.simulate_keystrokes("escape");
+            t.until("no question", |cx| cx.update(|window, _| window.try_find("mpv-question").is_none()));
+        }
+        assert!(config.watch().borrow().dirty);
+        config.revert();
+        t.until("nothing to save", |_| !config.watch().borrow().dirty);
+        assert!(t.cx.simulate_close());
+    }
+
     /// Also while a page is in front, with the film in its small window or none.
     #[gpui_kit::test]
     fn media_keys_command_the_player(cx: &mut TestAppContext) {
@@ -1559,6 +1665,32 @@ mod tests {
         assert!(there(&mut t, "account"));
         t.cx.simulate_keystrokes("escape");
         t.until("no question", |cx| cx.update(|window, _| window.try_find("mpv-question").is_none()));
+    }
+
+    /// Who it is, and where: one is a face and a large name, the other says that it is a server.
+    #[gpui_kit::test]
+    fn the_menu_tells_the_user_from_the_server(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        t.until("home", |cx| cx.update(|window, _| window.try_find("account").is_some()));
+        let session = t.page.read_with(t.cx, |shell, _| match &shell.stage {
+            Stage::SignedIn(session, _) => session.clone(),
+            _ => unreachable!(),
+        });
+        t.cx.update(|window, cx| window.click("account", cx));
+        t.until("the menu", |cx| cx.update(|window, _| window.try_find("account-user").is_some()));
+        let (user, server, face) = t.cx.update(|window, _| {
+            let label = |id: &'static str| window.find(id).label().unwrap_or_default().to_owned();
+            assert_eq!(label("account-user"), session.user().name.clone().unwrap());
+            assert_eq!(label("account-server"), format!("Server: {}", session.server.name));
+            ["account-user", "account-server", "account-face"].map(|id| window.find(id).bounds()).into()
+        });
+        assert!(server.top() >= user.bottom() && user.size.height > server.size.height, "{user:?} {server:?}");
+        assert!(face.right() < user.left() && face.size.width >= gpui_kit::px(40.), "{face:?}");
+        // They are no lines to choose: the first key goes to the first thing that can be done.
+        t.cx.simulate_keystrokes("down enter");
+        t.until("the shortcuts", |cx| cx.update(|window, _| window.try_find("shortcuts").is_some()));
     }
 
     /// The library in the rail with many films, opened and scrolled to one of them.

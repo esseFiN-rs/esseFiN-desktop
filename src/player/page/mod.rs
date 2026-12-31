@@ -49,7 +49,7 @@ use crate::look::pictures::{Gallery, Source};
 use crate::system::Bus;
 use crate::system::screens::Place;
 use crate::window::always;
-use crate::words::{TEXTS, tr, tr_with};
+use crate::words::{TEXTS, tr};
 
 /// A click waits this long: it may be the first of two.
 const TWO_CLICKS: Duration = Duration::from_millis(250);
@@ -156,6 +156,17 @@ pub fn row(r: essefin_engine::video::player::Row) -> Row {
 }
 
 impl PlayerPage {
+    /// Nothing plays any more; the server is told where it was.
+    pub fn over(&mut self, cx: &mut App) {
+        // (First what is drawn on, then the window that has it.)
+        drop(self.video.take());
+        if let Some(small) = self.small.take() {
+            small::close(small.window, cx);
+        }
+        self.sheets.drain(..).for_each(|(_, sheet)| cx.drop_image(sheet, None));
+        super::ends::close(self.player.clone(), cx);
+    }
+
     pub fn new(session: Arc<Session>, desk: Desk, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let client = session.client.clone();
         let settings = desk.settings.clone();
@@ -235,16 +246,9 @@ impl PlayerPage {
                     this.player.release_keys();
                 }
             }),
-            cx.on_release(|this, cx| {
-                // (First what is drawn on, then the window that has it.)
-                drop(this.video.take());
-                if let Some(small) = this.small.take() {
-                    small::close(small.window, cx);
-                }
-                this.sheets.drain(..).for_each(|(_, sheet)| cx.drop_image(sheet, None));
-                super::ends::close(this.player.clone(), cx);
-            }),
+            cx.on_release(|this, cx| this.over(cx)),
         ];
+        super::ends::opened(cx.weak_entity(), cx);
         Self {
             player,
             controls,
@@ -489,8 +493,7 @@ impl PlayerPage {
             PlayerEvent::Level(level) => self.controls.update(cx, |c, cx| c.level(shown::loudness(level), cx)),
             PlayerEvent::Skipped { back, secs, for_time } => {
                 let side = if back { Side::Back } else { Side::Forward };
-                let text = if secs == 1 { tr("ValueOneSecond") } else { tr_with("ValueSeconds", &[&secs.to_string()]) };
-                self.controls.update(cx, |c, cx| c.skipped(side, text, for_time, cx));
+                self.controls.update(cx, |c, cx| c.skipped(side, secs, for_time, cx));
             }
             PlayerEvent::Say(text) => self.note(Notification::info(text), window, cx),
             PlayerEvent::FrameSaved { text, file } => self.saved_note(text, file, window, cx),

@@ -13,6 +13,7 @@ use super::super::osd::{Ask, Osd};
 use super::super::shown;
 use super::super::style::Style;
 use super::PlayerPage;
+use crate::shell::Quit;
 use crate::words::tr;
 
 /// Where its place is kept.
@@ -314,6 +315,8 @@ impl PlayerPage {
                 }
                 self.asked(&Ask::Stop, window, cx);
             }
+            // (The large window knows whether something has to be asked first.)
+            Does::Quit => window.dispatch_action(Box::new(Quit), cx),
             Does::Moved(_) => self.keep_place(cx),
             Does::Away(at, r) => self.carry_on(*at, *r, window, cx),
             Does::Stirred => {}

@@ -153,7 +153,6 @@ impl MpvPage {
         self.focus[Layer::Page as usize].contains_focused(window, cx)
     }
 
-    /// One step back; out of the page last.
     /// To the field that finds an option. False: there is none here, or the key belongs to another
     /// field.
     pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -162,6 +161,7 @@ impl MpvPage {
         field.map(|search| search.update(cx, |search, cx| search.focus(window, cx))).is_some()
     }
 
+    /// One step back; out of the page last.
     pub fn back(&self) {
         self.config.back();
     }

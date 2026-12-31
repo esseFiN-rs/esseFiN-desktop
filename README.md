@@ -40,8 +40,8 @@ Windows and macOS builds are untested, and do not show videos yet.
   light, dark and true-black themes.
 - **Desktop integration** on Linux through MPRIS: media keys, panels and
   `playerctl`. The screen stays on while a video plays.
-- **Keyboard shortcuts** for everything common. Press Ctrl+/ in the app to list
-  them.
+- **Keyboard shortcuts** for everything common. Press F1 or ? in the app to
+  list them.
 
 Still to come: music, books and photos, the Japanese study tools (the dictionary
 you can choose at the first start is for them), live TV, watching together, remote
@@ -62,8 +62,8 @@ Download the installer for your system from the
 - **Windows** (x86_64): run the `-setup.exe`. It installs for your user only and
   needs no administrator rights.
 - **macOS** (Apple silicon): open the `.dmg` and drag esseFiN to Applications. The
-  app is not signed with an Apple developer certificate, so the first time you have
-  to right-click it and choose Open.
+  app is not signed with an Apple developer certificate, so macOS stops it the first
+  time: then choose Open Anyway in System Settings, Privacy & Security.
 
 Every change to the code is built as well. These links always give the newest build:
 [Linux](https://github.com/esseFiN-rs/esseFiN-desktop/releases/download/latest/essefin-latest-linux-x86_64.tar.gz),

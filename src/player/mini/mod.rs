@@ -16,6 +16,7 @@ use super::osd::{Ask, Osd};
 use super::presence::Steps;
 use super::style::Style;
 use super::video::Spot;
+use crate::shell::Quit;
 use crate::words::tr;
 use place::{Area, Corner, LEAST};
 pub use place::{Rect, Saved};
@@ -43,6 +44,8 @@ pub enum Does {
     Full,
     /// Ends playback.
     Stop,
+    /// Ends the program.
+    Quit,
     /// It was let go at another place.
     Moved(Rect),
     /// It was let go with the pointer here, beyond its display; and where it would stand.
@@ -581,7 +584,7 @@ impl Render for Mini {
         }
         let shown = self.shade.at(now);
         let hidden = !self.controls() && window.is_window_active();
-        div().size_full().track_focus(&self.focus).key_context("Mini").on_key_down(cx.listener(Self::key)).child(self.watcher(cx)).child(
+        div().size_full().track_focus(&self.focus).key_context("Mini").on_key_down(cx.listener(Self::key)).on_action(cx.listener(|_, _: &Quit, _, cx| cx.emit(Does::Quit))).child(self.watcher(cx)).child(
             div()
                 .id("mini")
                 .test_support()
