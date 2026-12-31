@@ -45,9 +45,7 @@ Windows and macOS builds are untested, and do not show videos yet.
 
 Still to come: music, books and photos, the Japanese study tools (the dictionary
 you can choose at the first start is for them), live TV, watching together, remote
-control, and the server's own settings. What it has to be able to do in the end is in
-[docs/parity](docs/parity/README.md), the whole design in
-[docs/superpowers/specs](docs/superpowers/specs/2026-12-31-essefin-design.md).
+control, and the server's own settings.
 
 ## Install
 

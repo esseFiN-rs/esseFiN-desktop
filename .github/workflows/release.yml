@@ -24,8 +24,6 @@ on:
   push:
     tags: ["v*"]
     branches: [main]
-    # Nothing in there gets into the program. (Tags are built whatever changed.)
-    paths-ignore: ["docs/**"]
   # Build an existing tag again, for example after fixing this workflow:
   #   gh workflow run release.yml -f tag=v0.1.0
   workflow_dispatch:
