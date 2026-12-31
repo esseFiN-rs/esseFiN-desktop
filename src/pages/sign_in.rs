@@ -15,6 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::{field, problem_line};
+use crate::look::mark::large_mark;
 use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::widgets::{empty_state, headline_text, scroll_page};
@@ -244,7 +245,7 @@ impl Login {
 }
 
 impl Render for Login {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
         let p = cx.m3();
         let typing = self.typing || self.desk.users.is_empty();
@@ -268,7 +269,7 @@ impl Render for Login {
                         .mx_auto()
                         .gap_8()
                         .child(
-                            v_flex().items_center().gap_1().child(headline_text(tr_with("SignInTo", &[name]).to_string())).child(
+                            v_flex().items_center().gap_1().child(large_mark(px(72.), window).pb_4()).child(headline_text(tr_with("SignInTo", &[name]).to_string())).child(
                                 div()
                                     .text_sm()
                                     .text_color(p.on_surface_variant)

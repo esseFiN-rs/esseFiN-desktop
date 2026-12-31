@@ -26,6 +26,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::look::icons::icon_for;
+use crate::look::mark::mark;
 use crate::look::material::{self, DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
@@ -737,7 +738,7 @@ impl Shell {
         player.update(cx, |player, cx| player.set_above(above, cx));
         let bar = (above > px(0.)).then(|| {
             let name = div().min_w_0().truncate().text_color(p.on_surface_variant).children(title);
-            TitleBar::new().h(px(TITLE_BAR)).child(h_flex().flex_1().min_w_0().gap_2().child(logo(px(26.), p)).child(name))
+            TitleBar::new().h(px(TITLE_BAR)).child(h_flex().flex_1().min_w_0().gap_2().child(logo(window)).child(name))
         });
         v_flex()
             .key_context("Watching")
@@ -821,7 +822,7 @@ impl Shell {
     }
 
     /// `inside`: with the ways to everywhere.
-    fn title_bar(&self, inside: bool, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn title_bar(&self, inside: bool, p: Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let account = match &self.stage {
             Stage::SignedIn(session, _) if inside => Some(self.account(session, p)),
             _ => None,
@@ -839,7 +840,7 @@ impl Shell {
                         .items_center()
                         .font_family(DISPLAY_FONT)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(logo(px(26.), p))
+                        .child(logo(window))
                         .child("esseFiN"),
                 )
                 .when(account.is_some(), |bar| {
@@ -1084,17 +1085,8 @@ fn fitting(window: f32, libraries: usize) -> usize {
     if libraries + 2 <= places { libraries } else { places.saturating_sub(3) }
 }
 
-/// Until esseFiN has a mark of its own.
-fn logo(size: Pixels, p: Palette) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(size)
-        .rounded(size * 0.28)
-        .bg(p.primary)
-        .child(Icon::new(Lucide::Clapperboard).with_size(size * 0.62).text_color(p.surface))
+fn logo(window: &Window) -> impl IntoElement + use<> {
+    div().id("mark").test_support().child(mark(px(24.), window))
 }
 
 impl Render for Shell {
@@ -1156,7 +1148,7 @@ impl Shell {
             .text_color(p.on_surface)
             // First, so that it sees scrolling before the lists do.
             .child(self.momentum.catcher())
-            .child(self.title_bar(inside, p, cx))
+            .child(self.title_bar(inside, p, window, cx))
             .child(
                 h_flex().flex_1().min_h_0().pb(px(FOOT)).when(inside, |d| d.child(self.rail(p, window, cx))).child(
                     v_flex()
@@ -1285,6 +1277,20 @@ mod tests {
         // (This one has no password.)
         t.cx.update(|window, cx| window.press("enter", cx));
         t.until("home", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::SignedIn(..))));
+    }
+
+    #[gpui_kit::test]
+    fn the_icon_is_in_the_title_bar_and_on_the_first_pages(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        tokens.remove(SERVER_ID);
+        let mut t = trial::open(storage, tokens, cx);
+        let there = |cx: &mut gpui_kit::VisualTestContext, id: &'static str| cx.update(|window, _| window.try_find(id).is_some());
+        t.until("the users", |cx| there(cx, "typing"));
+        assert!(there(t.cx, "mark") && there(t.cx, "large-mark"));
+        t.cx.update(|window, cx| window.click("other-server", cx));
+        t.until("the servers", |cx| there(cx, "connect"));
+        assert!(there(t.cx, "large-mark"));
     }
 
     /// The tick stands beside the password, but it is about any way in.

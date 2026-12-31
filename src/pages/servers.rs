@@ -10,6 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::{field, problem_line};
+use crate::look::mark::large_mark;
 use crate::look::material::{Material as _, Palette};
 use crate::look::widgets::{headline, scroll_page, section};
 use crate::words::tr;
@@ -143,7 +144,7 @@ impl Servers {
 }
 
 impl Render for Servers {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (p, busy) = (cx.m3(), self.list.busy);
         let empty = self.address.read(cx).value().trim().is_empty();
         let saved: Vec<_> = self.list.saved.iter().map(|s| self.row(s, true, p, cx)).collect();
@@ -155,7 +156,7 @@ impl Render for Servers {
                 .max_w(px(640.))
                 .mx_auto()
                 .gap_8()
-                .child(headline(tr("ChooseServer")))
+                .child(v_flex().gap_5().child(large_mark(px(72.), window)).child(headline(tr("ChooseServer"))))
                 .when(!saved.is_empty(), |d| d.child(v_flex().gap_2().children(saved)))
                 .when(!found.is_empty(), |d| d.child(section(tr("FoundOnNetwork"), v_flex().gap_2().children(found))))
                 .child(

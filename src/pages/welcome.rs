@@ -13,6 +13,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use super::mpv::pill;
+use crate::look::mark::large_mark;
 use crate::look::material::{self, DISPLAY_FONT, Material as _, Palette};
 use crate::look::widgets::{headline, scroll_page, segmented};
 use crate::words::{TEXTS, tr};
@@ -150,7 +151,7 @@ impl Welcome {
 }
 
 impl Render for Welcome {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.m3();
         let some = !self.chosen.wanted.is_empty();
         let rows: Vec<AnyElement> = Dictionary::ALL.iter().map(|d| self.dictionary(*d, p, cx).into_any_element()).collect();
@@ -162,7 +163,13 @@ impl Render for Welcome {
             .max_w(px(680.))
             .m_auto()
             .gap_5()
-            .child(v_flex().gap_1().child(headline(tr("WelcomeTitle"))).child(div().text_color(p.on_surface_variant).child(tr("WelcomeText"))))
+            .child(
+                v_flex()
+                    .gap_1()
+                    // (Over the words it would push the buttons out of a window of the usual height.)
+                    .child(h_flex().gap_3().child(large_mark(px(40.), window)).child(headline(tr("WelcomeTitle"))))
+                    .child(div().text_color(p.on_surface_variant).child(tr("WelcomeText"))),
+            )
             .child(self.colours(p, cx))
             .child(card(tr("HeaderJapaneseDictionary"), Some(tr("JapaneseDictionaryHelp")), p).children(rows))
             .child(h_flex().flex_wrap().justify_end().gap_2().when(some, |d| d.child(without)).child(on));
