@@ -69,6 +69,7 @@ gpui_kit::assets::icon_assets!(
         Radio,
         RefreshCw,
         RotateCcw,
+        RotateCcwClock,
         Save,
         Search,
         Server,

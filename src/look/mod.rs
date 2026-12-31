@@ -8,6 +8,7 @@ pub mod assets;
 pub mod behind;
 pub mod backdrop;
 pub mod cards;
+pub mod grid;
 pub mod icons;
 pub mod ledger;
 pub mod lists;

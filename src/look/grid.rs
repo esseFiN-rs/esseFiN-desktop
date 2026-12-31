@@ -1,0 +1,58 @@
+//! Cards in lines under each other, inside a page that scrolls. Only those in view are built.
+
+use std::rc::Rc;
+
+use essefin_engine::jellyfin::cards::CardModel;
+use gpui_kit::component::h_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::cards::{self, BETWEEN, Card, Dress, Pick, RIM, Spot};
+use super::long::long;
+use super::material::Material as _;
+use super::shelves::Shelves;
+
+pub struct Grid {
+    pub id: SharedString,
+    pub cards: Vec<CardModel>,
+    columns: usize,
+    picture: Size<f32>,
+    heights: Rc<Vec<Pixels>>,
+}
+
+impl Grid {
+    /// `width`: what there is from the first picture to the last one.
+    pub fn new(id: impl Into<SharedString>, cards: Vec<CardModel>, width: f32) -> Self {
+        let aspect = cards.first().map_or(1., |card| card.aspect);
+        let (columns, card) = cards::grid(width + 2. * RIM, aspect);
+        let picture = cards::picture_of(card, aspect);
+        let high = cards::size_of(picture, cards::lines_of(&cards)).height + BETWEEN;
+        let heights = Rc::new(vec![px(high); cards.len().div_ceil(columns)]);
+        Self { id: id.into(), cards, columns, picture, heights }
+    }
+}
+
+/// A page with such cards.
+pub trait Grids: Shelves {
+    fn grid(&self, n: usize) -> Option<&Grid>;
+}
+
+/// Grid `n` of the page.
+pub fn grid<T: Grids>(page: &T, n: usize, cx: &mut Context<T>) -> Option<Div> {
+    let entity = cx.entity();
+    let lines = long(page.grid(n)?.heights.clone(), move |range, _, cx| entity.update(cx, |page, cx| range.map(|row| line(page, n, row, cx)).collect()));
+    // The first picture lines up with the title.
+    Some(div().mx(px(-RIM)).child(lines))
+}
+
+fn line<T: Grids>(page: &T, n: usize, row: usize, cx: &mut Context<T>) -> AnyElement {
+    let (p, line) = (cx.m3(), h_flex().items_start().gap(px(BETWEEN)));
+    let Some(grid) = page.grid(n) else { return line.into_any_element() };
+    let first = row * grid.columns;
+    let card = |at: usize| {
+        let id = ElementId::from((grid.id.clone(), at));
+        let card = Card { id, at: Spot { row: n, n: at }, model: &grid.cards[at], picture: grid.picture, pick: Pick::Never, boxed: false, dress: Dress::Item, client: page.client() };
+        card.draw(p, cx).into_any_element()
+    };
+    line.children((first..(first + grid.columns).min(grid.cards.len())).map(card)).into_any_element()
+}

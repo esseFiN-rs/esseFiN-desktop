@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use chrono::NaiveDate;
 use essefin_engine::api::models::BaseItemDto;
-use essefin_engine::jellyfin::cards::CardModel;
 use essefin_engine::jellyfin::details::lines::{Line, disc_title, episode_line, guide_line, playlist_line, schedule_line, track_line};
 use essefin_engine::jellyfin::details::rules::guide_days;
 use essefin_engine::jellyfin::details::sections::{Look, Part, Section, Within};
@@ -30,7 +29,8 @@ use gpui_kit::*;
 use super::super::item_rows::text;
 use super::super::{Around, Said, context, dealt, load_problem_text};
 use super::{DetailsPage, EntryDown, EntryUp};
-use crate::look::cards::{self, BETWEEN, Card, Dress, Pick, RIM, Spot, Touched, progress_on_picture};
+use crate::look::cards::{Dress, Spot, Touched, progress_on_picture};
+use crate::look::grid::{self, Grid};
 use crate::look::long::long;
 use crate::look::material::Palette;
 use crate::look::pictures::{Source, picture};
@@ -54,8 +54,8 @@ enum Row {
 }
 
 enum Drawn {
-    Shelf(Shelf),
-    Grid { cards: Vec<CardModel>, columns: usize, picture: Size<f32>, heights: Rc<Vec<Pixels>> },
+    Shelf(Box<Shelf>),
+    Grid(Grid),
     Rows { rows: Rc<Vec<Row>>, heights: Rc<Vec<Pixels>> },
     Text(SharedString),
     Failed,
@@ -111,13 +111,17 @@ impl List {
         if let Drawn::Shelf(shelf) = &self.drawn { Some(shelf) } else { None }
     }
 
+    pub fn grid(&self) -> Option<&Grid> {
+        if let Drawn::Grid(grid) = &self.drawn { Some(grid) } else { None }
+    }
+
     fn drawn(section: &Section, item: &BaseItemDto, session: &Session, width: f32, scale: f32, before: Option<List>) -> Drawn {
         let cards = |wide: f32| context(session, |c| section.card_models(session, item, f64::from(wide), f64::from(scale), c));
         let items = &section.row.items;
         let plain = |height: f32| (0..items.len()).map(|n| (Row::Item(n), px(height))).collect::<Vec<_>>();
         let rows = match &section.look {
             Look::Cards | Look::People(_) | Look::Scenes(_) => {
-                let old = before.and_then(|list| if let Drawn::Shelf(shelf) = list.drawn { Some(shelf) } else { None });
+                let old = before.and_then(|list| if let Drawn::Shelf(shelf) = list.drawn { Some(*shelf) } else { None });
                 let known = old.is_some();
                 let dress = match section.look {
                     Look::People(_) => Dress::Person,
@@ -126,17 +130,9 @@ impl List {
                 };
                 let title = text(&section.row.title);
                 let shelf = Shelf::new(section.row.id.clone(), title, section.row.link.clone(), cards(240.), old.as_slice()).dressed(dress);
-                return Drawn::Shelf(if known || section.start == 0 { shelf } else { shelf.from(section.start) });
+                return Drawn::Shelf(Box::new(if known || section.start == 0 { shelf } else { shelf.from(section.start) }));
             }
-            Look::Grid => {
-                let cards = cards(240.);
-                let aspect = cards.first().map_or(1., |card| card.aspect);
-                let (columns, card) = cards::grid(width + 2. * RIM, aspect);
-                let picture = cards::picture_of(card, aspect);
-                let high = cards::size_of(picture, cards::lines_of(&cards)).height + BETWEEN;
-                let heights = Rc::new(vec![px(high); cards.len().div_ceil(columns)]);
-                return Drawn::Grid { cards, columns, picture, heights };
-            }
+            Look::Grid => return Drawn::Grid(Grid::new(section.row.id.clone(), cards(240.), width)),
             Look::Text(words) => return Drawn::Text(words.clone().into()),
             Look::Failed => return Drawn::Failed,
             Look::Episodes => plain(EPISODE),
@@ -173,7 +169,7 @@ impl List {
 }
 
 impl DetailsPage {
-    pub(super) fn touched_list(&mut self, at: Spot, how: Touched, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn touched_list(&mut self, at: Spot, how: Touched, cx: &mut Context<Self>) {
         let Some(section) = self.lists.get(at.row).map(|list| list.section.clone()) else { return };
         if let Look::Scenes(_) = section.look {
             if matches!(how, Touched::Open(_) | Touched::Play) {
@@ -181,15 +177,13 @@ impl DetailsPage {
             }
             return;
         }
-        if matches!(how, Touched::Open(_)) || how == Touched::Play && section.row.click == CardAction::PlayAllFromHere {
-            if let Some(start) = section.play_from(at.n) {
-                return cx.emit(Said::Play(Box::new(start)));
-            }
+        let plays = matches!(how, Touched::Open(_)) || how == Touched::Play && section.row.click == CardAction::PlayAllFromHere;
+        if let Some(start) = plays.then(|| section.play_from(at.n)).flatten() {
+            return cx.emit(Said::Play(Box::new(start)));
         }
         let Some(item) = section.row.items.get(at.n) else { return };
         let around = Around { click: section.row.click, context: None, options: Options::in_section(&section, at.n), select: None };
         if let Some(said) = dealt(&self.session, item, how, around) {
-            self.focus.is_focused(window);
             cx.emit(said);
         }
     }
@@ -203,14 +197,7 @@ impl DetailsPage {
         let page = cx.entity();
         let body = match &list.drawn {
             Drawn::Shelf(_) => return shelves::shelf(self, n, cx),
-            Drawn::Grid { columns, heights, .. } => {
-                let columns = *columns;
-                let rows = long(heights.clone(), move |range, _, cx| {
-                    page.update(cx, |this, cx| range.map(|row| this.cards(n, row * columns, columns, p, cx)).collect())
-                });
-                // The first picture lines up with the title.
-                div().mx(px(-RIM)).child(rows)
-            }
+            Drawn::Grid(_) => grid::grid(self, n, cx)?,
             Drawn::Rows { rows, heights } => {
                 let (rows, may_move) = (rows.clone(), list.may_move());
                 let lines = long(heights.clone(), move |range, window, cx| {
@@ -234,19 +221,6 @@ impl DetailsPage {
             }
         };
         Some(v_flex().w_full().min_w_0().gap_2().children(title).child(body).into_any_element())
-    }
-
-    /// One line of a grid.
-    fn cards(&self, n: usize, first: usize, columns: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let row = h_flex().items_start().gap(px(BETWEEN));
-        let Some(List { section, drawn: Drawn::Grid { cards, picture, .. }, .. }) = self.lists.get(n) else { return row.into_any_element() };
-        let name = SharedString::from(section.row.id.clone());
-        let one = |at: usize| {
-            let id = ElementId::from((name.clone(), at));
-            let card = Card { id, at: Spot { row: n, n: at }, model: &cards[at], picture: *picture, pick: Pick::Never, boxed: false, dress: Dress::Item, client: &self.session.client };
-            card.draw(p, cx).into_any_element()
-        };
-        row.children((first..(first + columns).min(cards.len())).map(one)).into_any_element()
     }
 
     // ------------------------------------------------------------ rows
@@ -275,9 +249,9 @@ impl DetailsPage {
         let (place, moves) = (Rc::new(Cell::new(Point::default())), list.may_move());
         let drawn = place.clone();
         let touch = |how: Touched| {
-            cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
+            cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.touched_list(at, how, window, cx);
+                this.touched_list(at, how, cx);
             })
         };
         let marks = h_flex()
@@ -291,9 +265,9 @@ impl DetailsPage {
                 let on = marked(item, Mark::Favorite);
                 d.child(mark_button("mark-favorite", Lucide::Heart, tr(if on { "RemoveFromFavorites" } else { "AddToFavorites" }), on, p, touch(Touched::Favourite)))
             })
-            .child(mark_button("row-more", Lucide::EllipsisVertical, tr("ButtonMore"), false, p, cx.listener(move |this, click: &ClickEvent, window, cx| {
+            .child(mark_button("row-more", Lucide::EllipsisVertical, tr("ButtonMore"), false, p, cx.listener(move |this, click: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.touched_list(at, Touched::Menu(click.position()), window, cx);
+                this.touched_list(at, Touched::Menu(click.position()), cx);
             })));
         let before = if episodes {
             Some(self.still(at, item, &line, p, cx).into_any_element())
@@ -331,15 +305,15 @@ impl DetailsPage {
             .border_color(transparent_black())
             .focus_visible(|s| s.border_color(p.primary))
             .hover(|s| s.bg(p.hover()))
-            .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| this.touched_list(at, Touched::Open(click.modifiers()), window, cx)))
+            .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| this.touched_list(at, Touched::Open(click.modifiers()), cx)))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, press: &MouseDownEvent, window, cx| {
+                cx.listener(move |this, press: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.touched_list(at, Touched::Menu(press.position), window, cx);
+                    this.touched_list(at, Touched::Menu(press.position), cx);
                 }),
             )
-            .on_action(cx.listener(move |this, _: &ShowContextMenu, window, cx| this.touched_list(at, Touched::Menu(place.get()), window, cx)))
+            .on_action(cx.listener(move |this, _: &ShowContextMenu, _, cx| this.touched_list(at, Touched::Menu(place.get()), cx)))
             .children(before)
             .child(self.words(&line, episodes, p))
             .when(!line.after.is_empty(), |d| d.child(div().flex_none().text_sm().text_color(p.on_surface_variant).child(line.after.clone())))
@@ -382,9 +356,9 @@ impl DetailsPage {
             .child(div().absolute().inset_0().child(picture(source, line.picture_hash.clone()).corners(px(12.))))
             .children(done.map(|done| div().absolute().left_2().right_2().bottom_2().child(progress_on_picture(done, p))))
             .children(play)
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.touched_list(at, Touched::Play, window, cx);
+                this.touched_list(at, Touched::Play, cx);
             }))
             .test_support()
     }

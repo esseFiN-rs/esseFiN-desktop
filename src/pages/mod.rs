@@ -9,6 +9,7 @@ pub mod library;
 pub mod mpv;
 pub mod servers;
 pub mod settings;
+pub mod search;
 pub mod sign_in;
 pub mod welcome;
 

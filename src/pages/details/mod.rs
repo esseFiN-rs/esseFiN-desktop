@@ -33,6 +33,7 @@ use super::item_menu::Asked;
 use super::{Page, Said, context};
 use crate::look::behind::Behind;
 use crate::look::cards::{Cards, Spot, Touched};
+use crate::look::grid::{Grid, Grids};
 use crate::look::lists::problem;
 use crate::look::material::{Material as _, Palette};
 use crate::look::pictures::{Gallery, Source};
@@ -478,8 +479,8 @@ impl DetailsPage {
 }
 
 impl Cards for DetailsPage {
-    fn touched(&mut self, at: Spot, how: Touched, window: &mut Window, cx: &mut Context<Self>) {
-        self.touched_list(at, how, window, cx);
+    fn touched(&mut self, at: Spot, how: Touched, _: &mut Window, cx: &mut Context<Self>) {
+        self.touched_list(at, how, cx);
     }
 }
 
@@ -494,6 +495,12 @@ impl Shelves for DetailsPage {
         if let Some(route) = self.lists.get(n).and_then(|list| list.section.row.link.clone()) {
             cx.emit(Said::Open(Box::new(route)));
         }
+    }
+}
+
+impl Grids for DetailsPage {
+    fn grid(&self, n: usize) -> Option<&Grid> {
+        self.lists.get(n)?.grid()
     }
 }
 

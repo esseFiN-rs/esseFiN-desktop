@@ -10,13 +10,14 @@ use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::images::{library_icon, user_image_url};
 use essefin_engine::jellyfin::library::Library;
 use essefin_engine::jellyfin::route::{DetailsLookup, DetailsTarget, Route, route_for_item};
+use essefin_engine::jellyfin::search::Scope;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::sign_in::{SignIn, SignInState};
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::settings::app::AppSettings;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
@@ -37,6 +38,7 @@ use crate::pages::item_menu::{ItemMenus, Note};
 use crate::pages::library::LibraryPage;
 use crate::pages::servers::{List, Servers};
 use crate::pages::mpv::MpvPage;
+use crate::pages::search::{SearchPage, scope_of};
 use crate::pages::settings::SettingsPage;
 use crate::pages::sign_in::{Desk, Login, cannot_connect};
 use crate::pages::welcome::{self, Welcome};
@@ -48,7 +50,7 @@ use crate::shortcuts::{Closed, ShowShortcuts, Shortcuts};
 use crate::window::Stand;
 use crate::words::{tr, tr_with};
 
-actions!(essefin, [GoBack, GoForward, ToggleFullscreen, ToggleDebug, CloseWindow, Quit]);
+actions!(essefin, [GoBack, GoForward, Find, ToggleFullscreen, ToggleDebug, CloseWindow, Quit]);
 
 /// A key for what plays, wherever one is.
 #[derive(Clone, Debug, PartialEq, Action)]
@@ -93,6 +95,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-left", GoBack, Some("Shell")),
         KeyBinding::new("alt-right", GoForward, Some("Shell")),
         KeyBinding::new("f11", ToggleFullscreen, Some("Shell")),
+        KeyBinding::new("/", Find, Some("Shell && !Input")),
+        KeyBinding::new(if MAC { "cmd-f" } else { "ctrl-f" }, Find, Some("Shell")),
         KeyBinding::new("ctrl-shift-d", ToggleDebug, None),
         KeyBinding::new(if MAC { "cmd-w" } else { "ctrl-w" }, CloseWindow, None),
         KeyBinding::new(if MAC { "cmd-q" } else { "ctrl-q" }, Quit, None),
@@ -212,10 +216,14 @@ impl Shell {
             // this is what makes the first page dark.
             cx.observe_window_appearance(window, |this, window, cx| material::apply_mode(this.settings.theme(), Some(window), cx)),
             cx.subscribe_in(&settings_page, window, |this, _, _, window, cx| this.colour(this.source, window, cx)),
-            cx.subscribe_in(&search, window, |_, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    window.push_notification(tr("MessageNotBuiltYet"), cx);
+            cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.typed(window, cx),
+                InputEvent::PressEnter { .. } => {
+                    if let Some(page) = this.search_page().filter(|page| page.read(cx).enter()) {
+                        page.update(cx, |page, cx| page.take_keys(window, cx));
+                    }
                 }
+                _ => {}
             }),
         ];
         sign_in.start();
@@ -534,12 +542,13 @@ impl Shell {
     }
 
     /// The page that is shown is that of `new` now.
-    fn became(&mut self, page: EntityId, new: &Route, cx: &mut Context<Self>) {
+    fn became(&mut self, page: EntityId, new: &Route, window: &mut Window, cx: &mut Context<Self>) {
         if self.kept().is_some_and(|kept| kept.view.entity_id() == page) {
             self.pages[0].route = new.clone();
             let mut first = true;
             self.pages.retain(|kept| std::mem::take(&mut first) || kept.route != *new);
             self.places.became(new.clone());
+            self.fill_the_field(window, cx);
             cx.notify();
         }
     }
@@ -548,7 +557,7 @@ impl Shell {
         cx.subscribe_in(page, window, |this, page, said: &Said, window, cx| {
             let colour = match said {
                 Said::Colour(colour) => colour,
-                Said::Became(route) => return this.became(page.entity_id(), route, cx),
+                Said::Became(route) => return this.became(page.entity_id(), route, window, cx),
                 Said::Instead(route) => {
                     let old = this.pages.iter().find(|kept| kept.view.entity_id() == page.entity_id()).map(|kept| kept.route.clone());
                     return old.into_iter().for_each(|old| this.instead(&old, route, window, cx));
@@ -575,6 +584,61 @@ impl Shell {
         if let Some(colour) = wanted.filter(|colour| *colour != self.source) {
             self.colour(colour, window, cx);
         }
+    }
+
+    fn search_page(&self) -> Option<Entity<SearchPage>> {
+        self.kept()?.view.clone().downcast().ok()
+    }
+
+    /// The search page, wherever one is. It looks where one was: in this library, or everywhere.
+    fn lead_to_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<SearchPage>> {
+        if self.search_page().is_none() {
+            let Scope { parent_id, collection_type } = scope_of(self.places.now());
+            let query = Some(text.to_owned()).filter(|text| !text.is_empty());
+            self.go(Route::Search { query, parent_id, collection_type }, window, cx);
+        }
+        self.search_page()
+    }
+
+    /// The key for it: to the field that finds something here.
+    fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.stage, Stage::SignedIn(..)) || self.welcome.is_some() {
+            return cx.propagate();
+        }
+        if let Some(mpv) = self.configuring(cx) {
+            // (There the same key may be one that is being given to a command.)
+            if !mpv.update(cx, |mpv, cx| mpv.find(window, cx)) {
+                cx.propagate();
+            }
+            return;
+        }
+        if *self.places.now() == SETTINGS {
+            return self.settings_page.update(cx, |page, cx| page.find(window, cx));
+        }
+        self.lead_to_search("", window, cx);
+        self.search.update(cx, |field, cx| {
+            field.focus(window, cx);
+            field.select_all(window, cx);
+        });
+    }
+
+    /// The text in the field of the title bar changed, by hand.
+    fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, composing) = self.search.read_with(cx, |field, _| (field.value(), field.is_composing()));
+        if let Some(page) = self.lead_to_search(&text, window, cx) {
+            page.update(cx, |page, cx| page.typed(&text, composing, cx));
+            self.search.update(cx, |field, cx| field.focus(window, cx));
+        }
+    }
+
+    /// The field says what the page looks for, and nothing beside other pages.
+    fn fill_the_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.search_page().map(|page| page.read(cx).text().to_owned()).unwrap_or_default();
+        self.search.update(cx, |field, cx| {
+            if field.value() != text && !field.is_composing() {
+                field.set_value(text, window, cx);
+            }
+        });
     }
 
     fn name_of_the_page_before(&self, cx: &App) -> SharedString {
@@ -612,6 +676,16 @@ impl Shell {
                 let page = cx.new(|cx| DetailsPage::new(session.clone(), player, target.clone(), window, cx));
                 Some(keep(route, page, window, cx))
             }
+            Route::Search { query, parent_id, collection_type } => {
+                let scope = Scope { parent_id: parent_id.clone(), collection_type: collection_type.clone() };
+                let name = parent_id.as_ref().and_then(|id| {
+                    let same = |route: &Route| matches!(route, Route::Library { parent_id: Some(of), .. } if of == id);
+                    let library = self.libraries(cx).into_iter().find(|library| same(&library.route)).map(|library| library.name);
+                    library.or_else(|| self.places.before().map(|_| self.name_of_the_page_before(cx)))
+                });
+                let page = cx.new(|cx| SearchPage::new(session.clone(), scope, name, query.as_deref().unwrap_or_default(), window, cx));
+                Some(keep(route, page, window, cx))
+            }
             _ if *route == FAVOURITES => {
                 let page = cx.new(|cx| FavoritesPage::new(session.clone(), window, cx));
                 Some(keep(route, page, window, cx))
@@ -629,7 +703,7 @@ impl Shell {
 
     /// What was clicked on a page. Most pages are not built yet, and it says so.
     fn open(&mut self, to: Route, window: &mut Window, cx: &mut Context<Self>) {
-        let there = [HOME, FAVOURITES, SETTINGS].contains(&to) || matches!(to, Route::Library { .. } | Route::List(_) | Route::Details(_));
+        let there = [HOME, FAVOURITES, SETTINGS].contains(&to) || matches!(to, Route::Library { .. } | Route::List(_) | Route::Details(_) | Route::Search { .. });
         if there { self.go(to, window, cx) } else { window.push_notification(tr("MessageNotBuiltYet"), cx) }
     }
 
@@ -732,6 +806,7 @@ impl Shell {
             let from = (!rail).then(|| self.name_of_the_page_before(cx));
             self.kept().into_iter().for_each(|kept| kept.page.in_front(from.clone(), cx));
         }
+        self.fill_the_field(window, cx);
         // (The pages before the sign-in take the keys themselves.)
         if self.welcome.is_none() && matches!(self.stage, Stage::SignedIn(..)) {
             self.keys_to_the_page(window, cx);
@@ -770,7 +845,41 @@ impl Shell {
                         .appearance(false)
                         .cleanable(true)
                         .prefix(Icon::new(Lucide::Search).small().text_color(p.on_surface_variant));
-                    bar.child(h_flex().occlude().w(px(440.)).h(px(36.)).px_3().rounded_full().bg(p.surface_container_high).child(search))
+                    let place = h_flex()
+                        .id("search-field")
+                        .occlude()
+                        .w(px(440.))
+                        .h(px(36.))
+                        .px_3()
+                        .rounded_full()
+                        .bg(p.surface_container_high)
+                        // (The field has the keys by now, and keeps them.)
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                            if this.search_page().is_none() {
+                                this.lead_to_search("", window, cx);
+                                this.search.update(cx, |field, cx| field.focus(window, cx));
+                            }
+                        }))
+                        .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                            if let Some(page) = this.search_page() {
+                                page.update(cx, |page, cx| page.take_keys(window, cx));
+                            }
+                        }))
+                        // Escape empties it, and leads back from there.
+                        .on_key_down(cx.listener(|this, key: &KeyDownEvent, window, cx| {
+                            if key.keystroke.key != "escape" {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            match this.search_page() {
+                                None => this.keys_to_the_page(window, cx),
+                                Some(page) if page.read(cx).text().is_empty() => this.back(window, cx),
+                                Some(page) => page.update(cx, |page, cx| page.typed("", false, cx)),
+                            }
+                        }))
+                        .child(search)
+                        .test_support();
+                    bar.child(place)
                 })
                 .child(
                     // The padding is on what is inside: on the side itself it would make it wider
@@ -1036,6 +1145,7 @@ impl Shell {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.back(window, cx)))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| this.forward(window, cx)))
+            .on_action(cx.listener(Self::find))
             .on_action(cx.listener(|this, _: &ToggleFullscreen, window, cx| this.stand.update(cx, |stand, _| stand.toggle(window))))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _, window, cx| this.back(window, cx)))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|this, _, window, cx| this.forward(window, cx)))
@@ -1079,7 +1189,7 @@ mod tests {
     use essefin_engine::jellyfin::tokens::{MemoryTokens, TokenStore as _};
     use essefin_engine::settings::storage::Storage;
     use fake_server::{Answer, Rule, SERVER_ID};
-    use gpui_kit::TestAppContext;
+    use gpui_kit::{Focusable as _, TestAppContext};
     use gpui_kit::test::TestWindowExt as _;
 
     use super::{Shell, Stage, fitting};
@@ -1485,13 +1595,90 @@ mod tests {
         let mut t = at_item(&fake, 7000, cx);
         t.until("the socket", |_| fake.sockets() > 0);
         t.page.clone().update_in(t.cx, |shell, window, cx| shell.go(super::SETTINGS, window, cx));
-        let gone = format!("{:032x}", 7000);
-        fake.push(serde_json::json!({ "MessageType": "LibraryChanged", "Data": { "ItemsRemoved": [gone], "ItemsAdded": [], "ItemsUpdated": [], "FoldersAddedTo": [], "FoldersRemovedFrom": [] } }));
+        trial::remove(&fake, 7000);
         let shell = t.page.clone();
         t.until("the page to go", |cx| shell.read_with(cx, |shell, _| shell.pages.iter().all(|kept| kept.route != item(7000))));
         assert_eq!(now(&mut t), super::SETTINGS, "nothing moves under the user's hands");
         t.cx.simulate_keystrokes("escape");
         assert_ne!(now(&mut t), item(7000));
+    }
+
+    fn field(t: &mut trial::Trial<'_, Shell>) -> (String, bool) {
+        let search = t.page.read_with(t.cx, |shell, _| shell.search());
+        t.cx.update(|window, cx| {
+            let focused = search.focus_handle(cx).is_focused(window);
+            (search.read(cx).value().to_string(), focused)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_search_is_one_step_however_much_is_typed(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let mut t = at_item(&fake, 100, cx);
+        let film = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, _| window.try_find(("Movies", 0usize)).is_some());
+        t.cx.simulate_keystrokes("/");
+        assert_eq!(now(&mut t), Route::search());
+        assert_eq!(field(&mut t), (String::new(), true), "the key itself is not typed");
+        t.cx.simulate_input("cin");
+        t.until("the film", film);
+        let found = Route::Search { query: Some("cin".into()), parent_id: None, collection_type: None };
+        assert_eq!(now(&mut t), found);
+        // To what was found, by keys, and back to it.
+        t.cx.simulate_keystrokes("down");
+        assert!(!field(&mut t).1);
+        t.cx.update(|window, cx| window.press("enter", cx));
+        t.cx.run_until_parked();
+        assert_eq!(super::item_of(&now(&mut t)), super::item_of(&item(102)));
+        assert_eq!(field(&mut t).0, "", "it says nothing beside other pages");
+        t.cx.simulate_keystrokes("escape");
+        assert_eq!((now(&mut t), field(&mut t).0.as_str()), (found, "cin"));
+        assert!(film(t.cx), "as it was left");
+        // The same key again: another text in place of this one.
+        t.cx.simulate_keystrokes("ctrl-f");
+        t.cx.simulate_input("a");
+        assert_eq!(field(&mut t).0, "a");
+        t.cx.simulate_keystrokes("escape");
+        assert_eq!((now(&mut t), field(&mut t)), (Route::search(), (String::new(), true)));
+        t.cx.simulate_keystrokes("escape");
+        assert_eq!(now(&mut t), item(100));
+        assert!(!field(&mut t).1);
+        t.cx.simulate_keystrokes("escape");
+        assert_eq!(now(&mut t), super::HOME);
+    }
+
+    #[gpui_kit::test]
+    fn from_a_library_it_looks_in_that_library(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("the libraries", |cx| shell.read_with(cx, |shell, cx| !shell.libraries(cx).is_empty()));
+        let films = shell.read_with(t.cx, |shell, cx| shell.libraries(cx)[0].route.clone());
+        shell.update_in(t.cx, |shell, window, cx| shell.go(films, window, cx));
+        t.until("the films", |cx| shown(cx, 0));
+        // A click into the field is enough.
+        t.cx.update(|window, cx| window.click("search-field", cx));
+        t.cx.run_until_parked();
+        assert!(matches!(now(&mut t), Route::Search { parent_id: Some(_), .. }) && field(&mut t).1);
+        t.cx.simulate_input("aur");
+        t.until("the film", |cx| cx.update(|window, _| window.try_find(("Movies", 0usize)).is_some()));
+        assert_eq!(t.cx.update(|window, _| window.find("scope").label().map(str::to_owned)).as_deref(), Some("Movies"));
+        t.cx.update(|window, cx| window.click("scope", cx));
+        t.cx.run_until_parked();
+        assert_eq!(now(&mut t), Route::Search { query: Some("aur".into()), parent_id: None, collection_type: None });
+        assert_eq!(field(&mut t).0, "aur");
+    }
+
+    #[gpui_kit::test]
+    fn in_the_settings_the_key_finds_a_setting(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let mut t = at_item(&fake, 100, cx);
+        t.page.clone().update_in(t.cx, |shell, window, cx| shell.go(super::SETTINGS, window, cx));
+        t.cx.run_until_parked();
+        t.cx.simulate_keystrokes("/");
+        t.cx.simulate_input("volume");
+        assert_eq!(now(&mut t), super::SETTINGS);
+        assert_eq!(field(&mut t), (String::new(), false));
     }
 
     #[gpui_kit::test]

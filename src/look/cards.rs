@@ -158,6 +158,8 @@ impl Card<'_> {
                 }
             })
             .id(id)
+            .role(Role::ListItem)
+            .aria_label(model.lines.join(", "))
             .group("card")
             .flex()
             .flex_col()

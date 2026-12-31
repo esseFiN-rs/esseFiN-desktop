@@ -154,6 +154,14 @@ impl MpvPage {
     }
 
     /// One step back; out of the page last.
+    /// To the field that finds an option. False: there is none here, or the key belongs to another
+    /// field.
+    pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let there = self.layer() == Layer::Page && self.state.tab == ConfigTab::Options && !self.state.text && !self.kept.have_keys(window, cx);
+        let field = self.kept.state("search").cloned().filter(|_| there);
+        field.map(|search| search.update(cx, |search, cx| search.focus(window, cx))).is_some()
+    }
+
     pub fn back(&self) {
         self.config.back();
     }
@@ -295,12 +303,9 @@ impl MpvPage {
                     _ => self.back(),
                 }
             }
-            "/" if layer == Layer::Page && self.state.tab == ConfigTab::Options && !self.state.text && !self.kept.have_keys(window, cx) => {
-                if let Some(search) = self.kept.state("search").cloned() {
-                    cx.stop_propagation();
-                    window.prevent_default();
-                    search.update(cx, |search, cx| search.focus(window, cx));
-                }
+            "/" if self.find(window, cx) => {
+                cx.stop_propagation();
+                window.prevent_default();
             }
             _ => {}
         }

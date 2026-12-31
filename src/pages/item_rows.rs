@@ -6,7 +6,7 @@ use chrono::Utc;
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::cards::resolve_shape;
 use essefin_engine::jellyfin::item_menu::Options;
-use essefin_engine::jellyfin::library::drawn::{Draw, row_cards};
+use essefin_engine::jellyfin::library::drawn::{Draw, open_row_cards, row_cards};
 use essefin_engine::jellyfin::route::Route;
 use essefin_engine::jellyfin::rows::{ItemRow, Title};
 use essefin_engine::jellyfin::session::Session;
@@ -31,23 +31,30 @@ pub fn drawn<T>(width: f32, scale: f32, f: impl FnOnce(&Draw) -> T) -> T {
 pub struct ItemRows {
     pub rows: Arc<Vec<ItemRow>>,
     pub shelves: Vec<Shelf>,
+    /// Nothing is covered, whatever was watched of it.
+    open: bool,
     /// What each shelf was made of, and how many of it were covered.
     made_of: Vec<(Arc<Vec<BaseItemDto>>, usize)>,
 }
 
 impl ItemRows {
+    /// Rows in which nothing is covered.
+    pub fn open() -> Self {
+        Self { open: true, ..Default::default() }
+    }
+
     /// What did not change stays as it is: hundreds of genres take a while. A row that is still
     /// there keeps its place.
     pub fn follow(&mut self, rows: Arc<Vec<ItemRow>>, session: &Session, scale: f32) {
         let mut old: Vec<_> = std::mem::take(&mut self.shelves).into_iter().zip(std::mem::take(&mut self.made_of)).collect();
         for row in rows.iter() {
-            let covered = row.items.iter().filter(|item| session.is_hidden(item)).count();
+            let covered = if self.open { 0 } else { row.items.iter().filter(|item| session.is_hidden(item)).count() };
             let before = old.iter().position(|(shelf, _)| shelf.id == row.id).map(|n| old.swap_remove(n));
             let shelf = match before {
                 Some((shelf, (items, hidden))) if Arc::ptr_eq(&items, &row.items) && hidden == covered => shelf,
                 before => {
                     let (shape, _) = resolve_shape(&row.items, &row.card);
-                    let cards = drawn(picture_width(shape.aspect().unwrap_or(1.) as f32), scale, |draw| row_cards(session, row, draw));
+                    let cards = drawn(picture_width(shape.aspect().unwrap_or(1.) as f32), scale, |draw| if self.open { open_row_cards(session, row, draw) } else { row_cards(session, row, draw) });
                     let before: Vec<Shelf> = before.into_iter().map(|(shelf, _)| shelf).collect();
                     Shelf::new(row.id.clone(), text(&row.title), row.link.clone(), cards, &before)
                 }

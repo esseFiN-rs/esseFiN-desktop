@@ -115,6 +115,11 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// To the field that finds a setting.
+    pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| search.focus(window, cx));
+    }
+
     /// Somebody comes to these pages.
     pub fn opened(&mut self, cx: &mut Context<Self>) {
         if let Some(preferences) = &self.preferences {

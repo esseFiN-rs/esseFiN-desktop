@@ -26,6 +26,8 @@ pub struct Shelf {
     pub sizes: Rc<Vec<Size<Pixels>>>,
     pub scroll: VirtualListScrollHandle,
     pub dress: Dress,
+    /// "See all" does something else here than to open another page.
+    pub more: bool,
 }
 
 /// A page with such rows.
@@ -57,7 +59,7 @@ impl Shelf {
         let picture = size(width, (width / aspect).round());
         let card = size_of(picture, lines_of(&cards));
         let scroll = old.iter().find(|o| o.id == id).map_or_else(VirtualListScrollHandle::new, |o| o.scroll.clone());
-        Self { id, title, link, sizes: Rc::new(vec![size(px(card.width), px(card.height)); cards.len()]), cards, picture, scroll, dress: Dress::Item }
+        Self { id, title, link, sizes: Rc::new(vec![size(px(card.width), px(card.height)); cards.len()]), cards, picture, scroll, dress: Dress::Item, more: false }
     }
 
     pub fn dressed(mut self, dress: Dress) -> Self {
@@ -114,7 +116,7 @@ pub fn shelf<T: Shelves>(page: &T, n: usize, cx: &mut Context<T>) -> Option<AnyE
                 cx.notify();
             }))
     };
-    let link = shelf.link.is_some().then(|| {
+    let link = (shelf.link.is_some() || shelf.more).then(|| {
         Button::new(("see-all", n))
             .ghost()
             .rounded(ButtonRounded::Size(px(20.)))

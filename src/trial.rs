@@ -188,6 +188,12 @@ pub fn begun(fake: &Fake, film: BaseItemDto, secs: i64) {
     fake.rule(Rule { path: "/UserItems/Resume".into(), answer, ..Default::default() });
 }
 
+/// The server says that an item is gone.
+pub fn remove(fake: &Fake, n: u32) {
+    let gone = format!("{n:032x}");
+    fake.push(serde_json::json!({ "MessageType": "LibraryChanged", "Data": { "ItemsRemoved": [gone], "ItemsAdded": [], "ItemsUpdated": [], "FoldersAddedTo": [], "FoldersRemovedFrom": [] } }));
+}
+
 /// Settings that nobody changed yet.
 pub fn settings() -> AppSettings {
     AppSettings::new(Storage::in_memory())

@@ -529,7 +529,7 @@ impl Shelves for LibraryPage {
 
 impl Page for LibraryPage {
     fn title(&self) -> Option<SharedString> {
-        Some(text(&self.state.title).into()).filter(|title: &SharedString| !title.is_empty())
+        Some(text(&self.state.title)).filter(|title| !title.is_empty())
     }
     fn in_front(&mut self, from: Option<SharedString>, cx: &mut Context<Self>) {
         self.from = from;
