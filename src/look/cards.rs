@@ -104,12 +104,14 @@ pub struct Card<'a> {
     pub model: &'a CardModel,
     pub picture: Size<f32>,
     pub pick: Pick,
+    /// It lies on a surface of its own.
+    pub boxed: bool,
     pub client: &'a Client,
 }
 
 impl Card<'_> {
     pub fn draw<T: Cards>(self, p: Palette, cx: &Context<T>) -> impl IntoElement + use<T> {
-        let Card { id, at, model, picture: shape, pick, client } = self;
+        let Card { id, at, model, picture: shape, pick, boxed, client } = self;
         let source = model.image_url.clone().map(|url| Source { client: client.clone(), url, width: 0 });
         let mut lines = model.lines.iter().filter(|l| !l.is_empty()).cloned();
         let title = lines.next();
@@ -157,7 +159,7 @@ impl Card<'_> {
             .border_color(transparent_black())
             .focus_visible(|s| s.border_color(p.primary))
             .when(selected, |d| d.bg(p.secondary_container))
-            .when(!selected, |d| d.hover(|s| s.bg(p.hover())))
+            .when(!selected, |d| d.when(boxed, |d| d.bg(p.surface_container)).hover(|s| s.bg(p.hover())))
             .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| this.touched(at, Touched::Open(click.modifiers()), window, cx)))
             .on_mouse_down(
                 MouseButton::Right,

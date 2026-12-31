@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod assets;
+pub mod behind;
 pub mod backdrop;
 pub mod cards;
 pub mod icons;

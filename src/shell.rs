@@ -30,6 +30,7 @@ use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
 use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header};
 use crate::pages::Said;
+use crate::pages::favorites::FavoritesPage;
 use crate::pages::home::HomePage;
 use crate::pages::item_menu::{ItemMenus, Note};
 use crate::pages::library::LibraryPage;
@@ -534,6 +535,10 @@ impl Shell {
             Route::Library { .. } | Route::List(_) => {
                 let library = Library::open(session.clone(), route)?;
                 let page = cx.new(|cx| LibraryPage::new(session.clone(), library, window, cx));
+                Some(keep(route, page, window, cx))
+            }
+            _ if *route == FAVOURITES => {
+                let page = cx.new(|cx| FavoritesPage::new(session.clone(), window, cx));
                 Some(keep(route, page, window, cx))
             }
             _ => None,

@@ -131,7 +131,7 @@ pub fn shelf<T: Shelves>(page: &T, n: usize, cx: &mut Context<T>) -> Option<AnyE
                         let card = |at: usize| {
                             let model = shelf.cards.get(at)?;
                             let id = ElementId::from((shelf.id.clone(), at));
-                            let card = Card { id, at: Spot { row: n, n: at }, model, picture: shelf.picture, pick: Pick::Never, client: this.client() };
+                            let card = Card { id, at: Spot { row: n, n: at }, model, picture: shelf.picture, pick: Pick::Never, boxed: false, client: this.client() };
                             Some(card.draw(p, cx).into_any_element())
                         };
                         range.filter_map(card).collect()

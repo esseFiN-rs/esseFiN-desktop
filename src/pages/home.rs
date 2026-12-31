@@ -6,9 +6,10 @@ use chrono::Utc;
 use essefin_engine::api::models::{BaseItemDto, ImageType};
 use essefin_engine::api::Client;
 use essefin_engine::jellyfin::cards::{self, CardModel, CardOptions};
-use essefin_engine::jellyfin::home::sections::{self, RowClick, RowStyle, SpotlightInfo, spotlight_info};
+use essefin_engine::jellyfin::details::lines::item_cards;
+use essefin_engine::jellyfin::home::sections::{self, RowClick, RowStyle, SpotlightInfo, cover_spotlight, spotlight_info};
 use essefin_engine::jellyfin::home::{Home, HomeState, Spotlight};
-use essefin_engine::jellyfin::images::{CardShape, backdrop_image_url, backdrop_max_width, item_blurhash};
+use essefin_engine::jellyfin::images::{CardShape, item_blurhash};
 use essefin_engine::jellyfin::item_menu::Options;
 use essefin_engine::jellyfin::mediainfo;
 use essefin_engine::jellyfin::route::{Route, route_for_item};
@@ -29,7 +30,7 @@ use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::shelves::{self, Shelf, Shelves, picture_width, row_title};
 use crate::look::widgets::{empty_state, headline, scroll_page};
-use crate::pages::{Around, Said, dealt};
+use crate::pages::{Around, Said, backdrop, dealt};
 use crate::shell;
 use crate::words::{TEXTS, tr, tr_with};
 
@@ -175,10 +176,13 @@ impl HomePage {
             now: Utc::now(),
             guide_indicator: &|_| false,
         };
-        let info = spotlight_info(item, top.from, &context);
-        let (view, scale) = (window.viewport_size(), window.scale_factor());
-        let width = backdrop_max_width(f64::from(view.width * scale), f64::from(view.height * scale));
-        let picture = backdrop_image_url(client, item, Some(width)).map(|url| Source { client: client.clone(), url, width });
+        let mut info = spotlight_info(item, top.from, &context);
+        let covered = self.session.covered(item, true, context.tr_args);
+        if self.session.is_hidden(item) {
+            cover_spotlight(&mut info, &covered);
+        }
+        let (item, scale) = (&*covered, window.scale_factor());
+        let picture = backdrop(client, item, window);
         let tag = item.backdrop_image_tags.iter().chain(&item.parent_backdrop_image_tags).flatten().next();
         let options = CardOptions {
             shape: CardShape::Portrait,
@@ -213,10 +217,17 @@ impl HomePage {
         let tiles = row.style == RowStyle::Buttons || row.id == "smalllibrarytiles";
         let (shape, _) = cards::resolve_shape(&row.items, &row.card);
         let width = picture_width(shape.aspect().unwrap_or(1.) as f32);
-        let options = CardOptions { width: f64::from(width), scale_factor: f64::from(scale), ..row.card.clone() };
+        let options = row.card.clone();
         let now = Utc::now();
         let locale = TEXTS.datetime_locale();
-        let (_, cards) = cards::build_all(&self.session.client, &row.items, &options, &locale, now, &|key, args| TEXTS.tr_args(key, args));
+        let context = mediainfo::Ctx {
+            tr: &|key| TEXTS.tr(key),
+            tr_args: &|key, args| TEXTS.tr_args(key, args),
+            locale: &locale,
+            now,
+            guide_indicator: &|_| false,
+        };
+        let cards = item_cards(&self.session, &row.items, &options, true, f64::from(width), f64::from(scale), &context);
         let args: Vec<&str> = row.title_args.iter().map(String::as_str).collect();
         Row { at, shelf: Shelf::new(row.id.clone(), tr_with(row.title_key, &args), row.title_link.clone(), cards, old), tiles }
     }
@@ -480,6 +491,28 @@ mod tests {
         t.until("home", |cx| home.read_with(cx, |home, _| !home.state.loading && home.banner.is_some()));
         home.update(t.cx, |home, _| home.rows.clear());
         assert!(!home.read_with(t.cx, |home, _| home.rows_to_come()));
+    }
+
+    /// "Hide spoilers": neither the title nor the picture of an episode that was not watched.
+    #[gpui_kit::test]
+    fn episodes_that_were_not_watched_are_covered(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let session = trial::session(&fake);
+        session.settings.set_hide_spoilers(true);
+        let mut t = trial::page(cx, |window, cx| HomePage::new(session.clone(), window, cx));
+        let home = t.page.clone();
+        t.until("home", |cx| home.read_with(cx, |home, _| !home.state.loading));
+        let covered = home.read_with(t.cx, |home, _| {
+            let mut covered = 0;
+            for row in &home.rows {
+                for (item, card) in home.state.rows[row.at].items.iter().zip(&row.shelf.cards).filter(|(item, _)| session.is_hidden(item)) {
+                    covered += 1;
+                    assert!(card.image_url.is_none(), "{:?} of {:?}", card.lines, item.name);
+                }
+            }
+            covered
+        });
+        assert!(covered > 0);
     }
 
     #[test]

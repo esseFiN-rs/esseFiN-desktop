@@ -1,7 +1,9 @@
 //! What is shown in the window's panel.
 
+pub mod favorites;
 pub mod home;
 pub mod item_menu;
+pub mod item_rows;
 pub mod library;
 pub mod mpv;
 pub mod servers;
@@ -9,7 +11,9 @@ pub mod settings;
 pub mod sign_in;
 pub mod welcome;
 
+use essefin_engine::api::Client;
 use essefin_engine::api::models::BaseItemDto;
+use essefin_engine::jellyfin::images::{backdrop_image_url, backdrop_max_width};
 use essefin_engine::jellyfin::marks::{Mark, marked};
 use essefin_engine::jellyfin::route::{Route, route_for_item};
 use essefin_engine::jellyfin::rows::{CardAction, item_action};
@@ -21,6 +25,7 @@ use gpui_kit::*;
 
 use crate::look::cards::Touched;
 use crate::look::material::Palette;
+use crate::look::pictures::Source;
 use crate::words::tr;
 use item_menu::{Asked, Select};
 
@@ -70,6 +75,13 @@ pub fn dealt(session: &Session, item: &BaseItemDto, how: Touched, around: Around
         Touched::Menu(at) => Some(Said::Menu(Box::new(Asked { item: item.clone(), options: around.options, at, select: around.select }))),
         Touched::Pick => None,
     }
+}
+
+/// The picture to lie behind a page about this item.
+pub fn backdrop(client: &Client, item: &BaseItemDto, window: &Window) -> Option<Source> {
+    let (view, scale) = (window.viewport_size(), window.scale_factor());
+    let width = backdrop_max_width(f64::from(view.width * scale), f64::from(view.height * scale));
+    backdrop_image_url(client, item, Some(width)).map(|url| Source { client: client.clone(), url, width })
 }
 
 /// Why something did not come.

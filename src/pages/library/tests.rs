@@ -77,6 +77,21 @@ fn name(page: &LibraryPage, n: usize) -> String {
     page.state.items.get(n).and_then(|i| i.name.clone()).unwrap_or_default()
 }
 
+/// LIB-004: for those who want it.
+#[gpui_kit::test]
+fn pictures_behind_the_page_take_turns(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let session = trial::session(&fake);
+    session.settings.set_enable_backdrops(true);
+    let library = Library::open(session.clone(), &library(LibraryKind::Movies, 10, 0)).unwrap();
+    let mut t = trial::page(cx, |window, cx| LibraryPage::new(session, library, window, cx));
+    t.until("a picture", |cx| there(cx, "behind"));
+    let page = t.page.clone();
+    let turn = page.read_with(t.cx, |page, _| page.behind.at());
+    t.cx.executor().advance_clock(Duration::from_secs(10));
+    t.until("the next one", |cx| page.read_with(cx, |page, _| page.behind.at()) == turn + 1);
+}
+
 // ---------------------------------------------------------------- the grid
 
 #[gpui_kit::test]
@@ -268,13 +283,44 @@ fn it_can_be_a_list(cx: &mut TestAppContext) {
     t.until("the route", |_| heard.borrow().iter().any(|s| s.contains("details")));
 }
 
+/// Also when it lies further down: not just so far that it can be seen.
+#[gpui_kit::test]
+fn a_place_is_put_at_the_top(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 500, cx);
+    let page = t.page.clone();
+    let first = t.cx.update(|window, _| window.find(("card", 0usize)).bounds().top());
+    page.update(t.cx, |page, cx| page.scroll_to(300, cx));
+    t.until("film 300", |cx| shows(cx, 300));
+    let top = t.cx.update(|window, _| window.find(("card", 300usize)).bounds().top());
+    assert!((top - first).abs() < px(2.), "{top:?} instead of {first:?}");
+}
+
+/// Another look, or a window of another width: the same films are in view.
+#[gpui_kit::test]
+fn what_is_looked_at_stays_in_view(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 500, cx);
+    let page = t.page.clone();
+    page.update(t.cx, |page, cx| page.scroll_to(300, cx));
+    t.until("film 300", |cx| shows(cx, 300));
+    t.cx.simulate_resize(size(px(700.), px(800.)));
+    t.until("film 300 in a narrow window", |cx| shows(cx, 300));
+    t.cx.simulate_resize(size(px(1280.), px(800.)));
+    t.until("film 300 again", |cx| shows(cx, 300));
+    page.update(t.cx, |page, _| page.library.pick_look("mode:list"));
+    t.until("its row", |cx| cx.update(|window, _| window.try_find(("row", 300usize)).is_some_and(|row| row.visible())));
+    page.update(t.cx, |page, _| page.library.pick_look("mode:grid"));
+    t.until("its card", |cx| shows(cx, 300));
+}
+
 #[gpui_kit::test]
 fn suggestions_are_rows_of_cards(cx: &mut TestAppContext) {
     let fake = trial::server();
     let mut t = open(&fake, library(LibraryKind::Movies, 1, 1), cx);
     let page = t.page.clone();
-    t.until("the rows", |cx| page.read_with(cx, |page, _| !page.shelves.is_empty()));
-    let first = page.read_with(t.cx, |page, _| page.shelves[0].id.clone());
+    t.until("the rows", |cx| page.read_with(cx, |page, _| !page.shelves.shelves.is_empty()));
+    let first = page.read_with(t.cx, |page, _| page.shelves.shelves[0].id.clone());
     let heard = said(&page, t.cx);
     click_words(t.cx, (first, 0usize));
     t.until("the route", |_| heard.borrow().iter().any(|s| s.contains("details")));

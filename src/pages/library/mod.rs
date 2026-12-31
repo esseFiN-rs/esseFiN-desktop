@@ -6,14 +6,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
 use essefin_engine::api::Client;
-use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::item_menu::Options;
-use essefin_engine::jellyfin::library::drawn::{Draw, row_cards};
 use essefin_engine::jellyfin::library::jump::{JUMP_DELAY_MS, Jump};
 use essefin_engine::jellyfin::library::multiselect::BulkAction;
-use essefin_engine::jellyfin::library::service::{Library, LibraryEvent, LibraryState, View};
+use essefin_engine::jellyfin::library::service::{BACKDROP_TIME, Library, LibraryEvent, LibraryState, View};
 use essefin_engine::jellyfin::rows::CardAction;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::Start;
@@ -25,7 +22,9 @@ use gpui_kit::component::{Icon, VirtualListScrollHandle, WindowExt as _, h_flex,
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::item_rows::{ItemRows, drawn, text};
 use super::{Around, Said, dealt, load_problem_text};
+use crate::look::behind::Behind;
 use crate::look::cards::{self, BETWEEN, Card, Cards, Pick, RIM, Spot, Touched};
 use crate::look::lists::{problem, scrolling};
 use crate::look::material::{Material as _, Palette};
@@ -56,10 +55,12 @@ pub struct LibraryPage {
     scroll: VirtualListScrollHandle,
     /// How far other lists were scrolled when they were left.
     left: HashMap<u64, Point<Pixels>>,
-    shelves: Vec<Shelf>,
-    /// What each shelf was made of.
-    made_of: Vec<Arc<Vec<BaseItemDto>>>,
+    shelves: ItemRows,
+    behind: Behind,
     frame: Frame,
+    /// What was put at the top when the measures changed last: an item, how much of its row is
+    /// above, and how far down that is.
+    top: (usize, f32, Pixels),
     /// The parts of the filters that are unfolded.
     open: Vec<&'static str>,
     jump: Jump,
@@ -68,6 +69,7 @@ pub struct LibraryPage {
     _events: Task<()>,
     _jumping: Task<()>,
     _asking: Task<()>,
+    _behind: Task<()>,
 }
 
 /// How large everything is, for one room and one list.
@@ -86,12 +88,6 @@ impl Focusable for LibraryPage {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
-}
-
-/// Asks for the drawing of `f`, with what only the window knows.
-fn drawn<T>(width: f32, scale: f32, f: impl FnOnce(&Draw) -> T) -> T {
-    let locale = TEXTS.datetime_locale();
-    f(&Draw { width: f64::from(width), scale: f64::from(scale), locale: &locale, now: Utc::now(), tr_args: &|key, args| TEXTS.tr_args(key, args) })
 }
 
 impl LibraryPage {
@@ -122,15 +118,25 @@ impl LibraryPage {
                 }
             }
         });
+        let behind = library.clone();
+        let behind = runtime::handle().spawn(async move { behind.backdrops().await });
+        let _behind = cx.spawn_in(window, async move |this, cx| {
+            let Ok(items) = behind.await else { return };
+            _ = this.update_in(cx, |this, window, cx| {
+                let sources = items.iter().filter_map(|item| super::backdrop(&this.session.client, item, window)).collect();
+                this.behind.show(sources, BACKDROP_TIME, |this: &mut Self| &mut this.behind, cx);
+            });
+        });
         Self {
             library,
             session,
             state: first,
             scroll: VirtualListScrollHandle::new(),
             left: HashMap::new(),
-            shelves: Vec::new(),
-            made_of: Vec::new(),
+            shelves: ItemRows::default(),
+            behind: Behind::default(),
             frame: Frame::default(),
+            top: (0, 0., px(-1.)),
             open: Vec::new(),
             jump: Jump::default(),
             focus: cx.focus_handle(),
@@ -138,6 +144,7 @@ impl LibraryPage {
             _events,
             _jumping: Task::ready(()),
             _asking: Task::ready(()),
+            _behind,
         }
     }
 
@@ -146,23 +153,7 @@ impl LibraryPage {
             self.left.insert(self.state.list, self.scroll.offset());
             self.scroll.set_offset(self.left.get(&state.list).copied().unwrap_or_default());
         }
-        let (mut old, before) = (std::mem::take(&mut self.shelves), std::mem::take(&mut self.made_of));
-        let scale = window.scale_factor();
-        for row in state.rows.iter() {
-            let same = before.iter().position(|items| Arc::ptr_eq(items, &row.items)).and_then(|_| old.iter().position(|shelf| shelf.id == row.id));
-            let shelf = match same {
-                // (It takes a while with hundreds of genres.)
-                Some(n) => old.swap_remove(n),
-                None => {
-                    let (shape, _) = essefin_engine::jellyfin::cards::resolve_shape(&row.items, &row.card);
-                    let width = shelves::picture_width(shape.aspect().unwrap_or(1.) as f32);
-                    let cards = drawn(width, scale, |draw| row_cards(&self.session, row, draw));
-                    Shelf::new(row.id.clone(), text(&row.title), row.link.clone(), cards, &old)
-                }
-            };
-            self.shelves.push(shelf);
-            self.made_of.push(row.items.clone());
-        }
+        self.shelves.follow(state.rows.clone(), &self.session, window.scale_factor());
         // The first part of the filters is unfolded at first.
         if self.open.is_empty() && self.state.total.is_none() && let Some(first) = state.filters.groups.first() {
             self.open = vec![first.id];
@@ -214,7 +205,7 @@ impl LibraryPage {
     }
 
     fn measure(&mut self, window: &Window) {
-        let (room, many) = (self.room(window), if self.state.view == View::Rows { self.shelves.len() } else { self.many() });
+        let (room, many) = (self.room(window), if self.state.view == View::Rows { self.shelves.shelves.len() } else { self.many() });
         let of = (room.to_bits(), self.state.list, self.state.revision, many);
         if self.frame.of == of && !self.frame.sizes.is_empty() {
             return;
@@ -223,7 +214,7 @@ impl LibraryPage {
         let (mut columns, mut picture) = (1, Size::default());
         let mut sizes: Vec<_> = match self.state.view {
             // A title of 36, 8 under it, and 32 to the next one.
-            View::Rows => self.shelves.iter().map(|s| row(36. + 8. + s.sizes.first().map_or(0., |s| f32::from(s.height)) + 32.)).collect(),
+            View::Rows => self.shelves.shelves.iter().map(|s| row(36. + 8. + s.sizes.first().map_or(0., |s| f32::from(s.height)) + 32.)).collect(),
             _ if self.is_list() => {
                 let headed = |n| self.state.header(n, &|key, args| TEXTS.tr_args(key, args)).is_some();
                 (0..many).map(|n| row(if headed(n) { ROW + GROUP } else { ROW })).collect()
@@ -241,12 +232,44 @@ impl LibraryPage {
         if let Some(last) = sizes.last_mut() {
             last.height += px(FOOT);
         }
-        self.frame = Frame { of, columns, picture, sizes: Rc::new(sizes) };
+        let before = std::mem::replace(&mut self.frame, Frame { of, columns, picture, sizes: Rc::new(sizes) });
+        if before.of.1 == of.1 && self.state.view == View::Items {
+            self.keep_in_view(&before);
+        }
+    }
+
+    /// The window is another one, or a list became a grid: what was at the top still is.
+    fn keep_in_view(&mut self, before: &Frame) {
+        let now = -self.scroll.offset().y;
+        if before.sizes.is_empty() || now <= px(0.) {
+            return;
+        }
+        // (Not anew with every step while a window is drawn larger: it would creep upwards.)
+        let (item, part) = if now == self.top.2 {
+            (self.top.0, self.top.1)
+        } else {
+            let (mut row, mut above) = (0, px(0.));
+            while row + 1 < before.sizes.len() && above + before.sizes[row].height <= now {
+                above += before.sizes[row].height;
+                row += 1;
+            }
+            (row * before.columns, ((now - above) / before.sizes[row].height).clamp(0., 1.))
+        };
+        let row = (item / self.frame.columns).min(self.frame.sizes.len().saturating_sub(1));
+        let above: Pixels = self.frame.sizes[..row].iter().map(|s| s.height).sum();
+        let to = above + self.frame.sizes.get(row).map_or(px(0.), |s| s.height * part);
+        if to != now {
+            self.scroll.set_offset(point(px(0.), -to));
+        }
+        self.top = (item, part, to);
     }
 
     /// Puts item `n` at the top.
     pub fn scroll_to(&mut self, n: usize, cx: &mut Context<Self>) {
-        self.scroll.scroll_to_item(n / self.frame.columns.max(1), ScrollStrategy::Top);
+        // (The toolkit's own way goes only as far as it must for the item to be seen.)
+        let row = (n / self.frame.columns.max(1)).min(self.frame.sizes.len());
+        let above: Pixels = self.frame.sizes[..row].iter().map(|s| s.height).sum();
+        self.scroll.set_offset(point(px(0.), -above));
         cx.notify();
     }
 
@@ -332,7 +355,7 @@ impl LibraryPage {
         let (p, scale, room) = (cx.m3(), window.scale_factor(), self.room(window));
         let line = || div().w_full().pl(px(SIDE));
         if self.state.view == View::Rows {
-            if self.state.more_rows && !self.state.loading && range.end + 2 >= self.shelves.len() {
+            if self.state.more_rows && !self.state.loading && range.end + 2 >= self.shelves.shelves.len() {
                 self.library.more_rows();
             }
             // (A shelf has room for the rim of its cards itself.)
@@ -361,7 +384,7 @@ impl LibraryPage {
                         let blank = div().size_full().rounded(cards::CORNER).bg(p.surface_container_low);
                         return div().flex_none().p(px(RIM)).child(div().w(px(picture.width)).h(px(picture.height)).child(blank)).into_any_element();
                     };
-                    let card = Card { id: ("card", n).into(), at: Spot { row: 0, n }, model: &model, picture, pick: self.pick(n), client: &self.session.client };
+                    let card = Card { id: ("card", n).into(), at: Spot { row: 0, n }, model: &model, picture, pick: self.pick(n), boxed: self.state.look.card.card_layout, client: &self.session.client };
                     card.draw(p, cx).into_any_element()
                 });
                 line().child(h_flex().items_start().gap(px(BETWEEN)).children(cards)).into_any_element()
@@ -371,7 +394,7 @@ impl LibraryPage {
 
     /// What is under the headline and the buttons.
     fn body(&mut self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let bare = self.state.items.is_empty() && self.shelves.is_empty();
+        let bare = self.state.items.is_empty() && self.shelves.shelves.is_empty();
         let busy = self.state.loading;
         let again = cx.listener(|this: &mut Self, _: &ClickEvent, _, _| this.library.again());
         if self.state.view == View::LiveTv {
@@ -443,17 +466,18 @@ impl LibraryPage {
     }
 }
 
-fn text(title: &essefin_engine::jellyfin::rows::Title) -> SharedString {
-    title.text(&|key, args| TEXTS.tr_args(key, args)).into()
-}
 
 impl Cards for LibraryPage {
     fn touched(&mut self, at: Spot, how: Touched, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = self.state.view == View::Rows;
-        let item = if rows { self.state.rows.get(at.row).and_then(|row| row.items.get(at.n)) } else { self.state.items.get(at.n) };
-        let Some(item) = item.cloned() else { return };
-        let click = if rows { self.state.rows[at.row].click } else { self.state.click(at.n) };
-        if !rows && !self.state.actions.is_empty() {
+        if self.state.view == View::Rows {
+            if let Some(said) = self.shelves.touched(&self.session, at, how) {
+                cx.emit(said);
+            }
+            return;
+        }
+        let Some(item) = self.state.items.get(at.n).cloned() else { return };
+        let click = self.state.click(at.n);
+        if !self.state.actions.is_empty() {
             let picks = match how {
                 Touched::Open(keys) => self.state.selection.active() || keys.secondary(cx),
                 Touched::Pick => true,
@@ -463,7 +487,7 @@ impl Cards for LibraryPage {
                 return self.library.select(at.n);
             }
         }
-        if !rows && matches!(how, Touched::Open(_)) && click == CardAction::PlayAllFromHere {
+        if matches!(how, Touched::Open(_)) && click == CardAction::PlayAllFromHere {
             return self.play_from(at.n, window, cx);
         }
         // What is read of the list from here on.
@@ -473,8 +497,8 @@ impl Cards for LibraryPage {
         };
         let is_menu = matches!(how, Touched::Menu(_));
         let options = Options {
-            from_here: (is_menu && !rows && item.is_folder != Some(true)).then(from_here),
-            select: !rows && !self.state.actions.is_empty(),
+            from_here: (is_menu && item.is_folder != Some(true)).then(from_here),
+            select: !self.state.actions.is_empty(),
             ..Default::default()
         };
         let library = self.library.clone();
@@ -488,13 +512,13 @@ impl Cards for LibraryPage {
 
 impl Shelves for LibraryPage {
     fn shelf(&self, n: usize) -> Option<&Shelf> {
-        self.shelves.get(n)
+        self.shelves.shelves.get(n)
     }
     fn client(&self) -> &Client {
         &self.session.client
     }
     fn all_of(&mut self, n: usize, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(route) = self.shelves.get(n).and_then(|shelf| shelf.link.clone()) {
+        if let Some(route) = self.shelves.shelves.get(n).and_then(|shelf| shelf.link.clone()) {
             cx.emit(Said::Open(Box::new(route)));
         }
     }
@@ -514,6 +538,7 @@ impl Render for LibraryPage {
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::back))
             .on_key_down(cx.listener(Self::key))
+            .children(self.behind.draw((0.72, 0.94), p))
             .child(self.head(p, window, cx))
             .children(self.tabs(p, cx))
             .child(body)
