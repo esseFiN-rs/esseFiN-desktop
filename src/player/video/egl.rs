@@ -53,6 +53,61 @@ calls! {
     eglGetProcAddress(*const c_char) -> *const c_void;
 }
 
+/// The few calls of OpenGL itself that are needed here.
+#[derive(Clone, Copy)]
+struct Seal {
+    bind: unsafe extern "C" fn(u32, u32),
+    disable: unsafe extern "C" fn(u32),
+    mask: unsafe extern "C" fn(u8, u8, u8, u8),
+    colour: unsafe extern "C" fn(f32, f32, f32, f32),
+    clear: unsafe extern "C" fn(u32),
+}
+
+impl Seal {
+    /// # Safety
+    /// `c` are the calls of EGL.
+    unsafe fn new(c: &Calls) -> anyhow::Result<Self> {
+        /// # Safety
+        /// `name` has the type `F`.
+        unsafe fn call<F: Copy>(c: &Calls, name: &CStr) -> anyhow::Result<F> {
+            // SAFETY: a name with its end; an address that is not null is that of the call.
+            let at = unsafe { (c.eglGetProcAddress)(name.as_ptr()) };
+            ensure!(!at.is_null(), "OpenGL has no {name:?}");
+            const { assert!(size_of::<F>() == size_of::<*const c_void>()) };
+            // SAFETY: as large as an address, and of the type the caller says.
+            Ok(unsafe { std::mem::transmute_copy(&at) })
+        }
+        // SAFETY: the types are those of the specification.
+        unsafe {
+            Ok(Self {
+                bind: call(c, c"glBindFramebuffer")?,
+                disable: call(c, c"glDisable")?,
+                mask: call(c, c"glColorMask")?,
+                colour: call(c, c"glClearColor")?,
+                clear: call(c, c"glClear")?,
+            })
+        }
+    }
+
+    /// Makes the picture opaque everywhere; its colours stay.
+    ///
+    /// # Safety
+    /// A context is current.
+    unsafe fn close(&self) {
+        // SAFETY: as the caller says. The state is that of a new context again afterwards, as mpv
+        // expects it.
+        unsafe {
+            (self.bind)(0x8D40, 0);
+            (self.disable)(0x0C11);
+            (self.mask)(0, 0, 0, 1);
+            (self.colour)(0., 0., 0., 1.);
+            (self.clear)(0x4000);
+            (self.colour)(0., 0., 0., 0.);
+            (self.mask)(1, 1, 1, 1);
+        }
+    }
+}
+
 /// Wayland's own part: a window of a size, around a surface that has none.
 struct Sized {
     window: Ptr,
@@ -124,6 +179,8 @@ pub struct Egl {
     display: Ptr,
     config: Ptr,
     context: Ptr,
+    /// Where the surface has an alpha channel.
+    seal: Option<Seal>,
     on: On,
     // (Last: the calls are in it.)
     _library: Library,
@@ -164,15 +221,20 @@ impl Egl {
             let config = match target {
                 // Under X11 it stores colours as the window does.
                 Target::Xcb { visual: Some(visual), .. } => all.iter().find(|c| is(**c, WINDOW_VISUAL, visual as c_int)),
-                // Nothing shows through the video.
-                _ => all.iter().find(|c| is(**c, 0x3021, 0)).or(all.first()),
+                // With an alpha channel, although nothing shows through the video ([`Seal`]). Without one
+                // the desktop knows that nobody sees what is below, and that is the surface the window
+                // gets its beat from: in fullscreen niri then has the controls drawn once a second.
+                _ => all.iter().find(|c| is(**c, 0x3021, 8)).or(all.first()),
             };
             let config = *config.context("OpenGL cannot draw on this window")?;
             let on = On::new(&c, display, config, target, size)?;
             let context = (c.eglCreateContext)(display, config, null_mut(), [0x3098, 3, 0x30FB, 3, 0x3038].as_ptr());
             ensure!(!context.is_null(), "no OpenGL 3.3 ({:#x})", (c.eglGetError)());
-            let made = Self { calls: c, display, config, context, on, _library: library };
+            let mut made = Self { calls: c, display, config, context, seal: None, on, _library: library };
             made.current()?;
+            if matches!(target, Target::Wayland { .. }) {
+                made.seal = Some(Seal::new(&made.calls)?);
+            }
             Ok(made)
         }
     }
@@ -218,6 +280,9 @@ impl Egl {
     pub fn swap(&self) -> anyhow::Result<()> {
         // SAFETY: both are alive, and current on this thread.
         unsafe {
+            if let Some(seal) = &self.seal {
+                seal.close();
+            }
             ensure!((self.calls.eglSwapBuffers)(self.display, self.on.surface) != 0, "a picture was not shown ({:#x})", (self.calls.eglGetError)());
         }
         Ok(())
