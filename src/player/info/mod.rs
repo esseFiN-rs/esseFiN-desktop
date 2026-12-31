@@ -67,8 +67,6 @@ pub struct Info {
     handles: RefCell<HashMap<SharedString, FocusHandle>>,
     /// Those of them that are there now.
     drawn: RefCell<HashSet<SharedString>>,
-    /// The tab that is open is to have the keys.
-    to_tab: bool,
     /// The button the pointer is on, and whether its name shows.
     over: Option<&'static str>,
     tip: bool,
@@ -91,7 +89,6 @@ impl Info {
             tabs: Default::default(),
             handles: RefCell::default(),
             drawn: RefCell::default(),
-            to_tab: false,
             over: None,
             tip: false,
             _resting: Task::ready(()),
@@ -127,9 +124,10 @@ impl Info {
         (self.small, self.tabs) = Default::default();
     }
 
-    /// The keys go to the tab that is open.
-    pub fn focus_tab(&mut self) {
-        self.to_tab = true;
+    #[cfg(test)]
+    pub fn focus_tab(&self, window: &mut Window, cx: &mut App) {
+        let n = self.state.tabs.iter().position(|(tab, _)| *tab == self.state.tab).unwrap();
+        window.focus(&self.handle(&tab_id(n), cx), cx);
     }
 
     fn handle(&self, id: &SharedString, cx: &App) -> FocusHandle {
@@ -154,7 +152,7 @@ impl Info {
 
     /// The keys go along when another tab opens.
     fn follow_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.place.large || !std::mem::take(&mut self.to_tab) && !self.on_tabs(window) {
+        if !self.place.large || !self.on_tabs(window) {
             return;
         }
         if let Some(n) = self.state.tabs.iter().position(|(tab, _)| *tab == self.state.tab) {

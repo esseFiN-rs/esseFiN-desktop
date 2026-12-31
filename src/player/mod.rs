@@ -1,5 +1,4 @@
 //! The player as people see it. The video, and everything that is decided about it, are the engine's.
-#![allow(dead_code, unused_imports)]
 
 mod button;
 mod controls;
@@ -30,14 +29,13 @@ mod style;
 mod tracks;
 mod video;
 
+#[cfg(test)]
 pub use controls::Controls;
 pub use ends::finish;
-pub use fit::Has;
-pub use menu::Row;
-pub use offers::{Drop, Note, Question, Skip, UpNext};
+#[cfg(test)]
+pub use offers::Skip;
 pub use essefin_engine::video::player::Player;
 pub use page::{Desk, PlayerPage, Said, facts, mods, name as key_name, program};
-pub use osd::{Ask, Bubble, Osd, Side, Tile};
+#[cfg(test)]
+pub use osd::Ask;
 pub use presence::bind_keys;
-pub use signs::{Cover, Level as Loudness};
-pub use tracks::{Level, Line, Tracks};

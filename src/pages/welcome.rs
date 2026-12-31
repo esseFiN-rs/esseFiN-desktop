@@ -223,6 +223,23 @@ mod tests {
         t.until("the servers", |cx| cx.update(|window, _| window.try_find("connect").is_some()));
     }
 
+    /// Behind it the page to sign in with waits, and its field has the keys as soon as it shows.
+    #[gpui_kit::test]
+    fn the_keys_are_where_one_looks(cx: &mut TestAppContext) {
+        let storage = Storage::in_memory();
+        let all = trial::dictionaries(AppSettings::new(storage.clone()), true);
+        let fake = trial::server();
+        let mut t = trial::first(storage, Arc::new(MemoryTokens::default()), all, cx);
+        t.cx.simulate_keystrokes("f1");
+        t.until("the shortcuts", |cx| cx.update(|window, _| window.try_find("shortcuts").is_some()));
+        t.cx.simulate_keystrokes("escape");
+        t.cx.run_until_parked();
+        click(&mut t, "welcome-without");
+        t.cx.simulate_input(&fake.addr.to_string());
+        t.cx.simulate_keystrokes("enter");
+        t.until("the sign-in page", |cx| cx.update(|window, _| window.try_find("typing").is_some()));
+    }
+
     #[gpui_kit::test]
     fn no_dictionary_is_fetched_for_those_who_want_none(cx: &mut TestAppContext) {
         let storage = Storage::in_memory();

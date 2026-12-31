@@ -42,6 +42,7 @@ pub use info::{facts, program};
 use small::Small;
 use crate::look::material::{self, on_video};
 use crate::look::pictures::{Gallery, Source};
+use crate::system::screens::Place;
 use crate::words::{TEXTS, tr, tr_with};
 
 /// A click waits this long: it may be the first of two.
@@ -74,6 +75,8 @@ pub struct Desk {
 #[derive(Clone, Debug)]
 pub enum Said {
     /// The video is over, or somebody left it. It showed these items, the last one on this page.
+    // (For the page of an item, which is not built yet.)
+    #[allow(dead_code)]
     Closed { played: Vec<String>, last: Option<Box<Route>> },
     /// The sheet of all keys is wanted.
     Shortcuts,
@@ -94,6 +97,8 @@ pub struct PlayerPage {
     state: PlayerState,
     position: Position,
     here: Here,
+    /// Tells which screen the window is on.
+    middle: Place,
     /// Small pictures for the seek bar, the latest last.
     sheets: Vec<(String, Arc<RenderImage>)>,
     drawn: bool,
@@ -147,6 +152,7 @@ impl PlayerPage {
     pub fn new(session: Arc<Session>, desk: Desk, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let client = session.client.clone();
         let settings = desk.settings.clone();
+        let middle = Place::default();
         let options = Options {
             settings: desk.settings,
             folder: desk.folder,
@@ -154,6 +160,9 @@ impl PlayerPage {
             pictures: desk.pictures,
             texts: &TEXTS,
             drawn: desk.drawn,
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            display: above::screens(window, &middle),
+            #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
             display: None,
             name: crate::NAME.into(),
             mpv: desk.mpv,
@@ -242,6 +251,7 @@ impl PlayerPage {
             state: PlayerState::default(),
             position: Position::default(),
             here: Here { client: Some(client), locale: TEXTS.datetime_locale(), ..Default::default() },
+            middle,
             sheets: Vec::new(),
             drawn: desk.drawn,
             video: None,
@@ -772,6 +782,8 @@ impl PlayerPage {
     fn tell_around(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tell_window(window, cx);
         self.place_notes(window, cx);
+        let middle = window.bounds().center().map(|v| (f32::from(v) * window.scale_factor()) as i32);
+        self.middle.set(middle.x, middle.y);
         let small = self.small.as_ref().filter(|s| s.there).map(|s| s.view.read(cx).clearance());
         let c = self.controls.read(cx);
         let now = Around {

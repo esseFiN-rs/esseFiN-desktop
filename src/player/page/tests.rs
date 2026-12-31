@@ -207,7 +207,7 @@ fn hidden_controls_rest(cx: &mut TestAppContext) {
     // And they are right when they come.
     w.t.cx.simulate_keystrokes("enter");
     w.t.until("the controls", |cx| cx.update(|window, _| window.try_find("time").is_some()));
-    let (at, shown) = page.read_with(w.t.cx, |p, cx| (p.position.time.clone(), p.controls.read(cx).osd().position.clone()));
+    let (at, shown) = page.read_with(w.t.cx, |p, cx| (p.position.time.clone(), p.controls.read(cx).osd.position.clone()));
     assert_eq!(shown, at);
 }
 

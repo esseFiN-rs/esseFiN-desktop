@@ -99,6 +99,8 @@ pub struct Shell {
     settings: AppSettings,
     /// The questions of the first start, until they are answered. Everything else waits behind.
     welcome: Option<Entity<Welcome>>,
+    /// What gets the keys then.
+    behind: Option<FocusHandle>,
     sign_in: SignIn,
     stage: Stage,
     places: Places,
@@ -145,6 +147,8 @@ impl Shell {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
         let settings_page = cx.new(|cx| SettingsPage::new(settings.clone(), dictionaries.clone(), desk.settings.clone(), window, cx));
         let _subscriptions = vec![
+            // The page with what had the keys is gone, and shortcuts need them somewhere.
+            cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx)),
             // The desktop turned light or dark. It also says so only after the window is there, so
             // this is what makes the first page dark.
             cx.observe_window_appearance(window, |this, window, cx| material::apply_mode(this.settings.theme(), Some(window), cx)),
@@ -162,7 +166,7 @@ impl Shell {
                 welcome::Said::Recolour => this.colour(this.source, window, cx),
                 welcome::Said::Done => {
                     this.welcome = None;
-                    this.focus.focus(window, cx);
+                    this.behind.take().unwrap_or_else(|| this.focus.clone()).focus(window, cx);
                     this.shown_afresh(cx);
                 }
             })
@@ -174,6 +178,7 @@ impl Shell {
             settings,
             _fetching: Self::follow_dictionaries(&dictionaries, window, cx),
             welcome,
+            behind: None,
             sign_in,
             stage: Self::starting(window, cx),
             places,
@@ -348,6 +353,10 @@ impl Shell {
             self.no_player(window, cx);
         }
         self.stage = stage;
+        if self.welcome.is_some() {
+            self.behind = window.focused(cx);
+            self.focus.focus(window, cx);
+        }
         self.shown_afresh(cx);
     }
 
@@ -829,7 +838,8 @@ mod tests {
 
     use essefin_engine::jellyfin::account::Saving;
     use essefin_engine::jellyfin::sign_in::{QuickConnect, SignInState};
-    use essefin_engine::jellyfin::tokens::TokenStore as _;
+    use essefin_engine::jellyfin::tokens::{MemoryTokens, TokenStore as _};
+    use essefin_engine::settings::storage::Storage;
     use fake_server::{Answer, Rule, SERVER_ID};
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
@@ -871,6 +881,43 @@ mod tests {
         t.until("the server to be asked", |cx| shell.read_with(cx, busy));
         t.cx.update(|window, cx| window.press("escape", cx));
         t.until("the end of it", |cx| shell.read_with(cx, |shell, cx| !busy(shell, cx)));
+    }
+
+    /// The field somebody signed in with is gone, and the keys must not go with it.
+    #[gpui_kit::test]
+    fn shortcuts_work_right_after_signing_in(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let mut t = trial::open(Storage::in_memory(), Arc::new(MemoryTokens::default()), cx);
+        t.until("the servers", |cx| cx.update(|window, _| window.try_find("connect").is_some()));
+        t.cx.simulate_input(&fake.addr.to_string());
+        t.cx.simulate_keystrokes("enter");
+        t.until("the sign-in page", |cx| cx.update(|window, _| window.try_find("typing").is_some()));
+        t.cx.update(|window, cx| window.click("typing", cx));
+        t.cx.run_until_parked();
+        t.cx.simulate_input("demo");
+        t.cx.simulate_keystrokes("enter");
+        let shell = t.page.clone();
+        t.until("home", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::SignedIn(..))));
+        t.cx.simulate_keystrokes("f1");
+        t.until("the shortcuts", |cx| cx.update(|window, _| window.try_find("shortcuts").is_some()));
+    }
+
+    /// A page can be left while a field of it has the keys.
+    #[gpui_kit::test]
+    fn shortcuts_work_after_going_back(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        t.until("the settings button", |cx| cx.update(|window, _| window.try_find("settings").is_some()));
+        t.cx.update(|window, cx| window.click("settings", cx));
+        t.until("the settings", |cx| cx.update(|window, _| window.try_find("settings-search").is_some()));
+        t.cx.update(|window, cx| window.click("settings-search", cx));
+        t.cx.simulate_input("x");
+        t.cx.simulate_keystrokes("alt-left");
+        t.cx.run_until_parked();
+        assert!(t.cx.update(|window, _| window.try_find("settings-search").is_none()));
+        t.cx.simulate_keystrokes("f1");
+        t.until("the shortcuts", |cx| cx.update(|window, _| window.try_find("shortcuts").is_some()));
     }
 
     /// The tick stands beside the password, but it is about any way in.

@@ -65,7 +65,8 @@ impl Pages<'_> {
     }
     fn click(&mut self, id: impl Into<SharedString>) {
         let id = id.into();
-        self.comes(id.clone());
+        // (The word of a change comes a moment after it.)
+        self.t.until(&id.clone(), |cx| cx.update(|window, _| window.try_find(id.clone()).is_some_and(|e| e.disabled() != Some(true))));
         self.t.cx.update(|window, cx| window.click(id, cx));
         self.t.cx.run_until_parked();
     }
@@ -114,7 +115,7 @@ fn an_option_is_set_and_saved(cx: &mut TestAppContext) {
     let usable = |p: &mut Pages, id: &'static str| p.t.cx.update(|window, _| window.find(id).disabled() != Some(true));
     assert!(!usable(&mut p, "mpv-save") && !usable(&mut p, "mpv-revert"));
     p.fill("mpv-set:yours contrast", "9");
-    p.until("the change", |s| s.dirty);
+    p.until("the change", |s| s.dirty && s.can_save);
     p.t.cx.run_until_parked();
     assert!(usable(&mut p, "mpv-save") && usable(&mut p, "mpv-revert"));
     assert_eq!(p.file("mpv.conf"), "# mine\ncontrast=7\ndeband=yes\n");

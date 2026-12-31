@@ -93,10 +93,7 @@ fn keys_go_on_when_it_is_gone(cx: &mut TestAppContext) {
     w.ask(Ask::Info(Press::Size));
     w.until_info("it", |s| s.open && s.large);
     let info = w.controls().read_with(w.t.cx, |c, _| c.info_view());
-    info.update(w.t.cx, |info, cx| {
-        info.focus_tab();
-        cx.notify();
-    });
+    w.t.cx.update(|window, cx| info.update(cx, |info, cx| info.focus_tab(window, cx)));
     w.t.cx.run_until_parked();
     assert!(w.t.cx.update(|window, cx| info.read(cx).has_keys(window)));
     w.ask(Ask::Info(Press::Close));

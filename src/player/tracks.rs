@@ -523,7 +523,7 @@ fn head(id: &'static str, name: SharedString, value: SharedString, st: Style) ->
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Modifiers, ScrollDelta, ScrollEvent, SharedString, TestAppContext, point, px, size};
+    use gpui_kit::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 
     use super::super::osd::{Ask, Osd};
     use super::super::seen::{Seen, open, osd};

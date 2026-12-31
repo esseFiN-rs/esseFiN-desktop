@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 use std::sync::LazyLock;
 use std::time::Instant;
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -13,7 +13,6 @@ use super::button::Tip;
 use super::controls::Controls;
 use super::fit::Fit;
 use super::minimal::{SMALL, digits, go_back, over_seek_bar, width_of};
-use super::osd::Ask;
 use super::rail::Rail;
 
 const TITLE: f32 = 16.;
@@ -314,7 +313,7 @@ mod tests {
         s.after(400);
         let skip = s.place("skip-now").unwrap();
         assert!(skip.bottom() <= panel.top() && skip.right() <= panel.right(), "{skip:?} {panel:?}");
-        let rows = vec![super::super::Row { id: "a".into(), name: "A".into(), ..Default::default() }];
+        let rows = vec![super::super::menu::Row { id: "a".into(), name: "A".into(), ..Default::default() }];
         let right = f32::from(s.place("settings").unwrap().right());
         s.t.cx.update(|window, cx| s.t.page.update(cx, |c, cx| c.open_menu("Settings".into(), rows, "settings", right, window, cx)));
         s.t.cx.run_until_parked();

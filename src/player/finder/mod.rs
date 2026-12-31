@@ -307,6 +307,7 @@ impl Controls {
         self.finder.update(cx, |finder, cx| finder.show_more(id, rows, cx));
     }
 
+    #[cfg(test)]
     pub fn finder_view(&self) -> Entity<Finding> {
         self.finder.clone()
     }

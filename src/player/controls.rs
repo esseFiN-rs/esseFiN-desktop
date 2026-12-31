@@ -120,10 +120,6 @@ impl Controls {
         }
     }
 
-    pub fn osd(&self) -> &Osd {
-        &self.osd
-    }
-
     pub fn show(&mut self, osd: Osd, cx: &mut Context<Self>) {
         // Its card is large, and whoever wants them brings them back.
         let comes = osd.up_next.is_some() && self.osd.up_next.is_none();

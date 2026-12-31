@@ -187,7 +187,8 @@ fn the_large_one_has_tabs(cx: &mut TestAppContext) {
 fn keys_walk_through_tabs_and_scroll(cx: &mut TestAppContext) {
     let mut s = open(cx, osd(), 1280., 720.);
     show(&mut s, long(Tab::Summary));
-    s.tell(|c, cx| c.info_view().update(cx, |info, _| info.focus_tab()));
+    let info = s.t.page.read_with(s.t.cx, |c, _| c.info_view());
+    s.t.cx.update(|window, cx| info.update(cx, |info, cx| info.focus_tab(window, cx)));
     s.after(0);
     for (key, press) in [("right", Press::Step(1)), ("left", Press::Step(-1)), ("enter", Press::Select(Tab::Summary)), ("space", Press::Select(Tab::Summary))] {
         s.keys(key);
