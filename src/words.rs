@@ -31,7 +31,8 @@ pub mod tests {
         let mut asked = Vec::new();
         for file in files {
             let code = std::fs::read_to_string(file).unwrap();
-            asked.extend(code.split('"').skip(1).step_by(2).filter(|s| looks_like_a_key(s)).map(str::to_owned));
+            // (It is a name, and no text.)
+            asked.extend(code.split('"').skip(1).step_by(2).filter(|s| looks_like_a_key(s) && *s != "OpenGL").map(str::to_owned));
             asked.extend(code.split("tr(\"").skip(1).filter_map(|s| s.split_once('"')).map(|(key, _)| key.to_owned()));
         }
         assert!(asked.len() > 20, "only {asked:?}");

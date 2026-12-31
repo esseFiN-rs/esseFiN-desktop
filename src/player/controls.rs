@@ -6,11 +6,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use essefin_engine::video::player::info::InfoState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::fit::Fit;
 use super::glide::Glide;
+use super::info::{Info, Press, Room, Wish};
 use super::menu::{Menu, Row};
 use super::osd::{Ask, Osd};
 use super::offers::Offers;
@@ -54,14 +56,22 @@ pub struct Controls {
     pub(super) over_all: Option<Over>,
     pub(super) signs: Signs,
     pub(super) offers: Offers,
+    pub(super) info: Entity<Info>,
+    /// Where the playback info lies, and what is left beside it.
+    pub(super) free: Room,
     _resting: Task<()>,
+    _info: Subscription,
 }
 
 impl EventEmitter<Ask> for Controls {}
 
 impl Controls {
     pub fn new(osd: Osd, cx: &mut Context<Self>) -> Self {
+        let info = cx.new(|cx| Info::new(Style::minimal(), cx));
         Self {
+            _info: cx.subscribe(&info, |_, _, press: &Press, cx| cx.emit(Ask::Info(press.clone()))),
+            info,
+            free: Room::default(),
             presence: Presence::new(osd.cover.is_some(), cx),
             above: px(0.),
             room: (0., 0.),
@@ -88,6 +98,7 @@ impl Controls {
     pub fn dress(&mut self, style: Style, cx: &mut Context<Self>) {
         if self.style != style {
             self.style = style;
+            self.info.update(cx, |info, cx| info.dress(style, cx));
             cx.notify();
         }
     }
@@ -104,6 +115,58 @@ impl Controls {
             self.sleep(cx);
         }
         cx.notify();
+    }
+
+    /// What the playback info says.
+    pub fn show_info(&mut self, state: InfoState, cx: &mut Context<Self>) {
+        self.info.update(cx, |info, cx| info.show(state, cx));
+        cx.notify();
+    }
+
+    fn free(&self, fit: &Fit, window: &Window, cx: &App) -> Room {
+        let info = self.info.read(cx);
+        Room::new(fit, Wish {
+            open: info.state.open,
+            large: info.state.large,
+            gives_way: self.has_tracks(),
+            offer: self.offer_width(fit, window),
+            card: info.high.get(),
+        })
+    }
+
+    /// Whether it is drawn large, how wide it is then, and how wide everything is.
+    pub fn info_layout(&self, window: &Window, cx: &App) -> (bool, f32, f32) {
+        let fit = self.fit();
+        let free = self.free(&fit, window, cx);
+        (free.info.is_some_and(|p| p.large), free.wide, fit.width)
+    }
+
+    /// Where its right edge stands. The small card has the left edge of the window.
+    pub fn info_edge(&self) -> f32 {
+        self.free.info.filter(|p| p.large).map_or(0., |p| p.left + p.width)
+    }
+
+    /// How far it stays from the sides of the window, as the notes do.
+    pub fn info_side(&self) -> f32 {
+        self.fit().edge()
+    }
+
+    /// Puts it where it has room now.
+    fn put_info(&mut self, fit: &Fit, window: &Window, cx: &mut Context<Self>) {
+        self.free = self.free(fit, window, cx);
+        if let Some(place) = self.free.info {
+            self.info.update(cx, |info, cx| info.put(place, fit.s, cx));
+        }
+    }
+
+    /// Under the row of buttons, over everything that shows on the video.
+    pub(super) fn info_layer(&self) -> Option<impl IntoElement + use<>> {
+        let place = self.free.info?;
+        Some(div().absolute().left(px(place.left)).top(px(place.top)).child(self.info.clone()))
+    }
+
+    pub fn info_view(&self) -> Entity<Info> {
+        self.info.clone()
     }
 
     /// So much of the window is not theirs: a bar over them.
@@ -294,6 +357,7 @@ impl Render for Controls {
         let view = window.viewport_size();
         self.room = (f32::from(view.width), f32::from(view.height - self.above));
         let fit = self.fit();
+        self.put_info(&fit, window, cx);
         let all = self.all(&fit, window, cx);
         self.surface(fit, all.into_any_element(), cx)
     }

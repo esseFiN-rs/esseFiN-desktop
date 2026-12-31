@@ -79,6 +79,7 @@ impl Controls {
             .line_height(relative(TEXT))
             .children(self.signs_under(fit, cx))
             .children(top)
+            .children(self.info_layer())
             .children(foot)
             .children(self.skip_sign(fit, cx))
             .children(self.offers_layer(fit, window, cx))

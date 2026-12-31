@@ -2,6 +2,9 @@
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod above;
+mod info;
+#[cfg(test)]
+mod info_tests;
 mod small;
 #[cfg(test)]
 mod small_tests;
@@ -53,6 +56,8 @@ pub struct Desk {
     /// The app's own settings: which look the controls have.
     pub app: AppSettings,
     pub settings: DesktopSettings,
+    /// Where the settings are, to be named to whoever looks for a fault.
+    pub config: PathBuf,
     /// Its own folder: remembered shows, added subtitles, and `mpv/` with the user's own settings.
     pub folder: PathBuf,
     pub cache: PathBuf,
@@ -97,11 +102,14 @@ pub struct PlayerPage {
     /// It was Backspace that asked to go back.
     backspace: bool,
     told: Around,
+    /// What the engine knows of the window, and of how the playback info lies in it.
+    told_window: Option<essefin_engine::video::player::info::Window>,
+    told_layout: Option<(bool, f32, f32)>,
     _moves: Task<()>,
     _click: Task<()>,
     _sheet: Task<()>,
     _colour: Task<()>,
-    _following: [Task<()>; 3],
+    _following: [Task<()>; 4],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -150,6 +158,8 @@ impl PlayerPage {
         let player = Player::new(session, options);
         let controls = cx.new(|cx| Controls::new(Osd::default(), cx));
         let (mut state, mut position, mut events) = (player.watch(), player.position(), player.events());
+        player.info().program(info::program(&desk.config, window));
+        let mut facts = player.info().watch();
         let _following = [
             cx.spawn_in(window, async move |this, cx| {
                 loop {
@@ -174,6 +184,14 @@ impl PlayerPage {
                         if events.is_closed() { break } else { continue }
                     };
                     if this.update_in(cx, |this, window, cx| this.heard(event, window, cx)).is_err() {
+                        break;
+                    }
+                }
+            }),
+            cx.spawn_in(window, async move |this, cx| {
+                while facts.changed().await.is_ok() {
+                    let now = facts.borrow_and_update().clone();
+                    if this.update_in(cx, |this, window, cx| this.follow_info(now, window, cx)).is_err() {
                         break;
                     }
                 }
@@ -218,6 +236,8 @@ impl PlayerPage {
             entered: false,
             backspace: false,
             told: Around::default(),
+            told_window: None,
+            told_layout: None,
             _click: Task::ready(()),
             _sheet: Task::ready(()),
             _colour: Task::ready(()),
@@ -267,6 +287,11 @@ impl PlayerPage {
 
     fn follow(&mut self, state: PlayerState, window: &mut Window, cx: &mut Context<Self>) {
         let before = std::mem::replace(&mut self.state, state);
+        let item = |state: &PlayerState| state.playing.as_ref().and_then(|p| p.item.id.clone());
+        if item(&before) != item(&self.state) {
+            let info = self.controls.read(cx).info_view();
+            info.update(cx, |info, _| info.begin());
+        }
         self.here.mini = self.offers_small();
         if self.state.open && !before.open {
             self.enter_screen(window, cx);
@@ -414,7 +439,6 @@ impl PlayerPage {
                 return;
             }
         }
-        let mut say = |text: String| window.push_notification(Notification::info(text), cx);
         match event {
             PlayerEvent::Flash { icon, text, for_time } => self.controls.update(cx, |c, cx| c.flash(icon, text.into(), for_time, cx)),
             PlayerEvent::Level(level) => self.controls.update(cx, |c, cx| c.level(shown::loudness(level), cx)),
@@ -423,10 +447,10 @@ impl PlayerPage {
                 let text = if secs == 1 { tr("ValueOneSecond") } else { tr_with("ValueSeconds", &[&secs.to_string()]) };
                 self.controls.update(cx, |c, cx| c.skipped(side, text, for_time, cx));
             }
-            PlayerEvent::Say(text) | PlayerEvent::FrameSaved { text, .. } => say(text),
-            PlayerEvent::Failed(text) => window.push_notification(Notification::error(text), cx),
+            PlayerEvent::Say(text) | PlayerEvent::FrameSaved { text, .. } => self.note(Notification::info(text), window, cx),
+            PlayerEvent::Failed(text) => self.note(Notification::error(text), window, cx),
             PlayerEvent::FrameCopied { text, frame } => {
-                say(text);
+                self.note(Notification::info(text), window, cx);
                 self.copy(frame, cx);
             }
             PlayerEvent::Forgotten { text, undo, .. } => {
@@ -438,7 +462,7 @@ impl PlayerPage {
                         note.dismiss(window, cx);
                     }))
                 });
-                window.push_notification(note, cx);
+                self.note(note, window, cx);
             }
             PlayerEvent::Closed { played, last } => cx.emit(Said::Closed { played, last: last.map(Box::new) }),
             PlayerEvent::Wants(what) => self.wanted(what, window, cx),
@@ -484,11 +508,10 @@ impl PlayerPage {
             Wants::Shortcuts => cx.emit(Said::Shortcuts),
             Wants::MiniPlayer if self.small.is_some() => self.grow(true, window, cx),
             Wants::MiniPlayer => self.shrink(window, cx),
-            Wants::LockTouch
-            | Wants::FindSubtitles
-            | Wants::Statistics
-            | Wants::StatisticsSize
-            | Wants::StatisticsPage(_) => window.push_notification(tr("MessageNotBuiltYet"), cx),
+            Wants::Statistics => self.player.info().toggle(),
+            Wants::StatisticsSize => self.player.info().toggle_size(),
+            Wants::StatisticsPage(by) => self.player.info().step(by),
+            Wants::LockTouch | Wants::FindSubtitles => self.note(tr("MessageNotBuiltYet").into(), window, cx),
         }
     }
 
@@ -503,7 +526,7 @@ impl PlayerPage {
     }
 
     /// Something of the window opened over it, or closed. The video runs on.
-    pub fn set_covered(&mut self, covered: bool, window: &Window, cx: &mut Context<Self>) {
+    pub fn set_covered(&mut self, covered: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.covered = covered;
         self.tell_around(window, cx);
     }
@@ -516,7 +539,9 @@ impl PlayerPage {
         if !whole && self.entered && window.is_fullscreen() {
             return self.fullscreen(window, cx);
         }
-        self.player.leave();
+        if !self.close_info(cx) {
+            self.player.leave();
+        }
     }
 
     fn fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -573,6 +598,7 @@ impl PlayerPage {
             Ask::Reset => p.reset(),
             Ask::Mini => self.wanted(Wants::MiniPlayer, window, cx),
             Ask::Fullscreen => self.fullscreen(window, cx),
+            Ask::Info(press) => self.info_asked(press, window, cx),
             Ask::Look(at) => self.look(*at, cx),
             Ask::Mouse { button, double, keys } => self.mouse(*button, *double, keys, window, cx),
             Ask::Wheel { x, y, steps, keys } => {
@@ -603,11 +629,11 @@ impl PlayerPage {
     }
 
     fn pick_subtitles(&self, cx: &mut Context<Self>) {
-        let options = PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr("SubAddFile")) };
+        let options = PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr("SubAddFile")) };
         let (picked, player) = (cx.prompt_for_paths(options), self.player.clone());
         cx.spawn(async move |_, _| {
             if let Ok(Ok(Some(files))) = picked.await {
-                files.into_iter().for_each(|file| player.add_subtitles(file));
+                player.add_subtitles(files);
             }
         })
         .detach();
@@ -640,7 +666,13 @@ impl PlayerPage {
         }
     }
 
-    fn key(&mut self, e: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // (With Shift too it is the picture, and the player's.)
+        let copies = e.keystroke.key == "c" && e.keystroke.modifiers.secondary(cx) && !e.keystroke.modifiers.shift;
+        if copies && self.controls.read(cx).info_view().read(cx).state.open {
+            cx.stop_propagation();
+            return self.copy_info(window, cx);
+        }
         let (name, control_focused) = (name(&e.keystroke), !self.controls.focus_handle(cx).is_focused(window));
         self.backspace = name == "backspace";
         if self.player.key_down(Key { name, mods: mods(&e.keystroke.modifiers), repeat: e.is_held, control_focused }, false) {
@@ -680,14 +712,16 @@ impl PlayerPage {
     }
 
     fn falls(&mut self, files: &ExternalPaths, cx: &mut Context<Self>) {
-        files.paths().iter().filter(|f| takes(f)).for_each(|f| self.player.add_subtitles(f.clone()));
+        self.player.add_subtitles(files.paths().iter().filter(|f| takes(f)).cloned().collect());
         self.here.drop = None;
         self.show(cx);
     }
 
     // ------------------------------------------------------------------ what the engine is to know
 
-    fn tell_around(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn tell_around(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tell_window(window, cx);
+        self.place_notes(window, cx);
         let small = self.small.as_ref().filter(|s| s.there).map(|s| s.view.read(cx).clearance());
         let c = self.controls.read(cx);
         let now = Around {
@@ -717,6 +751,7 @@ impl Render for PlayerPage {
             let this = cx.weak_entity();
             cx.defer(move |cx| _ = this.update(cx, |this, cx| this.show(cx)));
         }
+        self.tell_window(window, cx);
         div()
             .id("player-page")
             .relative()

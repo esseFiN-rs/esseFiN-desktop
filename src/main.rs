@@ -68,6 +68,7 @@ fn main() -> anyhow::Result<()> {
     let desk = player::Desk {
         app: settings.clone(),
         settings: DesktopSettings::load_from_dir(&profile.config)?,
+        config: profile.config.clone(),
         folder: profile.data.clone(),
         cache: profile.cache.join("video"),
         pictures: dirs::picture_dir(),

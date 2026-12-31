@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{Modifiers, MouseButton, RenderImage, SharedString};
 
 use super::fit::Has;
+use super::info::Press;
 use super::offers::{Drop, Note, Question, Skip, UpNext};
 use super::signs::Cover;
 use super::tracks::Tracks;
@@ -124,6 +125,8 @@ pub enum Ask {
     Reset,
     Mini,
     Fullscreen,
+    /// Something on the playback info.
+    Info(Press),
     /// The pointer is over this part of the seek bar, or left it.
     Look(Option<f32>),
     /// A click on the picture.

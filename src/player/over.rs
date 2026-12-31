@@ -98,6 +98,19 @@ impl Controls {
         self.over_all.is_some()
     }
 
+    /// The rows of the menu that is open.
+    #[cfg(test)]
+    pub fn menu_ids(&self) -> Vec<String> {
+        match self.over_all.as_ref().map(|over| &over.what) {
+            Some(What::Menu(menu)) => menu.rows.iter().map(|r| r.id.clone()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn has_tracks(&self) -> bool {
+        self.over_all.as_ref().is_some_and(|over| matches!(over.what, What::Tracks(_)))
+    }
+
     /// What is open, and under it what a click beside it falls on.
     pub(super) fn over_layer(&mut self, fit: &Fit, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let right = self.over_all.as_ref()?.right;
@@ -105,7 +118,11 @@ impl Controls {
             What::Menu(_) => self.menu_panel(fit, cx)?,
             What::Tracks(_) => self.tracks_panel(fit, window, cx)?,
         };
-        let left = (right - width).min(fit.width - width - fit.gutter).max(fit.gutter);
+        // Beside the playback info, where there is room.
+        let first = if self.has_tracks() && self.free.left + width + fit.gutter <= fit.width { self.free.left.max(fit.gutter) } else { fit.gutter };
+        // What the playback info opens ends where that does.
+        let side = if self.over_all.as_ref()?.from == "info" { fit.edge() } else { fit.gutter };
+        let left = (right - width).min(fit.width - width - side).max(first.min(first - fit.gutter + side));
         let (foot, height) = room(fit);
         Some(
             div()

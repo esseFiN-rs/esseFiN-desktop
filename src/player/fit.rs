@@ -54,16 +54,25 @@ pub struct Row {
     pub chapter: bool,
 }
 
+fn edge(width: f32) -> f32 {
+    if width < 900. { 16. } else { 24. }
+}
+
 impl Fit {
     pub fn new(width: f32, height: f32) -> Self {
         let s = (1. + ((width / 1280.).min(height / 720.) - 1.) * 0.67).clamp(1., 1.6);
-        Self { width, height, s, gutter: if width < 900. { 16. } else { 24. }, narrow: width < 640., tiny: width < 480., panel: false }
+        Self { width, height, s, gutter: edge(width), narrow: width < 640., tiny: width < 480., panel: false }
     }
 
     /// The same window with a panel in it.
     pub fn with_panel(width: f32, height: f32) -> Self {
         let fit = Self { panel: true, ..Self::new(width, height) };
         Self { gutter: ((width - WIDEST * fit.s) / 2.).max(fit.margin()), ..fit }
+    }
+
+    /// What stands at the side of the window keeps so far away from it, whatever the controls do.
+    pub fn edge(&self) -> f32 {
+        edge(self.width)
     }
 
     pub fn button(&self) -> f32 {

@@ -31,7 +31,7 @@ pub struct Row {
 
 pub struct Menu {
     title: SharedString,
-    rows: Vec<Row>,
+    pub(super) rows: Vec<Row>,
     /// The row whose rows show.
     level: String,
     lit: Option<usize>,

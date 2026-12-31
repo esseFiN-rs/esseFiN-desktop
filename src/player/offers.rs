@@ -172,6 +172,10 @@ fn foot_of(fit: &Fit, height: f32) -> f32 {
     if top - height < 0. { 8. } else { fit.height - top }
 }
 
+fn next_width(fit: &Fit) -> f32 {
+    (fit.width - 2. * fit.gutter).min(440.)
+}
+
 /// The button that is meant, whichever it is.
 pub(super) const OFFER: &str = "offer";
 
@@ -278,6 +282,17 @@ impl Controls {
         side.into_iter().chain(note).fold(0., f32::max)
     }
 
+    /// How wide the offer at the right is. 0: there is none.
+    pub(super) fn offer_width(&self, fit: &Fit, window: &Window) -> f32 {
+        if self.offers.nexts.on() {
+            next_width(fit)
+        } else if self.offers.skips.on() {
+            width_of(&self.offers.skip.text, TEXT * fit.s, window) + 76. * fit.s
+        } else {
+            0.
+        }
+    }
+
     pub(super) fn offers_layer(&self, fit: &Fit, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
         let now = cx.background_executor().now();
         let mut all = Vec::new();
@@ -298,7 +313,7 @@ impl Controls {
         let (mut lifted, mut alone) = (None, None);
         if let Some(note) = note {
             let (line, width) = self.note_line(note, fit, window, cx);
-            let touches = side.as_ref().filter(|(side, ..)| (fit.width + width) / 2. + 16. > fit.width - fit.gutter - side);
+            let touches = side.as_ref().filter(|(side, ..)| (fit.width + width) / 2. + 16. > self.free.right - side);
             match touches {
                 // Where both have no room, the offer is there alone.
                 Some((_, height, _)) => lifted = (foot_of(fit, *height) + height + APART + NOTE <= fit.height).then_some(line),
@@ -306,6 +321,8 @@ impl Controls {
             }
         }
         let layer = |foot: f32| div().absolute().left_0().right_0().bottom(px(foot)).px(px(fit.gutter)).flex().flex_col().gap(px(APART));
+        // Beside the playback info, where that lies at the right.
+        let end = fit.width - self.free.right;
         if let Some(line) = alone {
             // Without the controls it stands at the edge.
             let foot = if self.shown() { foot_of(fit, NOTE) } else { 28. * fit.s };
@@ -313,7 +330,7 @@ impl Controls {
         }
         if let Some((_, height, side)) = side.take() {
             let above = lifted.map(|line| div().w_full().flex().justify_center().child(line));
-            all.push(layer(foot_of(fit, height)).items_end().children(above).child(side).into_any_element());
+            all.push(layer(foot_of(fit, height)).items_end().children(above).child(div().mr(px(end - fit.gutter)).child(side)).into_any_element());
         }
         all
     }
@@ -398,7 +415,7 @@ impl Controls {
         let st = self.style;
         let next = &self.offers.next;
         let count = self.offers.counted(cx.background_executor().now());
-        let width = (fit.width - 2. * fit.gutter).min(440.);
+        let width = next_width(fit);
         let (low, tiny) = (fit.height < 480., fit.height < 340.);
         let (narrow, pad) = (width < 400. || low, if tiny { 8. } else { 12. });
         let main = if next.stopping {
