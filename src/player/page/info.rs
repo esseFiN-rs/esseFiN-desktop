@@ -1,7 +1,7 @@
 //! What the page does for the playback info, and what it tells the engine about the window
 //! (PLY-308 to 324).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use essefin_engine::video::player::{Menu, Player};
@@ -18,6 +18,9 @@ use crate::words::tr;
 
 /// What makes the window. (Its test looks into Cargo.lock.)
 const TOOLKIT: &str = "GPUI Kit 1.2.0";
+
+/// What is said of a saved frame stays this long.
+const SAVED: Duration = Duration::from_secs(5);
 
 /// Once, when the page is made.
 pub fn program(config: &Path, window: &Window) -> Program {
@@ -205,6 +208,19 @@ impl PlayerPage {
     }
 
     /// Something was done that can be undone for a while.
+    /// A frame was saved in this file.
+    pub(super) fn saved_note(&mut self, text: String, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let note = Notification::info(text).action(move |_, _, cx| {
+            let file = file.clone();
+            Button::new("show-in-folder").label(tr("DlShowInFolder")).on_click(cx.listener(move |note, _, window, cx| {
+                cx.reveal_path(&file);
+                note.dismiss(window, cx);
+            }))
+        });
+        // (As below.)
+        self.note(note.timeout(Some(SAVED)), window, cx);
+    }
+
     pub(super) fn undo_note(&mut self, text: String, undo: String, for_time: Duration, takes_back: fn(&Player), window: &mut Window, cx: &mut Context<Self>) {
         let player = self.player.clone();
         let note = Notification::info(text).action(move |_, _, cx| {

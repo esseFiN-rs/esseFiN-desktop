@@ -37,10 +37,29 @@ use crate::pages::welcome::{self, Welcome};
 use crate::player::{self, Desk as PlayerDesk, PlayerPage};
 use crate::places::{FAVOURITES, HOME, Places, SETTINGS};
 use crate::debug::Debug;
+use crate::system::media::Command;
 use crate::shortcuts::{Closed, ShowShortcuts, Shortcuts};
+use crate::window::Stand;
 use crate::words::{tr, tr_with};
 
 actions!(essefin, [GoBack, GoForward, ToggleFullscreen, ToggleDebug, CloseWindow, Quit]);
+
+/// A key for what plays, wherever one is.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = essefin, no_json)]
+struct Media(Command);
+
+/// Most desktops take these keys themselves and tell the player over the bus. Others leave them to
+/// the window.
+const MEDIA_KEYS: [(&str, Command); 7] = [
+    ("xf86audioplay", Command::PlayPause),
+    ("xf86audiopause", Command::Pause),
+    ("xf86audiostop", Command::Stop),
+    ("xf86audionext", Command::Next),
+    ("xf86audioprev", Command::Previous),
+    ("xf86audioforward", Command::Forward),
+    ("xf86audiorewind", Command::Rewind),
+];
 
 const MAC: bool = cfg!(target_os = "macos");
 const TITLE_BAR: f32 = 52.;
@@ -67,6 +86,7 @@ pub fn bind_keys(cx: &mut App) {
         // Over a video the other two are the player's own.
         KeyBinding::new("alt-left", GoBack, Some("Watching")),
     ]);
+    cx.bind_keys(MEDIA_KEYS.map(|(key, command)| KeyBinding::new(key, Media(command), None)));
     crate::player::bind_keys(cx);
     crate::shortcuts::bind_keys(cx);
 }
@@ -118,6 +138,7 @@ pub struct Shell {
     /// What developers look at.
     debug: Option<Entity<Debug>>,
     focus: FocusHandle,
+    stand: Entity<Stand>,
     momentum: Momentum,
     _following: Task<()>,
     /// Whether the server takes what is changed of the account.
@@ -174,6 +195,7 @@ impl Shell {
             page
         });
         let (places, momentum) = (Places::default(), Momentum::default());
+        let stand = cx.new(|cx| Stand::new(desk.settings.clone(), window, cx));
         Self {
             settings,
             _fetching: Self::follow_dictionaries(&dictionaries, window, cx),
@@ -191,6 +213,7 @@ impl Shell {
             shortcuts: None,
             debug: None,
             focus,
+            stand,
             momentum,
             _following,
             _saving: Task::ready(()),
@@ -766,6 +789,11 @@ impl Render for Shell {
             .size_full()
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.show_shortcuts(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleDebug, window, cx| this.toggle_debug(window, cx)))
+            .on_action(cx.listener(|this, Media(command): &Media, window, cx| {
+                if let Some(player) = &this.player {
+                    player.update(cx, |player, cx| player.commanded(*command, window, cx));
+                }
+            }))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &Quit, _, cx| cx.quit())
             .child(self.under_the_sheet(window, cx))
@@ -800,7 +828,7 @@ impl Shell {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &GoBack, _, cx| this.back(cx)))
             .on_action(cx.listener(|this, _: &GoForward, _, cx| this.forward(cx)))
-            .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
+            .on_action(cx.listener(|this, _: &ToggleFullscreen, window, cx| this.stand.update(cx, |stand, _| stand.toggle(window))))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _, _, cx| this.back(cx)))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|this, _, _, cx| this.forward(cx)))
             .size_full()
@@ -845,7 +873,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
 
     use super::{Stage, fitting};
-    use crate::trial::{self, Asking, Slow};
+    use crate::trial::{self, Asking, Slow, Trial};
 
     /// The keychain or the server may take their time. Then there is a way out, but not at once:
     /// it would flash by at every start.
@@ -1062,6 +1090,28 @@ mod tests {
         t.cx.update(|window, cx| window.click("settings", cx));
         t.cx.simulate_keystrokes("escape");
         t.until("home once more", |cx| shell.read_with(cx, |shell, _| *shell.places.now() == crate::places::HOME));
+    }
+
+    /// Also while a page is in front, with the film in its small window or none.
+    #[gpui_kit::test]
+    fn media_keys_command_the_player(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        trial::begun(&fake, trial::film(&fake, 1, 60), 10);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        t.until("the large button", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
+        // (Nothing plays yet, and nothing happens.)
+        t.cx.simulate_keystrokes("xf86audioplay xf86audiostop");
+        t.cx.update(|window, cx| window.click("banner-play", cx));
+        let player = t.page.read_with(t.cx, |shell, _| shell.player().unwrap());
+        let plays = |t: &mut Trial<super::Shell>, so: bool| t.until("the film", |cx| player.read_with(cx, |p, _| p.plays() == so));
+        plays(&mut t, true);
+        for (key, so) in [("xf86audiopause", false), ("xf86audioplay", true), ("xf86audioplay", false), ("xf86audioplay", true)] {
+            t.cx.simulate_keystrokes(key);
+            plays(&mut t, so);
+        }
+        t.cx.simulate_keystrokes("xf86audiostop");
+        t.until("home", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
     }
 
     /// One note, however often it fails, and a button that tries once more.

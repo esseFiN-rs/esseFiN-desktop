@@ -141,6 +141,8 @@ impl SettingsPage {
         if looks.cards.iter().flat_map(|c| &c.rows).any(|r| r.id == id) {
             preferences::set_appearance(&self.app, &TEXTS, id, value);
             cx.emit(Recolour);
+        } else if id.starts_with("main.") {
+            preferences::set_window(&self.desktop, &TEXTS, id, value);
         } else if id.starts_with("dictionary:") {
             japanese::set(&self.dictionaries, &TEXTS, id, value);
         } else if let Some(preferences) = &self.preferences {
@@ -151,7 +153,8 @@ impl SettingsPage {
 
     /// Everything as it is now, also what was changed a moment ago.
     fn now(&mut self, cx: &App) -> Rc<Vec<Page>> {
-        let looks = preferences::appearance(&self.app, &TEXTS);
+        let mut looks = preferences::appearance(&self.app, &TEXTS);
+        looks.cards.push(preferences::window(&self.desktop, &TEXTS));
         let theirs = self.preferences.as_ref().map(Preferences::pages).unwrap_or_default();
         let words = japanese::card(&self.dictionaries, &TEXTS);
         let same = |p: &Page| p.tab != Tab::Subtitles || p.cards.last() == Some(&words);

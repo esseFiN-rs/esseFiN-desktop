@@ -2090,6 +2090,7 @@ dependencies = [
  "essefin-engine",
  "fake-server",
  "futures-channel",
+ "futures-util",
  "gpui-kit",
  "image",
  "libloading",
@@ -2097,7 +2098,11 @@ dependencies = [
  "material-colors",
  "raw-window-handle",
  "serde_json",
+ "tokio",
+ "wayland-client",
+ "wayland-protocols",
  "x11rb",
+ "zbus 6.11.1",
 ]
 
 [[package]]

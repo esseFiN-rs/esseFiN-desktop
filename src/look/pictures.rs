@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -113,6 +113,13 @@ impl Gallery {
     pub fn whole(source: Source, cx: &App) -> impl Future<Output = Option<Arc<RenderImage>>> + use<> {
         let loader = cx.global::<Self>().loader.clone();
         let load = runtime::handle().spawn(async move { loader.load(source.client, source.url, source.width).await.map(|p| to_draw(&p)) });
+        async move { load.await.ok().flatten() }
+    }
+
+    /// A picture as a file, for whoever draws it elsewhere.
+    pub fn file(source: Source, cx: &App) -> impl Future<Output = Option<PathBuf>> + use<> {
+        let loader = cx.global::<Self>().loader.clone();
+        let load = runtime::handle().spawn(async move { loader.file(source.client, source.url, source.width).await });
         async move { load.await.ok().flatten() }
     }
 

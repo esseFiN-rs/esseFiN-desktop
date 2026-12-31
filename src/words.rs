@@ -28,6 +28,8 @@ pub mod tests {
         let mut files = vec![own.join("src/shell.rs"), own.join("src/shortcuts.rs")];
         find(&own.join("src/pages"), &mut files);
         find(&own.join("src/player"), &mut files);
+        // (That one has names of the desktop's bus.)
+        files.retain(|file| !file.ends_with("page/outside_tests.rs"));
         let mut asked = Vec::new();
         for file in files {
             let code = std::fs::read_to_string(file).unwrap();

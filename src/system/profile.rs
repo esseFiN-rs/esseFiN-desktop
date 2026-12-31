@@ -48,9 +48,9 @@ impl Profile {
 }
 
 /// `ESSEFIN_WINDOW=1280x720`: the size the window opens at, for taking screenshots.
-pub fn window_size(said: Option<&str>) -> (f32, f32) {
+pub fn window_size(said: Option<&str>) -> Option<(f32, f32)> {
     let side = |s: &str| s.parse::<u16>().ok().filter(|v| *v > 0).map(f32::from);
-    said.and_then(|s| s.split_once('x')).and_then(|(w, h)| side(w).zip(side(h))).unwrap_or((1200., 800.))
+    said.and_then(|s| s.split_once('x')).and_then(|(w, h)| side(w).zip(side(h)))
 }
 
 #[cfg(test)]
@@ -99,9 +99,9 @@ mod tests {
 
     #[test]
     fn the_window_opens_at_the_size_asked_for() {
-        assert_eq!(window_size(Some("1280x720")), (1280., 720.));
+        assert_eq!(window_size(Some("1280x720")), Some((1280., 720.)));
         for said in [None, Some(""), Some("big"), Some("0x700"), Some("1280x"), Some("-1x-1"), Some("NaNxinf")] {
-            assert_eq!(window_size(said), (1200., 800.), "{said:?}");
+            assert_eq!(window_size(said), None, "{said:?}");
         }
     }
 }

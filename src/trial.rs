@@ -137,7 +137,7 @@ pub fn desk(app: AppSettings) -> Desk {
     // It may still write when the test is over; the next run begins with an empty one.
     std::mem::forget(folder);
     let mpv = [("vo", "null"), ("ao", "null")].map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec();
-    Desk { app, settings: DesktopSettings::in_memory(), config: here.clone(), folder: here, cache, pictures: None, drawn: false, mpv }
+    Desk { app, settings: DesktopSettings::in_memory(), config: here.clone(), folder: here, cache, pictures: None, drawn: false, mpv, bus: None }
 }
 
 /// A film of so many seconds on this server, with two sound tracks and two of subtitles.

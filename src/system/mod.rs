@@ -1,5 +1,27 @@
 //! What the operating system is asked for.
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub mod awake;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub mod bus;
+pub mod media;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub mod mpris;
 pub mod profile;
 #[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
 pub mod screens;
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub use bus::Bus;
+/// (There is none.)
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+#[derive(Clone)]
+pub enum Bus {}
+
+/// The message bus of the desktop, where there is such a thing.
+pub fn bus() -> Option<Bus> {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    return Some(Bus::session());
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    None
+}

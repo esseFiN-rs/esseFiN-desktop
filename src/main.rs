@@ -12,6 +12,7 @@ mod shortcuts;
 mod system;
 #[cfg(test)]
 mod trial;
+mod window;
 mod words;
 
 use essefin_engine::dictionaries::Dictionaries;
@@ -80,6 +81,7 @@ fn main() -> anyhow::Result<()> {
         pictures: dirs::picture_dir(),
         drawn: true,
         mpv: Vec::new(),
+        bus: system::bus(),
     };
     gpui_kit::application().with_assets(look::assets::AppAssets).run(move |cx| {
         // Windows wants to know before the first window opens.
@@ -103,10 +105,13 @@ fn main() -> anyhow::Result<()> {
         material::set_source(material::PALETTES[0].1, settings.color_style(), settings.theme(), None, cx);
         shell::finish_at_the_end(sign_in.clone(), cx);
 
-        let (width, height) = window_size(std::env::var("ESSEFIN_WINDOW").ok().as_deref());
+        let window_bounds = match window_size(std::env::var("ESSEFIN_WINDOW").ok().as_deref()) {
+            Some((width, height)) => WindowBounds::centered(None, size(px(width), px(height)), cx),
+            None => window::opens(&desk.settings, cx),
+        };
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(width), px(height)), cx)),
-            window_min_size: Some(size(px(960.), px(600.))),
+            window_bounds: Some(window_bounds),
+            window_min_size: Some(window::LEAST),
             app_id: Some("essefin".into()),
             titlebar: Some(TitlebarOptions { title: Some(NAME.into()), ..TitleBar::title_bar_options() }),
             ..TitleBar::window_options()

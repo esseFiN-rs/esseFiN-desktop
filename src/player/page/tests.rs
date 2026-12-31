@@ -8,6 +8,7 @@ use std::time::Duration;
 use essefin_engine::settings::ColorStyle;
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::start::Start;
+use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::PlayerState;
 use fake_server::Fake;
 use gpui_kit::component::WindowExt as _;
@@ -25,8 +26,12 @@ pub struct Watching<'a> {
 }
 
 pub fn watch(cx: &mut TestAppContext) -> Watching<'_> {
+    watch_with(trial::desk(trial::settings()), cx)
+}
+
+pub fn watch_with(desk: super::Desk, cx: &mut TestAppContext) -> Watching<'_> {
     let fake = trial::server();
-    let (session, desk) = (trial::session(&fake), trial::desk(trial::settings()));
+    let session = trial::session(&fake);
     let t = trial::page(cx, move |window, cx| PlayerPage::new(session, desk, window, cx));
     let said = Rc::new(RefCell::new(Vec::new()));
     let (page, heard) = (t.page.clone(), said.clone());
@@ -63,6 +68,10 @@ impl Watching<'_> {
         self.t.cx.executor().advance_clock(Duration::from_millis(ms));
         self.t.cx.run_until_parked();
     }
+    pub fn settings(&mut self) -> DesktopSettings {
+        self.t.page.read_with(self.t.cx, |p, _| p.settings.clone())
+    }
+
     pub fn full(&mut self) -> bool {
         self.t.cx.update(|window, _| window.is_fullscreen())
     }

@@ -5,6 +5,9 @@ mod above;
 mod info;
 #[cfg(test)]
 mod info_tests;
+mod outside;
+#[cfg(all(test, any(target_os = "linux", target_os = "freebsd")))]
+mod outside_tests;
 mod small;
 #[cfg(test)]
 mod small_tests;
@@ -39,10 +42,13 @@ use super::shown::{self, Here, PANEL};
 use super::style::Style;
 use super::video::{Spot, Video};
 pub use info::{facts, program};
+use outside::Outside;
 use small::Small;
 use crate::look::material::{self, on_video};
 use crate::look::pictures::{Gallery, Source};
+use crate::system::Bus;
 use crate::system::screens::Place;
+use crate::window::always;
 use crate::words::{TEXTS, tr, tr_with};
 
 /// A click waits this long: it may be the first of two.
@@ -70,6 +76,8 @@ pub struct Desk {
     /// The window shows the video. Otherwise mpv does what `mpv` says.
     pub drawn: bool,
     pub mpv: Vec<(String, String)>,
+    /// Where the desktop's panels and media keys are reached. None: nobody is told of what plays.
+    pub bus: Option<Bus>,
 }
 
 #[derive(Clone, Debug)]
@@ -113,6 +121,7 @@ pub struct PlayerPage {
     /// What the engine knows of the window, and of how the playback info lies in it.
     told_window: Option<essefin_engine::video::player::info::Window>,
     told_layout: Option<(bool, f32, f32)>,
+    outside: Outside,
     _moves: Task<()>,
     _click: Task<()>,
     _sheet: Task<()>,
@@ -222,6 +231,7 @@ impl PlayerPage {
         let _subscriptions = vec![
             cx.subscribe_in(&controls, window, |this, _, ask: &Ask, window, cx| this.asked(ask, window, cx)),
             cx.observe_in(&controls, window, |this, _, window, cx| this.tell_around(window, cx)),
+            cx.observe_window_bounds(window, |this, window, cx| this.tell_around(window, cx)),
             cx.observe_window_activation(window, |this, window, _| {
                 if !window.is_window_active() {
                     this.player.release_keys();
@@ -261,6 +271,7 @@ impl PlayerPage {
             told: Around::default(),
             told_window: None,
             told_layout: None,
+            outside: Outside::new(desk.bus, window, cx),
             _click: Task::ready(()),
             _sheet: Task::ready(()),
             _colour: Task::ready(()),
@@ -331,6 +342,7 @@ impl PlayerPage {
         if let Some(why) = self.state.missing.as_ref().filter(|_| before.missing.is_none()) {
             log::error!("nothing can be played: {why}");
         }
+        self.tell_outside(window, cx);
         self.show(cx);
         cx.notify();
     }
@@ -445,6 +457,7 @@ impl PlayerPage {
     /// The time runs. While nobody sees the controls nothing is drawn for that.
     fn moved(&mut self, position: Position, cx: &mut Context<Self>) {
         self.position = position;
+        self.tell_time();
         let osd = shown::osd(&self.state, &self.position, &self.here);
         if let Some(small) = &self.small {
             small.view.update(cx, |m, cx| m.show(osd.clone(), cx));
@@ -481,7 +494,8 @@ impl PlayerPage {
                 let text = if secs == 1 { tr("ValueOneSecond") } else { tr_with("ValueSeconds", &[&secs.to_string()]) };
                 self.controls.update(cx, |c, cx| c.skipped(side, text, for_time, cx));
             }
-            PlayerEvent::Say(text) | PlayerEvent::FrameSaved { text, .. } => self.note(Notification::info(text), window, cx),
+            PlayerEvent::Say(text) => self.note(Notification::info(text), window, cx),
+            PlayerEvent::FrameSaved { text, file } => self.saved_note(text, file, window, cx),
             PlayerEvent::Failed(text) => self.note(Notification::error(text), window, cx),
             PlayerEvent::FrameCopied { text, frame } => {
                 self.note(Notification::info(text), window, cx);
@@ -576,6 +590,9 @@ impl PlayerPage {
     }
 
     fn fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_fullscreen() && always(&self.settings) {
+            return;
+        }
         self.entered = !window.is_fullscreen();
         window.toggle_fullscreen();
         cx.notify();
@@ -781,6 +798,7 @@ impl PlayerPage {
 
     fn tell_around(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tell_window(window, cx);
+        self.tell_outside(window, cx);
         self.place_notes(window, cx);
         let middle = window.bounds().center().map(|v| (f32::from(v) * window.scale_factor()) as i32);
         self.middle.set(middle.x, middle.y);

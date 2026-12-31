@@ -29,12 +29,21 @@ serde_json = "1"
 # OpenGL for the video, found when the program runs.
 libloading = "0.8"
 raw-window-handle = "0.6"
+# The desktop's media keys and panels, and its screen saver. (oo7, for the keychain, uses it too.)
+zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
+# Asks a Wayland compositor to keep the screen on. (GPUI uses these too.)
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 # Asks an X11 desktop to keep the small player above the others. (GPUI uses it too.)
 x11rb = "0.13"
 
 [dev-dependencies]
 # The pretend Jellyfin server of the engine's own tests.
 fake-server = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "85c2488070f65fe85838e4d4533882bc89809cd8" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["time"] }
+# A bus of two, that nobody else is on.
+zbus = { version = "6", default-features = false, features = ["tokio", "service", "p2p"] }
 # Windows that nobody sees, for tests of what scrolls and what a click does.
 gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "test-support"] }
 

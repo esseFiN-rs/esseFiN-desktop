@@ -117,6 +117,11 @@ fn each_kind_of_row_changes_its_setting(cx: &mut TestAppContext) {
     let label = p.t.cx.update(|window, _| window.find("skipBackLength").label().map(str::to_owned));
     assert_eq!(label.as_deref(), Some("Skip back length: 45 seconds"));
 
+    // Of the window: on the first page, also for somebody who is not signed in.
+    p.tab(Tab::Appearance);
+    p.click("main.fullscreen");
+    assert!(p.settings.get_bool("main", "fullscreen"));
+
     p.tab(Tab::Video);
     assert!(!p.settings.get_bool("video", "deinterlace"));
     p.click("video.deinterlace");
