@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use essefin_engine::api::Client;
+use essefin_engine::jellyfin::details::pictures::without_margins;
 use essefin_engine::jellyfin::images::blurhash_pixels;
 use essefin_engine::jellyfin::pictures::{Picture, Pictures};
 use essefin_engine::runtime;
@@ -119,6 +120,16 @@ impl Gallery {
     pub fn whole(source: Source, cx: &App) -> impl Future<Output = Option<Arc<RenderImage>>> + use<> {
         let loader = cx.global::<Self>().loader.clone();
         let load = runtime::handle().spawn(async move { loader.load(source.client, source.url, source.width).await.map(|p| to_draw(&p)) });
+        async move { load.await.ok().flatten() }
+    }
+
+    /// The same without the empty margins that logos have.
+    pub fn trimmed(source: Source, cx: &App) -> impl Future<Output = Option<Arc<RenderImage>>> + use<> {
+        let loader = cx.global::<Self>().loader.clone();
+        let load = runtime::handle().spawn(async move {
+            let picture = loader.load(source.client, source.url, source.width).await?;
+            Some(to_draw(&without_margins(&picture).unwrap_or_else(|| Picture::clone(&picture))))
+        });
         async move { load.await.ok().flatten() }
     }
 

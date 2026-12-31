@@ -1,5 +1,6 @@
 //! What is shown in the window's panel.
 
+pub mod details;
 pub mod favorites;
 pub mod home;
 pub mod item_menu;
@@ -11,10 +12,12 @@ pub mod settings;
 pub mod sign_in;
 pub mod welcome;
 
+use chrono::Utc;
 use essefin_engine::api::Client;
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::images::{backdrop_image_url, backdrop_max_width};
 use essefin_engine::jellyfin::marks::{Mark, marked};
+use essefin_engine::jellyfin::mediainfo::Ctx;
 use essefin_engine::jellyfin::route::{Route, route_for_item};
 use essefin_engine::jellyfin::rows::{CardAction, item_action};
 use essefin_engine::jellyfin::session::Session;
@@ -26,7 +29,7 @@ use gpui_kit::*;
 use crate::look::cards::Touched;
 use crate::look::material::Palette;
 use crate::look::pictures::Source;
-use crate::words::tr;
+use crate::words::{TEXTS, tr};
 use item_menu::{Asked, Select};
 
 /// What a page asks of the window around it.
@@ -40,6 +43,34 @@ pub enum Said {
     Menu(Box<Asked>),
     /// The colour of what is at the top; none: the usual one.
     Colour(Option<u32>),
+    /// The page shows something else now, in the same place: back leads where it led before.
+    Became(Box<Route>),
+    /// There is nothing left to show here. This comes in its place.
+    Instead(Box<Route>),
+}
+
+/// A page that somebody comes back to.
+pub trait Page: Render + Focusable + EventEmitter<Said> {
+    /// What it is called, once that is known.
+    fn title(&self) -> Option<SharedString>;
+    /// It is what is shown now. `from`: the name of the page that "back" leads to, where this one
+    /// has to show the way there.
+    fn in_front(&mut self, from: Option<SharedString>, cx: &mut Context<Self>);
+}
+
+/// One of them, whichever it is.
+pub trait AnyPage {
+    fn title(&self, cx: &App) -> Option<SharedString>;
+    fn in_front(&self, from: Option<SharedString>, cx: &mut App);
+}
+
+impl<T: Page> AnyPage for Entity<T> {
+    fn title(&self, cx: &App) -> Option<SharedString> {
+        self.read(cx).title()
+    }
+    fn in_front(&self, from: Option<SharedString>, cx: &mut App) {
+        self.update(cx, |page, cx| page.in_front(from, cx));
+    }
 }
 
 /// Where a card stands, as far as it matters for what is done with it.
@@ -75,6 +106,18 @@ pub fn dealt(session: &Session, item: &BaseItemDto, how: Touched, around: Around
         Touched::Menu(at) => Some(Said::Menu(Box::new(Asked { item: item.clone(), options: around.options, at, select: around.select }))),
         Touched::Pick => None,
     }
+}
+
+/// Makes texts about an item, with what only the program knows.
+pub fn context<T>(session: &Session, f: impl FnOnce(&Ctx) -> T) -> T {
+    let locale = TEXTS.datetime_locale();
+    f(&Ctx {
+        tr: &|key| TEXTS.tr(key),
+        tr_args: &|key, args| TEXTS.tr_args(key, args),
+        locale: &locale,
+        now: Utc::now(),
+        guide_indicator: &|kind| session.settings.guide_indicator(kind),
+    })
 }
 
 /// The picture to lie behind a page about this item.

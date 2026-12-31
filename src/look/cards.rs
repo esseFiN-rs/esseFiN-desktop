@@ -97,6 +97,17 @@ pub enum Pick {
     Is(bool),
 }
 
+/// What the card is of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dress {
+    #[default]
+    Item,
+    /// The picture is round.
+    Person,
+    /// A place in a film: there is nothing to do with it but to go there.
+    Scene,
+}
+
 /// One card as it is drawn.
 pub struct Card<'a> {
     pub id: ElementId,
@@ -106,12 +117,15 @@ pub struct Card<'a> {
     pub pick: Pick,
     /// It lies on a surface of its own.
     pub boxed: bool,
+    pub dress: Dress,
     pub client: &'a Client,
 }
 
 impl Card<'_> {
     pub fn draw<T: Cards>(self, p: Palette, cx: &Context<T>) -> impl IntoElement + use<T> {
-        let Card { id, at, model, picture: shape, pick, boxed, client } = self;
+        let Card { id, at, model, picture: shape, pick, boxed, dress, client } = self;
+        let person = dress == Dress::Person;
+        let corner = if person { px(shape.width.min(shape.height) / 2.) } else { CORNER };
         let source = model.image_url.clone().map(|url| Source { client: client.clone(), url, width: 0 });
         let mut lines = model.lines.iter().filter(|l| !l.is_empty()).cloned();
         let title = lines.next();
@@ -175,10 +189,10 @@ impl Card<'_> {
                     .flex_none()
                     .w_full()
                     .h(px(shape.height))
-                    .rounded(CORNER)
+                    .rounded(corner)
                     .bg(p.surface_container_high)
                     .children(nothing)
-                    .child(picture(source, model.blurhash.clone()).corners(CORNER).fit(if model.cover { ObjectFit::Cover } else { ObjectFit::Contain }))
+                    .child(picture(source, model.blurhash.clone()).corners(corner).fit(if model.cover { ObjectFit::Cover } else { ObjectFit::Contain }))
                     .children(marks(model, p))
                     .when(model.progress >= 0., |d| {
                         d.child(div().absolute().left_2().right_2().bottom_2().child(progress_on_picture(model.progress, p)))
@@ -198,17 +212,19 @@ impl Card<'_> {
                                     let name = if model.favorite { "RemoveFromFavorites" } else { "AddToFavorites" };
                                     d.child(on_picture("mark-favorite", Lucide::Heart, tr(name), model.favorite, p, touch(Touched::Favourite)))
                                 })
-                                .child(on_picture("card-more", Lucide::EllipsisVertical, tr("ButtonMore"), false, p, cx.listener(
-                                    move |this, click: &ClickEvent, window, cx| {
-                                        cx.stop_propagation();
-                                        this.touched(at, Touched::Menu(click.position()), window, cx);
-                                    },
-                                )));
+                                .when(dress == Dress::Item, |d| {
+                                    d.child(on_picture("card-more", Lucide::EllipsisVertical, tr("ButtonMore"), false, p, cx.listener(
+                                        move |this, click: &ClickEvent, window, cx| {
+                                            cx.stop_propagation();
+                                            this.touched(at, Touched::Menu(click.position()), window, cx);
+                                        },
+                                    )))
+                                });
                             let over = div()
                                 .absolute()
                                 .inset_0()
-                                .rounded(CORNER)
-                                .bg(black().opacity(0.45))
+                                .rounded(corner)
+                                .bg(black().opacity(if person { 0. } else { 0.45 }))
                                 .invisible()
                                 .group_hover("card", |s| s.visible())
                                 .when(model.can_play, |d| {
@@ -245,6 +261,7 @@ impl Card<'_> {
                 v_flex()
                     .pt_2()
                     .px_1()
+                    .when(person, |d| d.text_center())
                     .children(title.map(|t| div().text_sm().line_height(px(20.)).font_weight(FontWeight::MEDIUM).truncate().child(t)))
                     .children(lines.map(|t| div().text_xs().line_height(px(16.)).text_color(p.on_surface_variant).truncate().child(t))),
             )
@@ -299,6 +316,8 @@ fn on_picture(id: &'static str, icon: Lucide, name: SharedString, on: bool, p: P
     let light = if p.primary.l > p.surface.l { p.primary } else { p.surface };
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(name.clone())
         .size(px(32.))
         .flex()
         .items_center()

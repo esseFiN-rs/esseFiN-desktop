@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use essefin_engine::video::player::{FinderMark, FinderState};
+use essefin_engine::video::player::{FinderMark, FinderState, Player};
 use gpui_kit::component::InteractiveElementExt as _;
 use gpui_kit::component::input::{InputEvent, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
@@ -102,6 +102,27 @@ pub struct Finding {
 }
 
 impl EventEmitter<Press> for Finding {}
+
+/// Tells the engine what was pressed.
+pub fn pass(view: &Entity<Finding>, player: &Player, press: &Press, cx: &mut App) {
+    let own = player.finder();
+    match press.clone() {
+        Press::Close => own.close(),
+        Press::Back => own.back(),
+        Press::Choose(id) => own.choose(id),
+        Press::Filter(text) => own.set_filter(text),
+        Press::Retry => own.retry(),
+        Press::Answer(yes) => own.answer(yes),
+        Press::More(id) => {
+            let view = view.downgrade();
+            cx.spawn(async move |cx| {
+                let rows = own.more(id.clone()).await.into_iter().map(super::page::row).collect();
+                _ = view.update(cx, |view, cx| view.show_more(id, rows, cx));
+            })
+            .detach();
+        }
+    }
+}
 
 impl Finding {
     pub fn new(style: Style, cx: &mut Context<Self>) -> Self {
@@ -303,11 +324,6 @@ impl Controls {
         cx.notify();
     }
 
-    pub fn show_finder_menu(&mut self, id: String, rows: Vec<Row>, cx: &mut Context<Self>) {
-        self.finder.update(cx, |finder, cx| finder.show_more(id, rows, cx));
-    }
-
-    #[cfg(test)]
     pub fn finder_view(&self) -> Entity<Finding> {
         self.finder.clone()
     }

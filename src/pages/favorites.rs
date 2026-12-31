@@ -9,7 +9,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::Said;
+use super::{Page, Said};
 use super::item_rows::ItemRows;
 use crate::look::cards::{Cards, Spot, Touched};
 use crate::look::lists::problem;
@@ -80,6 +80,13 @@ impl Shelves for FavoritesPage {
             cx.emit(Said::Open(Box::new(route)));
         }
     }
+}
+
+impl Page for FavoritesPage {
+    fn title(&self) -> Option<SharedString> {
+        Some(tr("Favorites"))
+    }
+    fn in_front(&mut self, _: Option<SharedString>, _: &mut Context<Self>) {}
 }
 
 impl Render for FavoritesPage {

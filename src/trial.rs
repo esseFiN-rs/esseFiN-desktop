@@ -17,6 +17,7 @@ use essefin_engine::runtime;
 use essefin_engine::settings::app::AppSettings;
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::settings::storage::Storage;
+use essefin_engine::video::player::{Options as PlayerOptions, Player};
 use fake_server::film::Film;
 use fake_server::{Answer, Fake, Rule, SERVER_ID, TOKEN, USER_ID};
 use gpui_kit::{App, AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window, px, size};
@@ -25,6 +26,7 @@ use crate::look::material;
 use crate::look::pictures::Gallery;
 use crate::player::Desk;
 use crate::shell::{self, Shell};
+use crate::words::TEXTS;
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const PAUSE: Duration = Duration::from_millis(5);
@@ -138,6 +140,12 @@ pub fn desk(app: AppSettings) -> Desk {
     std::mem::forget(folder);
     let mpv = [("vo", "null"), ("ao", "null")].map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec();
     Desk { app, settings: DesktopSettings::in_memory(), config: here.clone(), folder: here, cache, pictures: None, drawn: false, mpv, bus: None }
+}
+
+/// Such a player without anything around it.
+pub fn player(session: Arc<Session>) -> Player {
+    let Desk { settings, folder, cache, mpv, .. } = desk(session.settings.app().clone());
+    Player::new(session, PlayerOptions { settings, folder, cache, pictures: None, texts: &TEXTS, drawn: false, display: None, name: crate::NAME.into(), mpv })
 }
 
 /// A film of so many seconds on this server, with two sound tracks and two of subtitles.

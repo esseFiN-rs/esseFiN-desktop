@@ -12,7 +12,7 @@ use gpui_kit::component::{Disableable as _, Icon, VirtualListScrollHandle, h_fle
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::cards::{BETWEEN, Card, Cards, Pick, RIM, Spot, lines_of, size_of};
+use super::cards::{BETWEEN, Card, Cards, Dress, Pick, RIM, Spot, lines_of, size_of};
 use super::material::{DISPLAY_FONT, Material as _};
 use crate::words::tr;
 
@@ -25,6 +25,7 @@ pub struct Shelf {
     pub picture: Size<f32>,
     pub sizes: Rc<Vec<Size<Pixels>>>,
     pub scroll: VirtualListScrollHandle,
+    pub dress: Dress,
 }
 
 /// A page with such rows.
@@ -34,6 +35,9 @@ pub trait Shelves: Cards + Render {
     /// "See all" of this row.
     fn all_of(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>);
 }
+
+/// The round picture of a person.
+pub const PORTRAIT: f32 = 128.;
 
 /// The width of a card's picture in a row.
 pub fn picture_width(aspect: f32) -> f32 {
@@ -53,7 +57,24 @@ impl Shelf {
         let picture = size(width, (width / aspect).round());
         let card = size_of(picture, lines_of(&cards));
         let scroll = old.iter().find(|o| o.id == id).map_or_else(VirtualListScrollHandle::new, |o| o.scroll.clone());
-        Self { id, title, link, sizes: Rc::new(vec![size(px(card.width), px(card.height)); cards.len()]), cards, picture, scroll }
+        Self { id, title, link, sizes: Rc::new(vec![size(px(card.width), px(card.height)); cards.len()]), cards, picture, scroll, dress: Dress::Item }
+    }
+
+    pub fn dressed(mut self, dress: Dress) -> Self {
+        self.dress = dress;
+        if dress == Dress::Person {
+            self.picture = size(PORTRAIT, PORTRAIT);
+            let card = size_of(self.picture, lines_of(&self.cards));
+            self.sizes = Rc::new(vec![size(px(card.width), px(card.height)); self.cards.len()]);
+        }
+        self
+    }
+
+    /// Begins with this card.
+    pub fn from(self, n: usize) -> Self {
+        let before = self.sizes.first().map_or(0., |s| f32::from(s.width) + BETWEEN) * n as f32;
+        self.scroll.set_offset(point(px(-before), px(0.)));
+        self
     }
 }
 
@@ -131,7 +152,7 @@ pub fn shelf<T: Shelves>(page: &T, n: usize, cx: &mut Context<T>) -> Option<AnyE
                         let card = |at: usize| {
                             let model = shelf.cards.get(at)?;
                             let id = ElementId::from((shelf.id.clone(), at));
-                            let card = Card { id, at: Spot { row: n, n: at }, model, picture: shelf.picture, pick: Pick::Never, boxed: false, client: this.client() };
+                            let card = Card { id, at: Spot { row: n, n: at }, model, picture: shelf.picture, pick: Pick::Never, boxed: false, dress: shelf.dress, client: this.client() };
                             Some(card.draw(p, cx).into_any_element())
                         };
                         range.filter_map(card).collect()

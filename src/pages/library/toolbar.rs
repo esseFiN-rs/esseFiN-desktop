@@ -81,7 +81,7 @@ impl LibraryPage {
         h_flex()
             .flex_none()
             .px_8()
-            .pt_8()
+            .pt(px(if self.from.is_some() { 16. } else { 32. }))
             .pb_3()
             .gap_4()
             .items_end()

@@ -66,6 +66,7 @@ fn said(page: &Entity<LibraryPage>, cx: &mut VisualTestContext) -> std::rc::Rc<s
                 Said::Mix(id) => format!("mix {id}"),
                 Said::Menu(asked) => format!("menu {}", asked.item.name.clone().unwrap_or_default()),
                 Said::Colour(_) => "colour".into(),
+                Said::Became(_) | Said::Instead(_) => "another page".into(),
             });
         })
         .detach();

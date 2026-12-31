@@ -70,14 +70,14 @@ impl Row<'_> {
             .gap_0p5()
             .when(model.played_button, |d| {
                 let name = if model.played { "MarkUnplayed" } else { "MarkPlayed" };
-                d.child(button("mark-played", Lucide::Check, tr(name), model.played, p, touch(Touched::Played)))
+                d.child(mark_button("mark-played", Lucide::Check, tr(name), model.played, p, touch(Touched::Played)))
             })
             .when(model.favorite_button, |d| {
                 let name = if model.favorite { "RemoveFromFavorites" } else { "AddToFavorites" };
-                d.child(button("mark-favorite", Lucide::Heart, tr(name), model.favorite, p, touch(Touched::Favourite)))
+                d.child(mark_button("mark-favorite", Lucide::Heart, tr(name), model.favorite, p, touch(Touched::Favourite)))
             })
             .when(model.more_button, |d| {
-                d.child(button("row-more", Lucide::EllipsisVertical, tr("ButtonMore"), false, p, cx.listener(move |this, click: &ClickEvent, window, cx| {
+                d.child(mark_button("row-more", Lucide::EllipsisVertical, tr("ButtonMore"), false, p, cx.listener(move |this, click: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     this.touched(at, Touched::Menu(click.position()), window, cx);
                 })))
@@ -134,9 +134,11 @@ impl Row<'_> {
 }
 
 /// A round button in a row. What is on is seen always, the others while the pointer is there.
-fn button(id: &'static str, icon: Lucide, name: SharedString, on: bool, p: Palette, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
+pub fn mark_button(id: &'static str, icon: Lucide, name: SharedString, on: bool, p: Palette, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(name.clone())
         .size(px(32.))
         .flex()
         .items_center()

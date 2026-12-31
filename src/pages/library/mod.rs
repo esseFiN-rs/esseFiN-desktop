@@ -23,15 +23,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::item_rows::{ItemRows, drawn, text};
-use super::{Around, Said, dealt, load_problem_text};
+use super::{Around, Page, Said, dealt, load_problem_text};
 use crate::look::behind::Behind;
-use crate::look::cards::{self, BETWEEN, Card, Cards, Pick, RIM, Spot, Touched};
+use crate::look::cards::{self, BETWEEN, Card, Cards, Dress, Pick, RIM, Spot, Touched};
 use crate::look::lists::{problem, scrolling};
 use crate::look::material::{Material as _, Palette};
 use crate::look::pictures::Gallery;
 use crate::look::rows::{GROUP, ROW, Row, group_title};
 use crate::look::shelves::{self, Shelf, Shelves};
-use crate::look::widgets::{empty_state, icon_button};
+use crate::look::widgets::{back_button, empty_state, icon_button};
 use crate::shell::{self, GoBack};
 use crate::words::{TEXTS, tr, tr_with};
 
@@ -65,6 +65,8 @@ pub struct LibraryPage {
     open: Vec<&'static str>,
     jump: Jump,
     pub focus: FocusHandle,
+    /// Where "back" leads, on a page that the rail does not lead to.
+    from: Option<SharedString>,
     _following: Task<()>,
     _events: Task<()>,
     _jumping: Task<()>,
@@ -140,6 +142,7 @@ impl LibraryPage {
             open: Vec::new(),
             jump: Jump::default(),
             focus: cx.focus_handle(),
+            from: None,
             _following,
             _events,
             _jumping: Task::ready(()),
@@ -384,7 +387,7 @@ impl LibraryPage {
                         let blank = div().size_full().rounded(cards::CORNER).bg(p.surface_container_low);
                         return div().flex_none().p(px(RIM)).child(div().w(px(picture.width)).h(px(picture.height)).child(blank)).into_any_element();
                     };
-                    let card = Card { id: ("card", n).into(), at: Spot { row: 0, n }, model: &model, picture, pick: self.pick(n), boxed: self.state.look.card.card_layout, client: &self.session.client };
+                    let card = Card { id: ("card", n).into(), at: Spot { row: 0, n }, model: &model, picture, pick: self.pick(n), boxed: self.state.look.card.card_layout, dress: Dress::Item, client: &self.session.client };
                     card.draw(p, cx).into_any_element()
                 });
                 line().child(h_flex().items_start().gap(px(BETWEEN)).children(cards)).into_any_element()
@@ -524,6 +527,16 @@ impl Shelves for LibraryPage {
     }
 }
 
+impl Page for LibraryPage {
+    fn title(&self) -> Option<SharedString> {
+        Some(text(&self.state.title).into()).filter(|title: &SharedString| !title.is_empty())
+    }
+    fn in_front(&mut self, from: Option<SharedString>, cx: &mut Context<Self>) {
+        self.from = from;
+        cx.notify();
+    }
+}
+
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
@@ -539,6 +552,10 @@ impl Render for LibraryPage {
             .on_action(cx.listener(Self::back))
             .on_key_down(cx.listener(Self::key))
             .children(self.behind.draw((0.72, 0.94), p))
+            .children(self.from.clone().map(|from| {
+                // (What is above the headline takes its place at the top.)
+                div().flex_none().px_5().pt_8().child(back_button(from, |_, window, cx| window.dispatch_action(Box::new(GoBack), cx)))
+            }))
             .child(self.head(p, window, cx))
             .children(self.tabs(p, cx))
             .child(body)

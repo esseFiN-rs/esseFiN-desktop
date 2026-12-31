@@ -4,7 +4,7 @@ mod button;
 mod controls;
 mod ends;
 mod field;
-mod finder;
+pub mod finder;
 mod fit;
 mod glide;
 mod glyphs;
@@ -25,7 +25,7 @@ mod seen;
 mod shift;
 mod shown;
 mod signs;
-mod style;
+pub mod style;
 mod tracks;
 mod video;
 

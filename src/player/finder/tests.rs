@@ -224,7 +224,7 @@ fn a_file_has_a_menu(cx: &mut TestAppContext) {
     let rows = || ["save:7", "remove:7"].map(|id| Row { id: id.into(), name: id.into(), icon: "delete", ..Default::default() }).to_vec();
     let more = |s: &mut Seen| {
         assert_eq!(s.wants(), [Press::More("own:7".into())]);
-        s.tell(|c, cx| c.show_finder_menu("own:7".into(), rows(), cx));
+        s.tell(|c, cx| c.finder_view().update(cx, |finder, cx| finder.show_more("own:7".into(), rows(), cx)));
         s.after(0);
     };
     s.press("finder-more:own:7");
@@ -252,7 +252,7 @@ fn a_file_has_a_menu(cx: &mut TestAppContext) {
     assert_eq!(s.wants(), [choose("save:7")]);
     // A menu that comes too late is for nobody.
     s.finds(languages());
-    s.tell(|c, cx| c.show_finder_menu("own:7".into(), rows(), cx));
+    s.tell(|c, cx| c.finder_view().update(cx, |finder, cx| finder.show_more("own:7".into(), rows(), cx)));
     assert!(s.place("finder-menu").is_none());
 }
 

@@ -9,7 +9,7 @@ use essefin_engine::jellyfin::connection::{ErrorKind, ServerInfo};
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::images::{library_icon, user_image_url};
 use essefin_engine::jellyfin::library::Library;
-use essefin_engine::jellyfin::route::{Route, route_for_item};
+use essefin_engine::jellyfin::route::{DetailsLookup, DetailsTarget, Route, route_for_item};
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::sign_in::{SignIn, SignInState};
 use essefin_engine::jellyfin::start::Start;
@@ -29,7 +29,8 @@ use crate::look::material::{self, DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
 use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header};
-use crate::pages::Said;
+use crate::pages::{AnyPage, Page, Said};
+use crate::pages::details::DetailsPage;
 use crate::pages::favorites::FavoritesPage;
 use crate::pages::home::HomePage;
 use crate::pages::item_menu::{ItemMenus, Note};
@@ -101,6 +102,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(MEDIA_KEYS.map(|(key, command)| KeyBinding::new(key, Media(command), None)));
     crate::player::bind_keys(cx);
     crate::shortcuts::bind_keys(cx);
+    crate::pages::details::bind_keys(cx);
 }
 
 /// When the program ends, the keychain and the server are given a moment for what they were told
@@ -127,6 +129,14 @@ enum Stage {
     SignedIn(Arc<Session>, Entity<HomePage>),
 }
 
+/// The item a page is about.
+fn item_of(route: &Route) -> Option<&str> {
+    match route {
+        Route::Details(DetailsTarget { lookup: DetailsLookup::Item(id), .. }) => Some(id),
+        _ => None,
+    }
+}
+
 /// A page that was opened, for as long as somebody may come back to it.
 struct Kept {
     route: Route,
@@ -134,6 +144,7 @@ struct Kept {
     focus: FocusHandle,
     /// The colour it wants, if it said so.
     colour: Option<Option<u32>>,
+    page: Box<dyn AnyPage>,
 }
 
 pub struct Shell {
@@ -372,7 +383,7 @@ impl Shell {
                 .detach();
                 cx.subscribe_in(&player, window, |this, _, said, window, cx| match said {
                     player::Said::Shortcuts => this.show_shortcuts(window, cx),
-                    player::Said::Closed { .. } => {}
+                    player::Said::Closed { played, last } => this.watched(played, last.as_deref(), window, cx),
                 })
                 .detach();
                 let engine = player.read(cx).engine();
@@ -486,14 +497,64 @@ impl Shell {
                     player.read(cx).engine().queue(items.clone(), false);
                 }
             }
-            // (Only pages have one: see `listen`.)
-            Said::Colour(_) => {}
+            // (Only pages say these: see `listen`.)
+            Said::Colour(_) | Said::Became(_) | Said::Instead(_) => {}
+        }
+    }
+
+    /// The player showed these items, the last one on this page. Where the page of one of them is
+    /// in front, the one that was watched last takes its place.
+    fn watched(&mut self, played: &[String], last: Option<&Route>, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.places.now().clone();
+        let (Some(shown), Some(last), Some(to)) = (item_of(&now), last.and_then(item_of), last) else { return };
+        if shown == last || !played.iter().any(|id| id == shown) {
+            return;
+        }
+        if self.places.before().and_then(item_of) == Some(last) {
+            return self.back(window, cx);
+        }
+        self.pages.retain(|kept| kept.route != now);
+        self.places.became(to.clone());
+        self.shown_afresh(window, cx);
+    }
+
+    /// Another page comes in the place of this one.
+    fn instead(&mut self, old: &Route, new: &Route, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.places.now() == old;
+        self.pages.retain(|kept| {
+            if kept.route == *old {
+                Gallery::left(kept.view.entity_id(), cx);
+            }
+            kept.route != *old
+        });
+        self.places.replace(old, new);
+        if shown {
+            self.shown_afresh(window, cx);
+        }
+    }
+
+    /// The page that is shown is that of `new` now.
+    fn became(&mut self, page: EntityId, new: &Route, cx: &mut Context<Self>) {
+        if self.kept().is_some_and(|kept| kept.view.entity_id() == page) {
+            self.pages[0].route = new.clone();
+            let mut first = true;
+            self.pages.retain(|kept| std::mem::take(&mut first) || kept.route != *new);
+            self.places.became(new.clone());
+            cx.notify();
         }
     }
 
     fn listen<T: EventEmitter<Said>>(page: &Entity<T>, window: &mut Window, cx: &mut Context<Self>) {
         cx.subscribe_in(page, window, |this, page, said: &Said, window, cx| {
-            let Said::Colour(colour) = said else { return this.said(said, window, cx) };
+            let colour = match said {
+                Said::Colour(colour) => colour,
+                Said::Became(route) => return this.became(page.entity_id(), route, cx),
+                Said::Instead(route) => {
+                    let old = this.pages.iter().find(|kept| kept.view.entity_id() == page.entity_id()).map(|kept| kept.route.clone());
+                    return old.into_iter().for_each(|old| this.instead(&old, route, window, cx));
+                }
+                _ => return this.said(said, window, cx),
+            };
             match this.pages.iter_mut().find(|kept| kept.view.entity_id() == page.entity_id()) {
                 Some(kept) => kept.colour = Some(*colour),
                 None => this.home_colour = *colour,
@@ -516,6 +577,15 @@ impl Shell {
         }
     }
 
+    fn name_of_the_page_before(&self, cx: &App) -> SharedString {
+        let name = self.places.before().and_then(|before| match before {
+            _ if *before == HOME => Some(tr("Home")),
+            _ if *before == SETTINGS => Some(tr("Settings")),
+            _ => self.pages.iter().find(|kept| kept.route == *before)?.page.title(cx),
+        });
+        name.unwrap_or_else(|| tr("ButtonBack"))
+    }
+
     fn focus_of_the_page(&self) -> &FocusHandle {
         self.kept().map_or(&self.focus, |kept| &kept.focus)
     }
@@ -527,14 +597,19 @@ impl Shell {
     /// The page for a place; none: it is not built yet.
     fn build(&self, route: &Route, window: &mut Window, cx: &mut Context<Self>) -> Option<Kept> {
         let Stage::SignedIn(session, _) = &self.stage else { return None };
-        fn keep<T: Render + Focusable + EventEmitter<Said>>(route: &Route, page: Entity<T>, window: &mut Window, cx: &mut Context<Shell>) -> Kept {
+        fn keep<T: Page>(route: &Route, page: Entity<T>, window: &mut Window, cx: &mut Context<Shell>) -> Kept {
             Shell::listen(&page, window, cx);
-            Kept { route: route.clone(), focus: page.focus_handle(cx), view: page.into(), colour: None }
+            Kept { route: route.clone(), focus: page.focus_handle(cx), view: page.clone().into(), colour: None, page: Box::new(page) }
         }
         match route {
             Route::Library { .. } | Route::List(_) => {
                 let library = Library::open(session.clone(), route)?;
                 let page = cx.new(|cx| LibraryPage::new(session.clone(), library, window, cx));
+                Some(keep(route, page, window, cx))
+            }
+            Route::Details(target) => {
+                let player = self.player.as_ref()?.read(cx).engine();
+                let page = cx.new(|cx| DetailsPage::new(session.clone(), player, target.clone(), window, cx));
                 Some(keep(route, page, window, cx))
             }
             _ if *route == FAVOURITES => {
@@ -554,7 +629,7 @@ impl Shell {
 
     /// What was clicked on a page. Most pages are not built yet, and it says so.
     fn open(&mut self, to: Route, window: &mut Window, cx: &mut Context<Self>) {
-        let there = [HOME, FAVOURITES, SETTINGS].contains(&to) || matches!(to, Route::Library { .. } | Route::List(_));
+        let there = [HOME, FAVOURITES, SETTINGS].contains(&to) || matches!(to, Route::Library { .. } | Route::List(_) | Route::Details(_));
         if there { self.go(to, window, cx) } else { window.push_notification(tr("MessageNotBuiltYet"), cx) }
     }
 
@@ -652,6 +727,10 @@ impl Shell {
             };
             self.pages.splice(0..0, page);
             self.pages.truncate(KEPT);
+            // What the rail leads to needs no way back.
+            let rail = route == FAVOURITES || self.libraries(cx).iter().any(|library| library.route == route);
+            let from = (!rail).then(|| self.name_of_the_page_before(cx));
+            self.kept().into_iter().for_each(|kept| kept.page.in_front(from.clone(), cx));
         }
         // (The pages before the sign-in take the keys themselves.)
         if self.welcome.is_none() && matches!(self.stage, Stage::SignedIn(..)) {
@@ -995,7 +1074,7 @@ mod tests {
     use std::time::Duration;
 
     use essefin_engine::jellyfin::account::Saving;
-    use essefin_engine::jellyfin::route::{LibraryKind, Route};
+    use essefin_engine::jellyfin::route::{DetailsTarget, LibraryKind, Route};
     use essefin_engine::jellyfin::sign_in::{QuickConnect, SignInState};
     use essefin_engine::jellyfin::tokens::{MemoryTokens, TokenStore as _};
     use essefin_engine::settings::storage::Storage;
@@ -1003,7 +1082,7 @@ mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
 
-    use super::{Stage, fitting};
+    use super::{Shell, Stage, fitting};
     use crate::pages::library::LibraryPage;
     use crate::trial::{self, Asking, Slow, Trial};
 
@@ -1364,6 +1443,102 @@ mod tests {
         t.until("no bar", |cx| cx.update(|window, _| window.try_find("selection").is_none()));
         assert!(shown(t.cx, 300));
         drop(library);
+    }
+
+    fn item(n: u32) -> Route {
+        Route::Details(DetailsTarget::item(format!("{n:032x}"), None))
+    }
+
+    fn at_item<'a>(fake: &fake_server::Fake, n: u32, cx: &'a mut TestAppContext) -> trial::Trial<'a, Shell> {
+        let (storage, tokens) = trial::again(fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("home", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::SignedIn(..))));
+        shell.update_in(t.cx, |shell, window, cx| shell.go(item(n), window, cx));
+        t.until("the page", |cx| cx.update(|window, _| window.try_find("details-title").is_some()));
+        t
+    }
+
+    fn now(t: &mut trial::Trial<'_, Shell>) -> Route {
+        t.page.clone().read_with(t.cx, |shell, _| shell.places.now().clone())
+    }
+
+    /// However many seasons one looked at, back leads to where one came from.
+    #[gpui_kit::test]
+    fn seasons_are_no_steps_of_their_own(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.more(24);
+        let mut t = at_item(&fake, 2021, cx);
+        t.until("the seasons", |cx| cx.update(|window, _| window.try_find("season-after").is_some()));
+        t.cx.simulate_keystrokes("alt-pagedown");
+        t.cx.run_until_parked();
+        assert_eq!(now(&mut t), item(2022));
+        t.page.clone().read_with(t.cx, |shell, _| assert_eq!(shell.pages.len(), 1, "the same page"));
+        t.cx.simulate_keystrokes("escape");
+        assert_eq!(now(&mut t), super::HOME);
+    }
+
+    #[gpui_kit::test]
+    fn the_page_of_a_deleted_item_is_no_step_either(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.harbor();
+        let mut t = at_item(&fake, 7000, cx);
+        t.until("the socket", |_| fake.sockets() > 0);
+        t.page.clone().update_in(t.cx, |shell, window, cx| shell.go(super::SETTINGS, window, cx));
+        let gone = format!("{:032x}", 7000);
+        fake.push(serde_json::json!({ "MessageType": "LibraryChanged", "Data": { "ItemsRemoved": [gone], "ItemsAdded": [], "ItemsUpdated": [], "FoldersAddedTo": [], "FoldersRemovedFrom": [] } }));
+        let shell = t.page.clone();
+        t.until("the page to go", |cx| shell.read_with(cx, |shell, _| shell.pages.iter().all(|kept| kept.route != item(7000))));
+        assert_eq!(now(&mut t), super::SETTINGS, "nothing moves under the user's hands");
+        t.cx.simulate_keystrokes("escape");
+        assert_ne!(now(&mut t), item(7000));
+    }
+
+    #[gpui_kit::test]
+    fn the_way_back_says_where_it_leads(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let mut t = at_item(&fake, 100, cx);
+        let shell = t.page.clone();
+        let back = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, _| window.try_find("back").and_then(|b| b.label().map(str::to_owned)));
+        assert_eq!(back(t.cx).as_deref(), Some("Home"));
+        t.until("the libraries", |cx| shell.read_with(cx, |shell, cx| !shell.libraries(cx).is_empty()));
+        // The rail leads to a library: it needs no way back.
+        let films = shell.read_with(t.cx, |shell, cx| shell.libraries(cx)[0].route.clone());
+        shell.update_in(t.cx, |shell, window, cx| shell.go(films, window, cx));
+        t.until("the films", |cx| shown(cx, 0));
+        assert_eq!(back(t.cx), None);
+        shell.update_in(t.cx, |shell, window, cx| shell.go(item(101), window, cx));
+        t.until("the film", |cx| back(cx).as_deref() == Some("Movies"));
+        t.until("its name", |cx| cx.update(|window, _| window.try_find("details-title").is_some()));
+        // A list that no tab of the rail stands for.
+        let list = Route::Library { kind: LibraryKind::Movies, parent_id: Some("another".into()), collection_type: None, tab: None };
+        let film = shell.read_with(t.cx, |shell, cx| shell.pages[0].page.title(cx));
+        shell.update_in(t.cx, |shell, window, cx| shell.go(list, window, cx));
+        t.until("the list", |cx| back(cx).is_some() && back(cx).as_deref() == film.as_deref());
+        t.cx.update(|window, cx| window.click("back", cx));
+        t.cx.run_until_parked();
+        assert_eq!(now(&mut t), item(101));
+        assert_eq!(back(t.cx).as_deref(), Some("Movies"));
+    }
+
+    /// Somebody began with one episode and stopped at another.
+    #[gpui_kit::test]
+    fn after_watching_the_page_of_what_played_last_is_there(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let mut t = at_item(&fake, 301, cx);
+        let shell = t.page.clone();
+        let id = |n: u32| format!("{n:032x}");
+        let watched = |t: &mut trial::Trial<'_, Shell>, played: &[u32], last: u32| {
+            let played: Vec<_> = played.iter().map(|n| id(*n)).collect();
+            shell.update_in(t.cx, |shell, window, cx| shell.watched(&played, Some(&item(last)), window, cx));
+        };
+        // Something else was played: the page stays.
+        watched(&mut t, &[305], 305);
+        assert_eq!(now(&mut t), item(301));
+        watched(&mut t, &[301, 302, 303], 303);
+        assert_eq!(now(&mut t), item(303));
+        t.cx.simulate_keystrokes("escape");
+        assert_eq!(now(&mut t), super::HOME);
     }
 
     #[gpui_kit::test]

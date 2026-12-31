@@ -41,6 +41,37 @@ impl Places {
         true
     }
 
+    /// The page one came from.
+    pub fn before(&self) -> Option<&Route> {
+        self.before.back()
+    }
+
+    /// The page that is shown is another one now. Back leads where it led.
+    pub fn became(&mut self, new: Route) {
+        self.now = new;
+        self.no_steps_that_do_nothing();
+    }
+
+    /// Another page in the place of this one, everywhere it stands.
+    pub fn replace(&mut self, old: &Route, new: &Route) {
+        let all = std::iter::once(&mut self.now).chain(&mut self.before).chain(&mut self.after);
+        all.filter(|page| *page == old).for_each(|page| *page = new.clone());
+        self.no_steps_that_do_nothing();
+    }
+
+    fn no_steps_that_do_nothing(&mut self) {
+        let mut last = None;
+        self.before.retain(|page| last.replace(page.clone()).as_ref() != Some(page));
+        while self.before.back() == Some(&self.now) {
+            self.before.pop_back();
+        }
+        // (Those ahead stand the other way round: the next one is the last.)
+        self.after.dedup();
+        while self.after.last() == Some(&self.now) {
+            self.after.pop();
+        }
+    }
+
     /// False when nobody went back.
     pub fn forward(&mut self) -> bool {
         let after = self.after.pop();
@@ -99,6 +130,39 @@ mod tests {
         assert!(!p.go(page(1)));
         p.back();
         assert_eq!(p.now(), &HOME);
+    }
+
+    #[test]
+    fn another_page_takes_the_place_of_one() {
+        let mut p = Places::default();
+        for n in [1, 2, 1, 3] {
+            p.go(page(n));
+        }
+        p.back();
+        // 1 becomes 2: what was 1, 2, 1 is one step now.
+        p.replace(&page(1), &page(2));
+        assert_eq!(p.now(), &page(2));
+        assert!(p.forward());
+        assert_eq!(p.now(), &page(3));
+        assert!(p.back() && p.back());
+        assert_eq!(p.now(), &HOME);
+        assert!(!p.back());
+        // The one ahead as well.
+        p.replace(&page(2), &HOME);
+        assert!(p.forward());
+        assert_eq!(p.now(), &page(3));
+    }
+
+    #[test]
+    fn a_page_becomes_another_one_only_where_it_is_shown() {
+        let mut p = Places::default();
+        for n in [1, 2, 1] {
+            p.go(page(n));
+        }
+        p.became(page(3));
+        assert_eq!((p.now(), p.before()), (&page(3), Some(&page(2))));
+        p.became(page(2));
+        assert_eq!((p.now(), p.before()), (&page(2), Some(&page(1))));
     }
 
     #[test]

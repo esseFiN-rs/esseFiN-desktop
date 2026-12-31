@@ -83,8 +83,6 @@ pub struct Desk {
 #[derive(Clone, Debug)]
 pub enum Said {
     /// The video is over, or somebody left it. It showed these items, the last one on this page.
-    // (For the page of an item, which is not built yet.)
-    #[allow(dead_code)]
     Closed { played: Vec<String>, last: Option<Box<Route>> },
     /// The sheet of all keys is wanted.
     Shortcuts,
@@ -152,7 +150,7 @@ fn takes(file: &Path) -> bool {
     file.file_name().is_some_and(|name| Player::takes_subtitles(&name.to_string_lossy()))
 }
 
-fn row(r: essefin_engine::video::player::Row) -> Row {
+pub fn row(r: essefin_engine::video::player::Row) -> Row {
     let essefin_engine::video::player::Row { id, name, aside, icon, chosen, disabled, parent, opens } = r;
     Row { id, name, aside, icon, chosen, disabled, parent, opens }
 }
@@ -649,7 +647,7 @@ impl PlayerPage {
             Ask::Shift(secs) => p.set_subtitle_delay(*secs),
             Ask::ShiftDone => p.open_delay_bar(false),
             Ask::Info(press) => self.info_asked(press, window, cx),
-            Ask::Finder(press) => self.finder_asked(press, cx),
+            Ask::Finder(press) => finder::pass(&self.controls.read(cx).finder_view(), &self.player, press, cx),
             Ask::Look(at) => self.look(*at, cx),
             Ask::Mouse { button, double, keys } => self.mouse(*button, *double, keys, window, cx),
             Ask::Wheel { x, y, steps, keys } => {
@@ -678,26 +676,6 @@ impl PlayerPage {
             ("find", ..) => self.wanted(Wants::FindSubtitles, window, cx),
             ("add", ..) => self.pick_subtitles(cx),
             _ => log::warn!("nothing is called {id}"),
-        }
-    }
-
-    fn finder_asked(&mut self, press: &finder::Press, cx: &mut Context<Self>) {
-        let own = self.player.finder();
-        match press.clone() {
-            finder::Press::Close => own.close(),
-            finder::Press::Back => own.back(),
-            finder::Press::Choose(id) => own.choose(id),
-            finder::Press::Filter(text) => own.set_filter(text),
-            finder::Press::Retry => own.retry(),
-            finder::Press::Answer(yes) => own.answer(yes),
-            finder::Press::More(id) => {
-                let controls = self.controls.clone();
-                cx.spawn(async move |_, cx| {
-                    let rows = own.more(id.clone()).await.into_iter().map(row).collect();
-                    controls.update(cx, |c, cx| c.show_finder_menu(id, rows, cx));
-                })
-                .detach();
-            }
         }
     }
 
