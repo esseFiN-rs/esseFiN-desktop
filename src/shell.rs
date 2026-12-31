@@ -1043,7 +1043,7 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .child(page_header(headline(title), "", p))
-            .child(empty_state(icon, &tr("MessageNotBuiltYet"), "This page comes with one of the next steps.", p))
+            .child(empty_state(icon, &tr("MessageNotBuiltYet"), "", p))
     }
 }
 

@@ -43,6 +43,8 @@ env:
   CARGO_TERM_COLOR: always
   # With git itself, which engine-access.sh has told how to reach the engine.
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  # Microsoft's C library goes into the program: not every Windows has it.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
   GH_TOKEN: ${{ github.token }}
   TAG: ${{ inputs.tag || (github.ref_type == 'branch' && 'latest') || github.ref_name }}
   # What to build. For main it is the pushed commit: the branch may have moved
