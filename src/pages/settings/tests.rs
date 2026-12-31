@@ -274,7 +274,7 @@ fn it_fits_a_narrow_window(cx: &mut TestAppContext) {
     p.wide(580., 3200.);
     let tabs = p.t.page.read_with(p.t.cx, |page, cx| page.tabs(cx));
     assert_eq!(tabs.iter().map(|(tab, _)| *tab).collect::<Vec<_>>(), [
-        Tab::Appearance, Tab::Playback, Tab::Quality, Tab::Video, Tab::Audio, Tab::Subtitles, Tab::Mpv
+        Tab::Appearance, Tab::Home, Tab::Library, Tab::Playback, Tab::Quality, Tab::Video, Tab::Audio, Tab::Subtitles, Tab::Mpv
     ]);
     for (n, (tab, name)) in tabs.iter().enumerate() {
         p.pill("settings-tab", n);
@@ -333,4 +333,50 @@ fn mpvs_own_settings_are_counted_and_opened(cx: &mut TestAppContext) {
     p.t.page.update_in(p.t.cx, |page, window, cx| page.follow(None, window, cx));
     p.t.cx.run_until_parked();
     assert_eq!(p.settings.get_string("other", "other_conf"), "sub-pos=905");
+}
+
+/// Libraries are moved with buttons, which keep the keys while the row moves.
+#[gpui_kit::test]
+fn libraries_can_be_put_in_another_order(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.tab(Tab::Home);
+    p.t.until("the libraries", |cx| cx.update(|window, _| window.try_find("viewOrder").is_some()));
+    let films = format!("{:032x}", 10);
+    let shows = format!("{:032x}", 11);
+    let high = |p: &mut Pages, id: &str| {
+        let id = SharedString::from(format!("viewOrder:{id}"));
+        p.t.cx.update(|window, _| window.within("viewOrder").find(id).bounds().top())
+    };
+    assert!(high(&mut p, &films) < high(&mut p, &shows));
+    let press = |p: &mut Pages, id: &str, way: &'static str| {
+        let id = SharedString::from(format!("viewOrder:{id}"));
+        p.t.cx.update(|window, cx| window.within(id).click(way, cx));
+        p.t.cx.run_until_parked();
+    };
+    let disabled = |p: &mut Pages, id: &str, way: &'static str| {
+        let id = SharedString::from(format!("viewOrder:{id}"));
+        p.t.cx.update(|window, _| window.within(id).find(way).disabled() == Some(true))
+    };
+    assert_eq!((disabled(&mut p, &films, "up"), disabled(&mut p, &films, "down")), (true, false));
+    press(&mut p, &shows, "up");
+    assert!(high(&mut p, &films) > high(&mut p, &shows));
+    let order = p.session.configuration().ordered_views.unwrap();
+    assert_eq!(order[..2], [shows.clone(), films.clone()]);
+    press(&mut p, &shows, "down");
+    assert!(high(&mut p, &films) < high(&mut p, &shows));
+}
+
+#[gpui_kit::test]
+fn home_and_libraries_have_pages_of_their_own(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.tab(Tab::Home);
+    p.click("homesection1");
+    p.pick("Next up");
+    assert_eq!(p.session.settings.home_section(1), "nextup");
+    p.tab(Tab::Library);
+    p.click("hideSpoilers");
+    assert!(p.session.settings.hide_spoilers());
+    p.click("libraryPageSize");
+    p.pick("50");
+    assert_eq!(p.session.settings.library_page_size(), 50);
 }

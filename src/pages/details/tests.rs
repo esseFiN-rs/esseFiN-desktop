@@ -430,3 +430,13 @@ fn subtitles_are_looked_for_in_a_dialog(cx: &mut TestAppContext) {
     s.t.cx.simulate_keystrokes("escape");
     s.t.until("the end of it", |cx| cx.update(|window, cx| !window.has_active_dialog(cx)));
 }
+
+#[gpui_kit::test]
+fn the_picture_at_the_top_goes_when_nobody_wants_it(cx: &mut TestAppContext) {
+    let mut s = harbor(cx);
+    let page = s.t.page.clone();
+    let shown = |cx: &mut VisualTestContext| page.read_with(cx, |page, _| page.head.as_ref().is_some_and(|h| h.pictures.backdrop.shown && !h.pictures.backdrops.is_empty()));
+    s.t.until("the picture", shown);
+    s.t.page.update(s.t.cx, |page, _| page.session.settings.set_details_banner(false));
+    s.t.until("no picture", |cx| !shown(cx));
+}

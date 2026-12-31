@@ -14,7 +14,7 @@ use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{IndexPath, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, IndexPath, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
@@ -104,6 +104,10 @@ impl SettingsPage {
         if let Kind::Look(style) = &row.kind {
             return self.preview(row, style, p, cx).into_any_element();
         }
+        if let Kind::Order(all) = &row.kind {
+            let name = place.map(|place| v_flex().child(div().text_xs().text_color(p.primary).child(place.to_owned())).child(row.label.clone()));
+            return v_flex().gap_3().children(name).child(self.order(row, all, p, cx)).into_any_element();
+        }
         // These have room beside the words in the smallest window.
         let small = matches!(row.kind, Kind::Switch(_));
         let control = self.control(row, narrow, p, window, cx);
@@ -161,8 +165,46 @@ impl SettingsPage {
                     .on_click(cx.listener(move |_, _, window, cx| Self::ask(&id, &ask, window, cx)))
                     .into_any_element()
             }
-            Kind::Look(_) => div().into_any_element(),
+            Kind::Look(_) | Kind::Order(_) => div().into_any_element(),
         }
+    }
+
+    /// Things under each other, each with a button that moves it up and one that moves it down.
+    fn order(&self, row: &Row, all: &[Choice], p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let values: Vec<Value> = all.iter().map(|o| o.value.clone()).collect();
+        let lines = all.iter().enumerate().map(|(n, o)| {
+            let step = |name: &'static str, icon: Lucide, says: SharedString, to: Option<usize>, cx: &mut Context<Self>| {
+                let (id, mut new) = (row.id.clone(), values.clone());
+                if let Some(to) = to {
+                    new.swap(n, to);
+                }
+                let new = Value::from(new);
+                let whole = format!("{says}: {}", o.label);
+                sign(name, icon, says)
+                    .ghost()
+                    .disabled(to.is_none())
+                    .accessibility_label(whole)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set(&id, &new, cx)))
+            };
+            let (up, down) = (n.checked_sub(1), Some(n + 1).filter(|n| *n < all.len()));
+            h_flex()
+                // (By what it is, so that the keys go with it.)
+                .id(SharedString::from(format!("{}:{}", row.id, o.value.as_str().unwrap_or_default())))
+                .role(Role::ListItem)
+                .aria_label(o.label.clone())
+                .h(px(48.))
+                .pl_4()
+                .pr_2()
+                .gap_2()
+                .rounded(px(12.))
+                .bg(p.surface_container_high)
+                .child(div().flex_1().min_w_0().truncate().child(o.label.clone()))
+                .child(step("up", Lucide::ChevronUp, tr("MoveUp"), up, cx))
+                .child(step("down", Lucide::ChevronDown, tr("MoveDown"), down, cx))
+                .test_support()
+        });
+        let lines: Vec<_> = lines.collect();
+        v_flex().id(SharedString::from(row.id.clone())).role(Role::List).aria_label(row.label.clone()).max_w(px(640.)).gap_1().children(lines).test_support()
     }
 
     fn action(&self, id: &str, button: &Choice, cx: &mut Context<Self>) -> Button {

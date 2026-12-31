@@ -1475,7 +1475,7 @@ mod tests {
         t.until("home", |cx| cx.update(|window, _| window.try_find("settings").is_some()));
         t.cx.update(|window, cx| window.click("settings", cx));
         t.cx.run_until_parked();
-        t.cx.update(|window, cx| window.click(("settings-tab", 6usize), cx));
+        t.cx.update(|window, cx| window.click(("settings-tab", 8usize), cx));
         t.cx.run_until_parked();
         t.cx.update(|window, cx| window.click("settings-mpv-options", cx));
         t.until("the page", |cx| cx.update(|window, _| window.try_find("mpv").is_some()));
