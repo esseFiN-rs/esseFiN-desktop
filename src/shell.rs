@@ -1271,6 +1271,22 @@ mod tests {
         t.until("the shortcuts", |cx| cx.update(|window, _| window.try_find("shortcuts").is_some()));
     }
 
+    /// Many servers do not tell who has an account.
+    #[gpui_kit::test]
+    fn without_users_to_choose_from_the_name_can_be_typed_at_once(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.rule(Rule { path: "/Users/Public".into(), answer: Answer::Json("[]".parse().unwrap()), ..Default::default() });
+        let (storage, tokens) = trial::again(&fake);
+        tokens.remove(SERVER_ID);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("the fields", |cx| shell.read_with(cx, |shell, _| matches!(&*shell.sign_in.watch().borrow(), SignInState::Login { busy: false, .. })));
+        t.cx.simulate_input("demo");
+        // (This one has no password.)
+        t.cx.update(|window, cx| window.press("enter", cx));
+        t.until("home", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::SignedIn(..))));
+    }
+
     /// The tick stands beside the password, but it is about any way in.
     #[gpui_kit::test]
     fn quick_connect_without_the_tick_keeps_no_token(cx: &mut TestAppContext) {

@@ -72,7 +72,17 @@ impl Login {
         let _typed = [cx.subscribe(&user, typed), cx.subscribe(&password, typed)];
         let client = sign_in.client(&desk.server);
         let scroll = ScrollHandle::new();
-        Self { sign_in, desk, client, typing: false, remember, tried: false, user, password, scroll, _typed }
+        let mut this = Self { sign_in, desk, client, typing: false, remember, tried: false, user, password, scroll, _typed };
+        this.begin(window, cx);
+        this
+    }
+
+    /// Without users to choose from the fields are all there is: the name can be typed at once.
+    fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.typing && self.desk.users.is_empty() && !self.desk.busy && self.desk.problem.is_none() {
+            self.typing = true;
+            self.user.update(cx, |user, cx| user.focus(window, cx));
+        }
     }
 
     pub fn server(&self) -> &ServerInfo {
@@ -92,6 +102,7 @@ impl Login {
             });
         }
         self.desk = desk;
+        self.begin(window, cx);
         cx.notify();
     }
 
