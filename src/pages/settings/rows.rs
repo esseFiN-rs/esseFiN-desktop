@@ -23,7 +23,7 @@ use super::look::{colour, css, subtitles};
 use super::mpv::REST;
 use super::{SettingsPage, WHOLE};
 use crate::look::material::Palette;
-use crate::look::widgets::{segmented, setting_row};
+use crate::look::widgets::{progress, segmented, setting_row};
 use crate::pages::mpv::{field, pill, sign};
 use crate::words::tr;
 
@@ -158,6 +158,15 @@ impl SettingsPage {
                 let buttons: Vec<Button> = buttons.iter().map(|button| self.action(&id, button, cx)).collect();
                 h_flex().id(SharedString::from(id)).test_support().flex_wrap().gap_2().children(said).children(buttons).into_any_element()
             }
+            Kind::Progress(percent) => h_flex()
+                .id(SharedString::from(id))
+                .test_support()
+                .role(Role::ProgressIndicator)
+                .aria_label(format!("{}: {percent} %", row.label))
+                .gap_3()
+                .child(progress(*percent, px(160.), p))
+                .child(div().w(px(40.)).flex_none().text_sm().text_right().text_color(p.on_surface_variant).child(format!("{percent} %")))
+                .into_any_element(),
             Kind::Button(ask) => {
                 let ask = ask.clone();
                 pill(SharedString::from(id.clone()), None, ask.title.clone())

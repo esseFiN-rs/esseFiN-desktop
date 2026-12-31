@@ -440,11 +440,14 @@ impl Render for MpvPage {
     }
 }
 
-#[cfg(test)]
 impl MpvPage {
     pub fn config(&self) -> &MpvConfig {
         &self.config
     }
+}
+
+#[cfg(test)]
+impl MpvPage {
     pub fn touches(&mut self, row: &str) {
         self.in_hand = Some(row.to_owned());
     }

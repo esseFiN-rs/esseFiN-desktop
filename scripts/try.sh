@@ -37,4 +37,4 @@ for _ in $(seq 50); do
     sleep 0.1
 done
 echo "The pretend server is at ${address:?it did not start}. Sign in as demo, without a password."
-ESSEFIN_PROFILE=$profile ESSEFIN_NO_SEARCH=1 "$(built "$here")/debug/essefin"
+ESSEFIN_PROFILE=$profile ESSEFIN_NO_SEARCH=1 JELLYFIN_DISABLE_UPDATE_CHECK=1 "$(built "$here")/debug/essefin"

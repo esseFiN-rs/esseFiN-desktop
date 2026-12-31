@@ -57,6 +57,11 @@ fn give_large_blocks_back() {
 }
 
 fn main() -> anyhow::Result<()> {
+    // A new version is asked for this before it takes the place of the old one.
+    if std::env::args_os().nth(1).is_some_and(|first| first == "--version") {
+        println!("{NAME} {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     give_large_blocks_back();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
@@ -67,6 +72,10 @@ fn main() -> anyhow::Result<()> {
     essefin_engine::program::set_up(NAME, env!("CARGO_PKG_VERSION"), profile.folders());
     let of_the_program = DesktopSettings::load_from_dir(&profile.config)?;
     essefin_engine::program::reach_servers(&of_the_program);
+    let updates = system::updates::find(&profile.cache);
+    if system::updates::begin(&updates, &of_the_program) {
+        return Ok(());
+    }
     let storage = Storage::load_from_dir(&profile.config);
     let settings = AppSettings::new(storage.clone());
     let dictionaries = Dictionaries::new(settings.clone());
@@ -120,7 +129,7 @@ fn main() -> anyhow::Result<()> {
             titlebar: Some(TitlebarOptions { title: Some(NAME.into()), ..TitleBar::title_bar_options() }),
             ..TitleBar::window_options()
         };
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(settings, dictionaries, sign_in, desk, window, cx))).detach_and_log_err(cx);
+        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(settings, dictionaries, updates, sign_in, desk, window, cx))).detach_and_log_err(cx);
     });
     Ok(())
 }
@@ -149,6 +158,9 @@ mod tests {
         assert!(windows.contains(&format!(r##"#define AppIdentity "{APP_IDENTITY}""##)));
         assert!(packaging("macos/Info.plist").contains(&format!("<string>{APP_IDENTITY}</string>")));
 
+        let listed = crate::system::updates::LISTED;
+        let app = windows.lines().find_map(|line| line.strip_prefix("AppId={")).unwrap();
+        assert!(listed.ends_with(&format!(r"\{app}_is1")), "{app}");
         let menu = packaging("linux/essefin.desktop");
         for line in [format!("Name={NAME}"), format!("StartupWMClass={APP_ID}"), format!("Icon={APP_ID}")] {
             assert!(menu.lines().any(|l| l == line), "{line}");

@@ -10,6 +10,7 @@ pub mod mpris;
 pub mod profile;
 #[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
 pub mod screens;
+pub mod updates;
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub use bus::Bus;

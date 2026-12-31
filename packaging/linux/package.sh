@@ -1,6 +1,8 @@
 #!/bin/sh
 # Packs the program that `cargo build --release` made, with its icons, menu
-# entry and installer, into dist/essefin-VERSION-linux-ARCH.tar.gz.
+# entry and installer, into dist/essefin-VERSION-linux-ARCH.tar.gz. Beside it
+# goes the program alone, dist/essefin-linux-ARCH: installed copies fetch that
+# one to update themselves (src/system/updates.rs has its name).
 #
 #   packaging/linux/package.sh            the version of Cargo.toml
 #   packaging/linux/package.sh latest     another name for it
@@ -24,4 +26,6 @@ cp LICENSE licenses.txt README.md packaging/linux/install.sh packaging/linux/ess
 cp assets/essefin.svg assets/essefin-??.png assets/essefin-???.png "$dir/icons/"
 chmod 755 "$dir/install.sh" "$dir/essefin"
 tar -czf "dist/$name.tar.gz" -C "$work" --owner=0 --group=0 "$name"
+cp "$dir/essefin" "dist/essefin-linux-$(uname -m)"
 echo "dist/$name.tar.gz"
+echo "dist/essefin-linux-$(uname -m)"

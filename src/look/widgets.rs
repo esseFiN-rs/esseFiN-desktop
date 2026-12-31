@@ -15,6 +15,12 @@ use super::material::{DISPLAY_FONT, Material as _, Palette};
 /// How round the corners of the page's panel are.
 pub const PANEL_CORNER: Pixels = px(24.);
 
+/// How much of something is here, as a line that fills.
+pub fn progress(percent: u8, width: Pixels, p: Palette) -> Div {
+    let here = div().h_full().w(relative(f32::from(percent.min(100)) / 100.)).rounded_full().bg(p.primary);
+    div().flex_none().w(width).h(px(4.)).rounded_full().overflow_hidden().bg(p.secondary_container).child(here)
+}
+
 pub fn headline(text: impl Into<SharedString>) -> Div {
     div().font_family(DISPLAY_FONT).text_size(px(32.)).line_height(px(40.)).child(text.into())
 }

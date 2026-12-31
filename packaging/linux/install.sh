@@ -3,6 +3,8 @@
 #
 #   ./install.sh              install or upgrade
 #   ./install.sh --uninstall  remove it again (your settings are kept)
+#
+# The program goes to ~/.local/bin, where esseFiN can update itself later.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,7 +18,11 @@ if [ "${1:-}" = "--uninstall" ]; then
         rm -f "$data/icons/hicolor/${size}x${size}/apps/essefin.png"
     done
     rm -f "$data/icons/hicolor/scalable/apps/essefin.svg"
-    echo "esseFiN is removed. Settings stay in ${XDG_CONFIG_HOME:-$HOME/.config}/essefin; delete that folder too if you want them gone."
+    echo "esseFiN is removed. What it kept is still there. Delete these folders too if you want it gone:"
+    echo "  ${XDG_CONFIG_HOME:-$HOME/.config}/essefin    settings"
+    echo "  $data/essefin    your files for mpv, added subtitles, dictionaries"
+    echo "  ${XDG_CACHE_HOME:-$HOME/.cache}/essefin    pictures and other copies"
+    echo "If you were still signed in to a server, that sign-in is in the system's keychain, under \"essefin\"."
     exit 0
 fi
 

@@ -17,6 +17,7 @@ use essefin_engine::runtime;
 use essefin_engine::settings::app::AppSettings;
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::settings::storage::Storage;
+use essefin_engine::updates::{self, Program, Updates};
 use essefin_engine::video::player::{Options as PlayerOptions, Player};
 use fake_server::film::Film;
 use fake_server::{Answer, Fake, Rule, SERVER_ID, TOKEN, USER_ID};
@@ -234,8 +235,38 @@ fn show<'a, V: Render>(_pictures: Folder, cx: &'a mut TestAppContext, build: imp
 /// The whole window, as the program opens it.
 pub fn open(storage: Storage, tokens: Arc<dyn TokenStore>, cx: &mut TestAppContext) -> Trial<'_, Shell> {
     AppSettings::new(storage.clone()).set_welcomed(true);
+    open_with(storage, tokens, updates(None), cx)
+}
+
+/// With releases to update from.
+pub fn open_with(storage: Storage, tokens: Arc<dyn TokenStore>, updates: Updates, cx: &mut TestAppContext) -> Trial<'_, Shell> {
+    AppSettings::new(storage.clone()).set_welcomed(true);
     let dictionaries = dictionaries(AppSettings::new(storage.clone()), true);
-    first(storage, tokens, dictionaries, cx)
+    start(storage, tokens, dictionaries, updates, cx)
+}
+
+/// Version 9.0.0 in the releases on this server, or none at all. The program that is updated is a
+/// script; the new one writes a file `started` beside itself.
+pub fn updates(github: Option<&Fake>) -> Updates {
+    let folder = Folder::new();
+    let here = folder.0.clone();
+    // (As in `desk`.)
+    std::mem::forget(folder);
+    let exe = here.join("essefin");
+    let program = |releases| Program { releases, name: crate::NAME.into(), version: "1.0.0".into(), file: Some("essefin-test"), folder: here.join("update") };
+    let Some(github) = github else { return Updates::new(program("http://127.0.0.1:9/".into()), None) };
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::write(&exe, "old").unwrap();
+    let mut new = format!("#!/bin/sh\n[ \"$1\" = --version ] || : > '{}'\nexit 0\n#", here.join("started").display()).into_bytes();
+    new.resize(5_000_000, b'.');
+    let sums = format!("{}  essefin-test\n", updates::sum(&new));
+    let address = |name: &str| format!("http://{}/{name}", github.addr);
+    let asset = |name: &str, size: usize| serde_json::json!({ "name": name, "size": size, "browser_download_url": address(name) });
+    let list = serde_json::json!([{ "tag_name": "v9.0.0", "assets": [asset("essefin-test", new.len()), asset("SHA256SUMS", sums.len())] }]);
+    github.rule(Rule { path: "/releases".into(), answer: Answer::Json(list), ..Default::default() });
+    github.rule(Rule { path: "/SHA256SUMS".into(), answer: Answer::Bytes(sums.into_bytes()), ..Default::default() });
+    github.rule(Rule { path: "/essefin-test".into(), answer: Answer::Bytes(new), delay: Duration::from_millis(700), ..Default::default() });
+    Updates::new(program(address("releases")), Some(exe))
 }
 
 /// Dictionaries that come at once, or never.
@@ -257,11 +288,15 @@ pub fn dictionaries(app: AppSettings, come: bool) -> Dictionaries {
 
 /// The program as it is at its very first start.
 pub fn first(storage: Storage, tokens: Arc<dyn TokenStore>, dictionaries: Dictionaries, cx: &mut TestAppContext) -> Trial<'_, Shell> {
+    start(storage, tokens, dictionaries, updates(None), cx)
+}
+
+fn start(storage: Storage, tokens: Arc<dyn TokenStore>, dictionaries: Dictionaries, updates: Updates, cx: &mut TestAppContext) -> Trial<'_, Shell> {
     let settings = AppSettings::new(storage.clone());
     let _pictures = set_up(&settings, cx);
     let sign_in = SignIn::with(storage, tokens, device(), options());
     cx.update(|cx| shell::finish_at_the_end(sign_in.clone(), cx));
-    show(_pictures, cx, |window, cx| Shell::new(settings.clone(), dictionaries, sign_in, desk(settings), window, cx))
+    show(_pictures, cx, |window, cx| Shell::new(settings.clone(), dictionaries, updates, sign_in, desk(settings), window, cx))
 }
 
 impl<V> Trial<'_, V> {

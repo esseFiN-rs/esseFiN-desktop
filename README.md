@@ -69,7 +69,20 @@ Every change to the code is built as well. These links always give the newest bu
 [Linux](https://github.com/esseFiN-rs/esseFiN-desktop/releases/download/latest/essefin-latest-linux-x86_64.tar.gz),
 [Windows](https://github.com/esseFiN-rs/esseFiN-desktop/releases/download/latest/essefin-latest-windows-x86_64-setup.exe),
 [macOS](https://github.com/esseFiN-rs/esseFiN-desktop/releases/download/latest/essefin-latest-macos-arm64.dmg).
-esseFiN does not update itself yet.
+They may have bugs that the numbered versions don't, and update themselves only to the
+next numbered version.
+
+### Updates
+
+An installed copy updates itself. When it starts it asks GitHub for the list of
+releases; a newer one is downloaded in the background, and the title bar shows how
+much of it is here. It is installed the next time esseFiN starts, or right away if
+you press **Restart to update**. esseFiN never closes by itself for it, so nothing
+you are watching is interrupted. Turn it off in **Settings → Appearance → Update
+automatically**. Nothing about you or your server is sent.
+
+A copy it cannot replace, such as one from a package manager or one you built
+yourself, only says that there is a newer version.
 
 ## Good to know
 
@@ -84,7 +97,7 @@ esseFiN does not update itself yet.
 ## Building it
 
 With Rust 1.95 or newer, and on Linux the development packages for Wayland, X11
-(xcb, xkbcommon) and fontconfig:
+(xcb, xkbcommon), fontconfig and ALSA (`libasound2-dev` on Debian and Ubuntu):
 
     cargo run --release
 
@@ -115,6 +128,7 @@ folder, in a `.cargo/config.toml` of your own (git ignores it):
 | `ESSEFIN_PROFILE` | A folder for settings, sign-ins and pictures, in place of the usual ones |
 | `ESSEFIN_WINDOW` | The size of the window, such as `1280x720` |
 | `ESSEFIN_NO_SEARCH` | Set to anything: does not look for servers on the network |
+| `JELLYFIN_DISABLE_UPDATE_CHECK` | Set to anything: never looks for a newer version |
 
 ## Licence
 

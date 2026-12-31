@@ -1,6 +1,8 @@
 #!/bin/sh
 # Makes the application and its disk image from the program that
-# `cargo build --release` made: dist/essefin-VERSION-macos-arm64.dmg.
+# `cargo build --release` made: dist/essefin-VERSION-macos-arm64.dmg. Beside it
+# goes the program alone, dist/essefin-macos-arm64: installed copies fetch that
+# one to update themselves (src/system/updates.rs has its name).
 #
 #   packaging/macos/package.sh            the version of Cargo.toml
 #   packaging/macos/package.sh latest     another name for the file
@@ -34,6 +36,10 @@ iconutil -c icns "$set" -o "$app/Contents/Resources/essefin.icns"
 
 # Not signed with a developer certificate; an ad-hoc signature lets it run.
 codesign --force --deep --sign - "$app"
+# The program alone cannot keep the signature of the whole application.
+cp "$built/essefin" "dist/essefin-macos-$(uname -m)"
+strip "dist/essefin-macos-$(uname -m)"
+codesign --force --sign - "dist/essefin-macos-$(uname -m)"
 ln -s /Applications "$work/stage/Applications"
 # An explicit size: left to guess, hdiutil makes the image too small and fails
 # with "No space left on device".

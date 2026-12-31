@@ -7,10 +7,14 @@
 # the version in Cargo.toml.
 #
 # Every push to main is built too, and replaces the files of the release called
-# "latest". Its files have no version in their names, so their links never
-# change:
+# "latest". Installed copies never update to it: they only look at version tags.
+# Its files have no version in their names, so their links never change:
 #
 #   https://github.com/esseFiN-rs/esseFiN-desktop/releases/download/latest/essefin-latest-linux-x86_64.tar.gz
+#
+# For each system there is an installer, and the program alone
+# (essefin-linux-x86_64, essefin-macos-arm64, essefin-windows-x86_64.exe), which
+# installed copies fetch to update themselves. They check it against SHA256SUMS.
 #
 # While the engine's repository is private this needs the secret ENGINE_KEY, see
 # engine-access.sh.
@@ -184,6 +188,7 @@ jobs:
         run: |
           python packaging/third-party.py > target/release/third-party-licenses.txt
           iscc "//DAppVersion=$VERSION" "//DFileVersion=${TAG#v}" 'packaging\windows\essefin.iss'
+          cp target/release/essefin.exe dist/essefin-windows-x86_64.exe
 
       - name: Attach to the release
         if: env.TAG != 'latest'
@@ -226,7 +231,7 @@ jobs:
           fi
           notes="Built from the newest code on main ($COMMIT), after version $VERSION. The links below stay the same; the files are replaced on every push.
 
-          This may have bugs that the numbered versions don't."
+          This may have bugs that the numbered versions don't. It does not update itself to newer builds of main, only to the next numbered version."
           if gh release view latest >/dev/null 2>&1; then
             gh release edit latest --title "Latest build" --notes "$notes" --prerelease
           else
@@ -241,7 +246,7 @@ jobs:
     if: always() && needs.release.result == 'success' && needs.release.outputs.tag != 'latest'
     runs-on: ubuntu-latest
     steps:
-      - name: Write SHA256SUMS for the installers
+      - name: Write SHA256SUMS for the installers and programs
         run: |
           mkdir files && cd files
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'essefin-*' || true

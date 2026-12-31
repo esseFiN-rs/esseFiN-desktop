@@ -2,6 +2,7 @@ use essefin_engine::dictionaries::Dictionary;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::settings::app::{AppSettings, PlayerControls};
 use essefin_engine::settings::desktop::DesktopSettings;
+use essefin_engine::updates::State;
 use essefin_engine::video::player::Player;
 use essefin_engine::video::player::config::{ConfigAnswer, ConfigTab};
 use fake_server::Fake;
@@ -39,7 +40,7 @@ fn open<'a>(cx: &'a mut TestAppContext, before: impl FnOnce(&crate::player::Desk
     let t = trial::page(cx, |window, cx| {
         let player = cx.new(|cx| PlayerPage::new(theirs, desk.clone(), window, cx));
         let dictionaries = trial::dictionaries(desk.app.clone(), true);
-        let mut page = SettingsPage::new(desk.app, dictionaries, desk.settings, window, cx);
+        let mut page = SettingsPage::new(desk.app, dictionaries, trial::updates(None), desk.settings, window, cx);
         page.follow(Some(&player.read(cx).engine()), window, cx);
         page.opened(cx);
         made = Some(player);
@@ -379,4 +380,34 @@ fn home_and_libraries_have_pages_of_their_own(cx: &mut TestAppContext) {
     p.click("libraryPageSize");
     p.pick("50");
     assert_eq!(p.session.settings.library_page_size(), 50);
+}
+
+/// Every state in the words of its row, with what can be done.
+#[gpui_kit::test]
+fn the_version_and_a_newer_one(cx: &mut TestAppContext) {
+    let github = trial::server();
+    let updates = trial::updates(Some(&github));
+    let fake = trial::server();
+    let app = trial::session(&fake).settings.app().clone();
+    let settings = DesktopSettings::in_memory();
+    let (theirs, own) = (updates.clone(), settings.clone());
+    let mut t = trial::page(cx, |window, cx| SettingsPage::new(app.clone(), trial::dictionaries(app, true), theirs, own, window, cx));
+    t.cx.simulate_resize(size(px(1280.), px(2400.)));
+    let there = |cx: &mut gpui_kit::VisualTestContext, id: &'static str| cx.update(|window, _| window.try_find(id).is_some());
+    t.until("the row", |cx| there(cx, "update"));
+    // Off, and on again: that looks at once.
+    for on in [false, true] {
+        assert_eq!(updates.state(), State::Unknown);
+        t.cx.update(|window, cx| window.click("main.checkForUpdates", cx));
+        t.cx.run_until_parked();
+        assert_eq!(settings.get_bool("main", "checkForUpdates"), on);
+    }
+    t.until("the download", |cx| cx.update(|window, _| window.find("update").label() == Some("esseFiN 1.0.0: 0 %")));
+    t.until("the button", |cx| there(cx, "update:restart"));
+    let asked = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (page, heard) = (t.page.clone(), asked.clone());
+    t.cx.update(|_, cx| cx.subscribe(&page, move |_, _: &super::Restart, _| heard.set(true)).detach());
+    t.cx.update(|window, cx| window.click("update:restart", cx));
+    t.cx.run_until_parked();
+    assert!(asked.get());
 }

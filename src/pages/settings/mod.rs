@@ -8,9 +8,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use essefin_engine::dictionaries::Dictionaries;
-use essefin_engine::preferences::{self, Card, Page, Preferences, Tab, japanese};
+use essefin_engine::preferences::{self, Card, Page, Preferences, Tab, japanese, updates as version};
 use essefin_engine::settings::app::AppSettings;
 use essefin_engine::settings::desktop::DesktopSettings;
+use essefin_engine::updates::Updates;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -23,6 +24,7 @@ use self::rows::Kept;
 use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
 use crate::look::widgets::{empty_state, headline, scroll_page, segmented};
 use crate::player::Player;
+use crate::system::updates::PAGE;
 use crate::words::{TEXTS, tr, tr_with};
 
 /// The switch that shows subtitles over the whole window.
@@ -36,6 +38,7 @@ pub struct Recolour;
 pub struct SettingsPage {
     app: AppSettings,
     dictionaries: Dictionaries,
+    updates: Updates,
     desktop: DesktopSettings,
     tab: Tab,
     search: Entity<InputState>,
@@ -50,11 +53,15 @@ pub struct SettingsPage {
     whole: bool,
     scroll: ScrollHandle,
     _following: Task<()>,
-    _fetching: Task<()>,
+    _fetching: [Task<()>; 2],
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<Recolour> for SettingsPage {}
+impl EventEmitter<Restart> for SettingsPage {}
+
+/// The new version is wanted now, and the program has to end for it.
+pub struct Restart;
 
 /// A group of settings with its name.
 fn card(name: impl Into<SharedString>, p: Palette) -> Div {
@@ -63,7 +70,7 @@ fn card(name: impl Into<SharedString>, p: Palette) -> Div {
 }
 
 impl SettingsPage {
-    pub fn new(app: AppSettings, dictionaries: Dictionaries, desktop: DesktopSettings, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(app: AppSettings, dictionaries: Dictionaries, updates: Updates, desktop: DesktopSettings, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("SearchSettings")));
         let _subscriptions = vec![
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
@@ -73,13 +80,19 @@ impl SettingsPage {
             }),
             cx.on_release(|this, _| this.preferences = None),
         ];
-        let mut states = dictionaries.watch();
-        let _fetching = cx.spawn(async move |this, cx| {
-            while states.changed().await.is_ok() && this.update(cx, |_, cx| cx.notify()).is_ok() {}
-        });
+        let (mut states, mut version) = (dictionaries.watch(), updates.watch());
+        let _fetching = [
+            cx.spawn(async move |this, cx| {
+                while states.changed().await.is_ok() && this.update(cx, |_, cx| cx.notify()).is_ok() {}
+            }),
+            cx.spawn(async move |this, cx| {
+                while version.changed().await.is_ok() && this.update(cx, |_, cx| cx.notify()).is_ok() {}
+            }),
+        ];
         Self {
             app,
             dictionaries,
+            updates,
             _fetching,
             desktop,
             tab: Tab::Appearance,
@@ -146,6 +159,12 @@ impl SettingsPage {
         if looks.cards.iter().flat_map(|c| &c.rows).any(|r| r.id == id) {
             preferences::set_appearance(&self.app, &TEXTS, id, value);
             cx.emit(Recolour);
+        } else if id == version::VERSION && value == version::RESTART {
+            cx.emit(Restart);
+        } else if id == version::VERSION && value == version::PAGE {
+            cx.open_url(PAGE);
+        } else if version::set(&self.updates, &self.desktop, &TEXTS, id, value) {
+            // (Done.)
         } else if id.starts_with("main.") {
             preferences::set_window(&self.desktop, &TEXTS, id, value);
         } else if id.starts_with("dictionary:") {
@@ -160,6 +179,7 @@ impl SettingsPage {
     fn now(&mut self, cx: &App) -> Rc<Vec<Page>> {
         let mut looks = preferences::appearance(&self.app, &TEXTS);
         looks.cards.push(preferences::window(&self.desktop, &TEXTS));
+        looks.cards.push(version::card(&self.updates, &self.desktop, &TEXTS));
         let theirs = self.preferences.as_ref().map(Preferences::pages).unwrap_or_default();
         let words = japanese::card(&self.dictionaries, &TEXTS);
         let same = |p: &Page| p.tab != Tab::Subtitles || p.cards.last() == Some(&words);

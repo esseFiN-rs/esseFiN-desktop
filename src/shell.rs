@@ -15,13 +15,16 @@ use essefin_engine::jellyfin::search::Scope;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::sign_in::{SignIn, SignInState};
 use essefin_engine::jellyfin::start::Start;
+use essefin_engine::preferences::updates::amount;
 use essefin_engine::settings::app::AppSettings;
+use essefin_engine::updates::{State as Newer, Updates};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -31,7 +34,7 @@ use crate::look::mark::mark;
 use crate::look::material::{self, DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
-use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header};
+use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header, progress};
 use crate::pages::{AnyPage, Page, Said};
 use crate::pages::details::DetailsPage;
 use crate::pages::favorites::FavoritesPage;
@@ -41,16 +44,17 @@ use crate::pages::library::LibraryPage;
 use crate::pages::servers::{List, Servers};
 use crate::pages::mpv::MpvPage;
 use crate::pages::search::{SearchPage, scope_of};
-use crate::pages::settings::SettingsPage;
+use crate::pages::settings::{Recolour, Restart, SettingsPage};
 use crate::pages::sign_in::{Desk, Login, cannot_connect};
 use crate::pages::welcome::{self, Welcome};
 use crate::player::{self, Desk as PlayerDesk, PlayerPage};
 use crate::places::{FAVOURITES, HOME, Places, SETTINGS};
 use crate::debug::Debug;
-use crate::system::media::Command;
+use crate::system::{self, media::Command};
 use crate::shortcuts::{Closed, ShowShortcuts, Shortcuts};
 use crate::window::Stand;
-use crate::words::{tr, tr_with};
+use crate::words::{TEXTS, tr, tr_with};
+use crate::NAME;
 
 actions!(essefin, [GoBack, GoForward, Find, ToggleFullscreen, ToggleDebug, CloseWindow, Quit]);
 
@@ -120,6 +124,7 @@ pub fn finish_at_the_end(sign_in: SignIn, cx: &mut App) {
         if !sign_in.finish(LAST_WORDS) {
             log::warn!("the keychain or the server did not answer before the end");
         }
+        system::updates::start_again(cx);
         async {}
     })
     .detach();
@@ -170,6 +175,7 @@ pub struct Shell {
     source: Option<u32>,
     search: Entity<InputState>,
     settings_page: Entity<SettingsPage>,
+    updates: Updates,
     /// What the player of a session needs, and that player while somebody is signed in.
     desk: PlayerDesk,
     player: Option<Entity<PlayerPage>>,
@@ -189,11 +195,12 @@ pub struct Shell {
     _saving: Task<()>,
     /// Whether the dictionaries come.
     _fetching: Task<()>,
+    _updating: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Shell {
-    pub fn new(settings: AppSettings, dictionaries: Dictionaries, sign_in: SignIn, desk: PlayerDesk, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(settings: AppSettings, dictionaries: Dictionaries, updates: Updates, sign_in: SignIn, desk: PlayerDesk, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Gallery::until_closed(cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -210,14 +217,15 @@ impl Shell {
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
-        let settings_page = cx.new(|cx| SettingsPage::new(settings.clone(), dictionaries.clone(), desk.settings.clone(), window, cx));
+        let settings_page = cx.new(|cx| SettingsPage::new(settings.clone(), dictionaries.clone(), updates.clone(), desk.settings.clone(), window, cx));
         let _subscriptions = vec![
             // The page with what had the keys is gone, and shortcuts need them somewhere.
             cx.on_focus_lost(window, |this, window, cx| this.keys_to_the_page(window, cx)),
             // The desktop turned light or dark. It also says so only after the window is there, so
             // this is what makes the first page dark.
             cx.observe_window_appearance(window, |this, window, cx| material::apply_mode(this.settings.theme(), Some(window), cx)),
-            cx.subscribe_in(&settings_page, window, |this, _, _, window, cx| this.colour(this.source, window, cx)),
+            cx.subscribe_in(&settings_page, window, |this, _, _: &Recolour, window, cx| this.colour(this.source, window, cx)),
+            cx.subscribe_in(&settings_page, window, |this, _, _: &Restart, window, cx| this.update_now(window, cx)),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.typed(window, cx),
                 InputEvent::PressEnter { .. } => {
@@ -249,6 +257,8 @@ impl Shell {
         Self {
             settings,
             _fetching: Self::follow_dictionaries(&dictionaries, window, cx),
+            _updating: Self::follow_updates(&updates, cx),
+            updates,
             welcome,
             behind: None,
             sign_in,
@@ -272,6 +282,68 @@ impl Shell {
             _saving: Task::ready(()),
             _subscriptions,
         }
+    }
+
+    /// The title bar shows how far a download is.
+    fn follow_updates(updates: &Updates, cx: &mut Context<Self>) -> Task<()> {
+        let mut state = updates.watch();
+        cx.spawn(async move |this, cx| while state.changed().await.is_ok() && this.update(cx, |_, cx| cx.notify()).is_ok() {})
+    }
+
+    /// Somebody asks for the new version now. Without that it waits for the next start: something
+    /// may be playing.
+    fn update_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_close(window, cx) {
+            return;
+        }
+        match self.updates.put_in() {
+            Ok(_) => system::updates::restart(&self.updates, cx),
+            Err(e) => {
+                log::warn!("update: {e:#}");
+                self.note(Notification::error(tr_with("UpdateFailed", &[&format!("{e:#}")])), window, cx);
+                // What was wrong with it is gone by now, or it is fetched again.
+                self.updates.look();
+            }
+        }
+    }
+
+    /// What there is to say of a newer version, beside the settings.
+    fn update_sign(&self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let small = |id: &'static str, text: SharedString| Button::new(id).occlude().small().rounded(ButtonRounded::Size(px(16.))).label(text);
+        let state = self.updates.state();
+        let percent = state.percent().unwrap_or_default();
+        Some(match state {
+            Newer::Fetching { version, got, size } => {
+                let says: SharedString = tr_with("UpdateFetching", &[&format!("{NAME} {version}"), &amount(got, size, &TEXTS)]);
+                h_flex()
+                    .id("update-progress")
+                    .test_support()
+                    .role(Role::ProgressIndicator)
+                    .aria_label(says.clone())
+                    .occlude()
+                    .h(px(32.))
+                    .px_3()
+                    .gap_2()
+                    .rounded_full()
+                    .bg(p.surface_container_high)
+                    .child(Icon::new(Lucide::Download).with_size(px(14.)).text_color(p.on_surface_variant))
+                    .child(progress(percent, px(56.), p))
+                    .child(div().min_w(px(32.)).text_xs().text_right().text_color(p.on_surface_variant).child(format!("{percent} %")))
+                    .tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx))
+                    .into_any_element()
+            }
+            Newer::Ready(version) => small("update-restart", tr("UpdateRestart"))
+                .primary()
+                .tooltip(tr_with("UpdateReady", &[&format!("{NAME} {version}")]))
+                .on_click(cx.listener(|this, _, window, cx| this.update_now(window, cx)))
+                .into_any_element(),
+            Newer::Elsewhere(version) => small("update-page", tr_with("UpdateGet", &[&version]))
+                .outline()
+                .tooltip(tr("UpdateOpensPage"))
+                .on_click(|_, _, cx| cx.open_url(system::updates::PAGE))
+                .into_any_element(),
+            _ => return None,
+        })
     }
 
     /// Says so when one could not be fetched.
@@ -914,6 +986,8 @@ impl Shell {
                         h_flex()
                             .gap_2()
                             .pr_2()
+                            .items_center()
+                            .children(self.update_sign(p, cx))
                             .child(
                                 icon_button("settings", Lucide::Settings, tr("Settings"))
                                     .occlude()
@@ -1531,6 +1605,47 @@ mod tests {
         t.until("the film", |_| heard("/Sessions/Playing"));
         t.cx.quit();
         assert!(heard("/Sessions/Playing/Stopped"));
+    }
+
+    /// It says how far it is, and waits: something may be playing.
+    #[gpui_kit::test]
+    fn a_newer_version_waits_until_somebody_wants_it(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        trial::begun(&fake, trial::film(&fake, 1, 60), 10);
+        let (storage, tokens) = trial::again(&fake);
+        let github = trial::server();
+        let updates = trial::updates(Some(&github));
+        let exe = updates.exe().unwrap().to_owned();
+        let old = std::fs::read(&exe).unwrap();
+        let mut t = trial::open_with(storage, tokens, updates.clone(), cx);
+        let there = |cx: &mut gpui_kit::VisualTestContext, id: &'static str| cx.update(|window, _| window.try_find(id).is_some());
+        t.until("the large button", |cx| there(cx, "banner-play"));
+        assert!(!there(t.cx, "update-progress"));
+        updates.look();
+        t.until("the download", |cx| there(cx, "update-progress"));
+        let says = t.cx.update(|window, _| window.find("update-progress").label().map(str::to_owned));
+        assert_eq!(says.as_deref(), Some("Downloading esseFiN 9.0.0: 0 of 5 MB"));
+        // A film goes on over it.
+        t.cx.update(|window, cx| window.click("banner-play", cx));
+        t.until("the film", |_| fake.seen().iter().any(|r| r.path == "/Sessions/Playing"));
+        t.until("the end of the download", |_| updates.state().percent().is_none());
+        t.cx.run_until_parked();
+        assert!(there(t.cx, "play") && !there(t.cx, "update-restart"));
+        assert_eq!(std::fs::read(&exe).unwrap(), old);
+        t.cx.simulate_keystrokes("escape");
+        t.until("the button", |cx| there(cx, "update-restart"));
+        assert!(!fake.seen().is_empty() && std::fs::read(&exe).unwrap() == old, "nobody asked for it yet");
+        let started = exe.with_file_name("started");
+        t.cx.update(|window, cx| window.click("update-restart", cx));
+        t.cx.run_until_parked();
+        assert_ne!(std::fs::read(&exe).unwrap(), old);
+        assert!(!started.exists(), "this one ends first");
+        t.cx.quit();
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !started.exists() {
+            assert!(std::time::Instant::now() < end, "waited for the new version");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// However the window is closed.
