@@ -164,6 +164,13 @@ fn what_happens_is_said_in_it(cx: &mut TestAppContext) {
     assert_eq!(w.note(), "Volume 0 %");
     w.hears(level(70., true));
     assert_eq!(w.note(), "Volume 70 %");
+    // The next time too, and another level in between changes nothing.
+    w.hears(level(70., false));
+    w.hears(level(70., true));
+    assert_eq!(w.note(), "Volume 0 %");
+    w.hears(PlayerEvent::Level(Level { icon: "brightness_6", percent: 50., slider: 0.5, mark: -1., dimmed: false }));
+    w.hears(level(75., true));
+    assert_eq!(w.note(), "Volume 75 %");
     w.after(1600);
     assert_eq!(w.note(), "");
     w.hears(PlayerEvent::Say("Saved".into()));

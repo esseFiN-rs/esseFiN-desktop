@@ -387,10 +387,14 @@ impl PlayerPage {
 
     pub(super) fn level_small(&mut self, level: &Level, cx: &mut Context<Self>) -> bool {
         let Some(small) = self.small.as_mut().filter(|s| s.there) else { return false };
+        // (The brightness is no news there.)
+        if !level.icon.starts_with("volume") {
+            return true;
+        }
         // Muted just now reads as nothing; a level changed while muted is shown as it is.
-        let silent = level.dimmed && !std::mem::replace(&mut small.muted, level.dimmed);
-        let percent = if silent { 0. } else { level.percent.round() };
-        !level.icon.starts_with("volume") || self.note_small(format!("{} {percent} %", tr("PlayerVolume")).into(), VOLUME, cx)
+        let muted = std::mem::replace(&mut small.muted, level.dimmed);
+        let percent = if level.dimmed && !muted { 0. } else { level.percent.round() };
+        self.note_small(format!("{} {percent} %", tr("PlayerVolume")).into(), VOLUME, cx)
     }
 
     fn note_small(&self, text: SharedString, lasts: Duration, cx: &mut Context<Self>) -> bool {
