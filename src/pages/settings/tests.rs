@@ -295,6 +295,39 @@ fn it_fits_a_narrow_window(cx: &mut TestAppContext) {
     }
 }
 
+/// The words and what belongs to them stay near each other, in the middle of a wide window.
+#[gpui_kit::test]
+fn it_keeps_a_width_that_can_be_read(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    let sides = |p: &mut Pages, id: &'static str| {
+        let b = p.t.cx.update(|window, _| window.try_find((id, 0usize)).unwrap_or_else(|| window.find(id)).bounds());
+        (f32::from(b.left()), f32::from(b.right()))
+    };
+    for (wide, column) in [(960., 896.), (1280., 960.), (2560., 960.)] {
+        p.wide(wide, 3600.);
+        let (left, right) = ((wide - column) / 2., (wide + column) / 2.);
+        let head = |p: &mut Pages| assert_eq!(sides(p, "settings-search").1, right, "{wide}");
+        p.tab(Tab::Appearance);
+        head(&mut p);
+        let tab = sides(&mut p, "settings-tab").0;
+        assert!((left..left + 8.).contains(&tab), "{wide}: {tab}");
+        assert_eq!(sides(&mut p, "main.fullscreen").1, right - 20., "{wide}");
+        // (These rows reach a little beyond the words above them.)
+        p.tab(Tab::Mpv);
+        head(&mut p);
+        assert_eq!(sides(&mut p, "settings-tab").0, tab, "{wide}");
+        assert_eq!(sides(&mut p, "settings-mpv-keys"), (left + 8., right - 8.), "{wide}");
+        p.search("deinterlace");
+        head(&mut p);
+        assert_eq!(sides(&mut p, "video.deinterlace").1, right - 20., "{wide}");
+        p.search("no such thing");
+        head(&mut p);
+        p.click("settings-search");
+        p.t.cx.simulate_keystrokes("escape");
+        p.t.cx.run_until_parked();
+    }
+}
+
 /// How much there is of each, the ways to it, and the last options of all.
 #[gpui_kit::test]
 fn mpvs_own_settings_are_counted_and_opened(cx: &mut TestAppContext) {

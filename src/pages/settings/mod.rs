@@ -31,6 +31,8 @@ use crate::words::{TEXTS, tr, tr_with};
 const WHOLE: &str = "previewWhole";
 /// Under this width a control stands below its words.
 const NARROW: Pixels = px(900.);
+/// No wider, so that a control stays near its words.
+const WIDEST: Pixels = px(960.);
 
 /// The colours were changed, and everything has to be drawn in them.
 pub struct Recolour;
@@ -298,23 +300,24 @@ impl Render for SettingsPage {
         let pages = self.now(cx);
         let narrow = window.viewport_size().width < NARROW;
         let head = h_flex().flex_wrap().justify_between().items_center().gap_4().child(headline(tr("Settings"))).child(self.search_field(p, cx));
-        let page = scroll_page("settings", &self.scroll).child(head);
+        let page = scroll_page("settings", &self.scroll);
+        let column = v_flex().w_full().max_w(WIDEST).mx_auto().gap_8().child(head);
         let looked_for = self.search.read(cx).value().trim().to_owned();
         if !looked_for.is_empty() {
-            return page.child(self.found(&pages, &looked_for, narrow, p, window, cx));
+            return page.child(column.child(self.found(&pages, &looked_for, narrow, p, window, cx)));
         }
         // (A tab can go: somebody lost the right to what is on it.)
         if !pages.iter().any(|page| page.tab == self.tab) {
             self.tab = Tab::Appearance;
         }
-        let page = page.child(self.strip(cx));
+        let column = column.child(self.strip(cx));
         if self.tab == Tab::Mpv {
-            return page.children(self.mpv.clone());
+            return page.child(column.children(self.mpv.clone()));
         }
         let tab = self.tab;
         let cards: Vec<Div> = pages.iter().filter(|page| page.tab == tab).flat_map(|page| &page.cards).map(|card| self.card_of(card, narrow, p, window, cx)).collect();
         let all = (self.whole && self.tab == Tab::Subtitles).then(|| self.over_all(&pages, window, cx)).flatten();
-        page.child(v_flex().gap_4().children(cards).children(all))
+        page.child(column.child(v_flex().gap_4().children(cards).children(all)))
     }
 }
 
