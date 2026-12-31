@@ -2,6 +2,7 @@
 // A released Windows build is a window, not a console program.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod debug;
 mod look;
 mod pages;
 mod places;

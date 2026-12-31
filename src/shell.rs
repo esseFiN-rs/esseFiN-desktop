@@ -31,10 +31,11 @@ use crate::pages::settings::SettingsPage;
 use crate::pages::sign_in::{Desk, Login, cannot_connect};
 use crate::player::{self, Desk as PlayerDesk, PlayerPage};
 use crate::places::{FAVOURITES, HOME, Places, SETTINGS};
+use crate::debug::Debug;
 use crate::shortcuts::{Closed, ShowShortcuts, Shortcuts};
 use crate::words::tr;
 
-actions!(essefin, [GoBack, GoForward, ToggleFullscreen, CloseWindow, Quit]);
+actions!(essefin, [GoBack, GoForward, ToggleFullscreen, ToggleDebug, CloseWindow, Quit]);
 
 const MAC: bool = cfg!(target_os = "macos");
 const TITLE_BAR: f32 = 52.;
@@ -54,6 +55,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-left", GoBack, Some("Shell")),
         KeyBinding::new("alt-right", GoForward, Some("Shell")),
         KeyBinding::new("f11", ToggleFullscreen, Some("Shell")),
+        KeyBinding::new("ctrl-shift-d", ToggleDebug, None),
         KeyBinding::new(if MAC { "cmd-w" } else { "ctrl-w" }, CloseWindow, None),
         KeyBinding::new(if MAC { "cmd-q" } else { "ctrl-q" }, Quit, None),
         // Over a video the other two are the player's own.
@@ -101,6 +103,8 @@ pub struct Shell {
     player: Option<Entity<PlayerPage>>,
     /// The sheet of all keys, and what had the keys before.
     shortcuts: Option<(Entity<Shortcuts>, Option<WeakFocusHandle>)>,
+    /// What developers look at.
+    debug: Option<Entity<Debug>>,
     focus: FocusHandle,
     momentum: Momentum,
     _following: Task<()>,
@@ -150,6 +154,7 @@ impl Shell {
             desk,
             player: None,
             shortcuts: None,
+            debug: None,
             focus,
             momentum,
             _following,
@@ -242,6 +247,17 @@ impl Shell {
         if let Some(player) = self.player.take() {
             player.update(cx, |player, cx| player.end(window, cx));
         }
+    }
+
+    fn toggle_debug(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.debug = if self.debug.is_some() {
+            None
+        } else {
+            let (config, this) = (self.desk.config.clone(), cx.weak_entity());
+            let player = move |cx: &App| Some(this.upgrade()?.read(cx).player.as_ref()?.read(cx).engine());
+            Some(cx.new(|cx| Debug::new(config, player, window, cx)))
+        };
+        cx.notify();
     }
 
     fn show_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -610,11 +626,13 @@ impl Render for Shell {
         div()
             .size_full()
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.show_shortcuts(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleDebug, window, cx| this.toggle_debug(window, cx)))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &Quit, _, cx| cx.quit())
             .child(self.under_the_sheet(window, cx))
             // (Over the controls of a video.)
             .children(sheet.map(|sheet| deferred(div().absolute().inset_0().child(sheet)).with_priority(1)))
+            .children(self.debug.clone().map(|debug| deferred(div().absolute().inset_0().child(debug)).with_priority(2)))
     }
 }
 
@@ -801,6 +819,45 @@ mod tests {
         assert_eq!(fitting(600., 9), 4);
         assert_eq!(fitting(600., 5), 5);
         assert_eq!(fitting(100., 5), 0);
+    }
+
+    /// It stands over everything and keeps the pointer; the keys go where they went.
+    #[gpui_kit::test]
+    fn developers_see_what_is_going_on(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        trial::begun(&fake, trial::film(&fake, 1, 60), 10);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let label = |cx: &mut gpui_kit::VisualTestContext, id: &'static str| {
+            cx.update(|window, _| window.try_find(id).and_then(|e| e.label().map(str::to_owned))).unwrap_or_default()
+        };
+        t.until("the large button", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
+        t.cx.simulate_keystrokes("ctrl-shift-d");
+        t.until("the program", |cx| label(cx, "debug-left").starts_with("esseFiN\n  Version:"));
+        assert_eq!(label(t.cx, "debug-right"), "");
+        let play = t.cx.update(|window, _| window.find("banner-play").bounds().center());
+        t.cx.simulate_click(play, gpui_kit::Modifiers::default());
+        t.cx.run_until_parked();
+        assert!(!t.page.read_with(t.cx, |shell, cx| shell.watching(cx).is_some()));
+        t.cx.simulate_keystrokes("ctrl-shift-d");
+        assert!(t.cx.update(|window, _| window.try_find("debug").is_none()));
+        // Over a film it says what mpv does, and it goes on with that.
+        t.cx.update(|window, cx| window.click("banner-play", cx));
+        t.until("the player", |cx| cx.update(|window, _| window.try_find("play").is_some()));
+        t.cx.simulate_keystrokes("ctrl-shift-d");
+        t.until("the film", |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            label(cx, "debug-right").contains("Codec: ")
+        });
+        t.cx.simulate_keystrokes("escape");
+        t.until("home", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
+        assert!(t.cx.update(|window, _| window.try_find("debug").is_some()));
+        // Before anybody signed in there is no player, and still something to be read.
+        t.page.read_with(t.cx, |shell, _| shell.sign_in.sign_out());
+        t.until("the program alone", |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            label(cx, "debug-left").starts_with("esseFiN") && !label(cx, "debug-left").contains("Server URL: http")
+        });
     }
 
     /// A film starts from the home page, has the window to itself, and leads back to it.

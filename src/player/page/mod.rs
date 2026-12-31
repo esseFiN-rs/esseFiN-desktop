@@ -36,6 +36,7 @@ use super::osd::{Ask, Osd, Side};
 use super::shown::{self, Here, PANEL};
 use super::style::Style;
 use super::video::{Spot, Video};
+pub use info::{facts, program};
 use small::Small;
 use crate::look::material::{self, on_video};
 use crate::look::pictures::{Gallery, Source};
@@ -160,6 +161,7 @@ impl PlayerPage {
         let (mut state, mut position, mut events) = (player.watch(), player.position(), player.events());
         player.info().program(info::program(&desk.config, window));
         let mut facts = player.info().watch();
+        Self::tour(window, cx);
         let _following = [
             cx.spawn_in(window, async move |this, cx| {
                 loop {
@@ -260,6 +262,11 @@ impl PlayerPage {
             subtitle_stream_index: subtitle,
             ..Default::default()
         });
+    }
+
+    /// What it is on the engine's side.
+    pub fn engine(&self) -> Player {
+        self.player.clone()
     }
 
     /// It belongs on the screen.

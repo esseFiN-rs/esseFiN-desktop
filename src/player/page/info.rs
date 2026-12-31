@@ -2,9 +2,10 @@
 //! (PLY-308 to 324).
 
 use std::path::Path;
+use std::time::Duration;
 
 use essefin_engine::video::player::Menu;
-use essefin_engine::video::player::info::{InfoState, Program, Remedy, ScreenFacts, Window as Facts, WindowShape};
+use essefin_engine::video::player::info::{InfoState, Program, Remedy, ScreenFacts, Tab, Window as Facts, WindowShape};
 use gpui_kit::component::{ActiveTheme as _, Theme, WindowExt as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
@@ -18,7 +19,7 @@ use crate::words::tr;
 const TOOLKIT: &str = "GPUI Kit 1.2.0";
 
 /// Once, when the page is made.
-pub(super) fn program(config: &Path, window: &Window) -> Program {
+pub fn program(config: &Path, window: &Window) -> Program {
     let card = window.gpu_specs();
     let opengl = card.as_ref().is_some_and(|c| c.driver_name.is_empty() || c.driver_name.contains("OpenGL"));
     let graphics = if cfg!(target_os = "macos") {
@@ -42,7 +43,7 @@ pub(super) fn program(config: &Path, window: &Window) -> Program {
 }
 
 /// The window and the screens as they are now. A screen has no name here, so they are counted from the left.
-fn facts(window: &Window, small: bool, cx: &App) -> Facts {
+pub fn facts(window: &Window, small: bool, cx: &App) -> Facts {
     let scale = window.scale_factor();
     let pixels = |b: Size<Pixels>| ((f32::from(b.width) * scale).round() as u32, (f32::from(b.height) * scale).round() as u32);
     let mut displays = cx.displays();
@@ -76,6 +77,31 @@ fn facts(window: &Window, small: bool, cx: &App) -> Facts {
 }
 
 impl PlayerPage {
+    /// For looking for faults: `ESSEFIN_STATS_TOUR=<ms>` walks through an open panel, one step after so
+    /// many milliseconds, and writes each into the log.
+    pub(super) fn tour(window: &mut Window, cx: &mut Context<Self>) {
+        let every = std::env::var("ESSEFIN_STATS_TOUR").ok().and_then(|ms| ms.parse::<u64>().ok());
+        let Some(every) = every.map(|ms| Duration::from_millis(ms.max(500))) else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            let mut n = 0;
+            loop {
+                cx.background_executor().timer(every).await;
+                let walked = this.update_in(cx, |this, window, cx| {
+                    let state = this.controls.read(cx).info_view().read(cx).state.clone();
+                    let groups: Vec<_> = state.sections.iter().filter(|s| s.heading).map(|s| s.key).collect();
+                    if let Some(press) = state.open.then(|| walk(&mut n, state.large, &groups)).flatten() {
+                        log::warn!("playback info: {press:?}");
+                        this.info_asked(&press, window, cx);
+                    }
+                });
+                if walked.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// The engine says something new of it.
     pub(super) fn follow_info(&mut self, state: InfoState, window: &mut Window, cx: &mut Context<Self>) {
         let (open, view) = (state.open, self.controls.read(cx).info_view());
@@ -200,8 +226,38 @@ impl PlayerPage {
     }
 }
 
+/// The next step of the walk through all of it, and that it begins anew. `groups`: those of "All
+/// data", which is open when they are needed.
+fn walk(n: &mut usize, large: bool, groups: &[&'static str]) -> Option<Press> {
+    let at = *n;
+    *n += 1;
+    if at == 0 {
+        return large.then_some(Press::Size);
+    }
+    let group = |at: usize| groups.get(at - Tab::ALL.len()).map(|key| Press::Fold(key));
+    let step = Tab::ALL.get(at - 1).map(|tab| Press::Open(*tab)).or_else(|| group(at - 1));
+    step.or_else(|| {
+        *n = 0;
+        Some(Press::Copy)
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{Press, Tab, walk};
+
+    #[test]
+    fn the_walk_sees_everything() {
+        let mut n = 0;
+        let steps: Vec<_> = (0..10).map(|_| walk(&mut n, true, &["group-video", "group-audio"])).collect();
+        let tabs = Tab::ALL.iter().map(|tab| Some(Press::Open(*tab)));
+        let groups = ["group-video", "group-audio"].map(|key| Some(Press::Fold(key)));
+        let all: Vec<_> = [Some(Press::Size)].into_iter().chain(tabs).chain(groups).chain([Some(Press::Copy), Some(Press::Size)]).collect();
+        assert_eq!(steps, all);
+        // It is the small card already.
+        assert_eq!(walk(&mut 0, false, &[]), None);
+    }
+
     #[test]
     fn it_names_the_toolkit_that_is_built_in() {
         let version = super::TOOLKIT.rsplit(' ').next().unwrap();
