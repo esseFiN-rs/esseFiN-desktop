@@ -8,6 +8,8 @@ import time
 import urllib.request
 
 SERVER, FILMS = "127.0.0.1:8097", 8098
+# As long as the film is, 90 s: one that ends sooner than the server says is a connection that broke.
+LENGTH = 900_000_000
 here = pathlib.Path(__file__).resolve().parent / "windows"
 
 
@@ -26,11 +28,12 @@ def every_film_is_ours():
     # They go on at 10 s: the film is shorter than what the server says was seen of them.
     for item in begun["Items"]:
         item["UserData"]["PlaybackPositionTicks"] = 100_000_000
+        item["RunTimeTicks"] = LENGTH
     ask("/fake/rule", {"path": "/UserItems/Resume", "json": begun})
     for item in {i["Id"] for i in begun["Items"]}:
         source = {
             "Id": item, "Protocol": "Http", "IsRemote": True, "Path": f"http://127.0.0.1:{FILMS}/film.mkv", "Container": "mkv", "Name": "Film",
-            "RunTimeTicks": 900000000, "SupportsDirectPlay": True, "SupportsDirectStream": True, "SupportsTranscoding": True, "Bitrate": 1000000,
+            "RunTimeTicks": LENGTH, "SupportsDirectPlay": True, "SupportsDirectStream": True, "SupportsTranscoding": True, "Bitrate": 1000000,
             "DefaultAudioStreamIndex": 1, "DefaultSubtitleStreamIndex": 2,
             "MediaStreams": [
                 stream(0, "Video", "h264", "720p H264", RealFrameRate=24.0, Width=1280, Height=720),

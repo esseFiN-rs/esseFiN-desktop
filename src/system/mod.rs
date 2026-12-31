@@ -9,6 +9,8 @@ pub mod library;
 pub mod media;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub mod mpris;
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+pub mod power;
 pub mod profile;
 #[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
 pub mod screens;

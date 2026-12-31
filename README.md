@@ -43,7 +43,8 @@ their own yet, only on a rented one without a graphics card.
 - **Colour** from the picture on the page or from a palette you choose, with
   light, dark and true-black themes.
 - **Desktop integration** on Linux through MPRIS: media keys, panels and
-  `playerctl`. The screen stays on while a video plays.
+  `playerctl`.
+- **The screen stays on** while a video plays, and the computer awake.
 - **Keyboard shortcuts** for everything common. Press F1 or ? in the app to
   list them.
 

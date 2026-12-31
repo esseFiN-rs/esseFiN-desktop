@@ -4,7 +4,7 @@
 
 PROGRAM is the program alone or the application (….app). HAND is made from hand.swift. After the
 first time it starts the program and a film again, until there were so many STARTS. It fails if a
-picture shows no film where one plays.
+picture shows no film where one plays, or if the screen may go dark meanwhile, or may not afterwards.
 """
 
 import os
@@ -22,7 +22,7 @@ starts = int(sys.argv[5]) if len(sys.argv) > 5 else 1
 pictures.mkdir(parents=True, exist_ok=True)
 ENTER, ESCAPE = "36", "53"
 app = number = 0
-black = []
+wrong = []
 
 
 def do(*words):
@@ -71,9 +71,24 @@ def picture(name, film=None):
         places = [place for part in (3, 5, 7) for place in (x + w * part // 10, y + h * 3 // 10)]
         shows = [int(one) for one in do("bright", file, *places).split()]
         if min(shows) < 60:
-            black.append(file.name)
+            wrong.append(f"no film in {file.name}")
             said += f", NO FILM {shows}"
     print(number, name, there, said, flush=True)
+
+
+def screen(name, stays, patience=3):
+    """Whether the program has the system keep the screen on: `stays` says what is right, in so many seconds."""
+    until = time.monotonic() + patience
+    while True:
+        said = subprocess.run(["pmset", "-g", "assertions"], check=True, capture_output=True, text=True, timeout=20).stdout
+        asked = [line.strip() for line in said.splitlines() if line.strip().startswith(f"pid {app}(")]
+        right = any("PreventUserIdleDisplaySleep" in line for line in asked) == stays
+        if right or time.monotonic() > until:
+            break
+        time.sleep(0.25)
+    print("the screen,", name, asked or "may go dark", "" if right else "WRONG", flush=True)
+    if not right:
+        wrong.append(f"the screen {'may go dark' if stays else 'is kept on'}: {name}")
 
 
 def at(x, y):
@@ -108,6 +123,7 @@ def everything():
     picture("film", 0)
     time.sleep(1)
     picture("film-later", 0)
+    screen("while it plays", True)
     do("move", *at(600, 300))
     time.sleep(0.5)
     picture("controls", 0)
@@ -115,6 +131,7 @@ def everything():
     picture("smaller", 0)
     do("type", " ")
     time.sleep(1)
+    screen("while it is paused", False)
     corner(1400, 800)
     picture("larger-while-paused", 0)
     do("type", " ")
@@ -122,12 +139,14 @@ def everything():
     do("type", "f")
     time.sleep(3)
     picture("fullscreen", 0)
+    screen("in full screen", True)
     do("type", "f")
     time.sleep(3)
     picture("window-again", 0)
     do("type", "p")
     time.sleep(3)
     picture("small-player", -1)
+    screen("in the small player", True)
     # (The small one has no keys until somebody goes there.)
     _, _, x, y, w, _ = windows()[-1]
     do("click", x + w // 2, y + 12)
@@ -138,6 +157,17 @@ def everything():
     do("key", ESCAPE)
     time.sleep(2)
     picture("after-the-film")
+    screen("after somebody left the film", False)
+    corner(*size)
+    play()
+    screen("while it plays again", True)
+    # Nine tenths of it are over.
+    do("type", "9")
+    time.sleep(1)
+    picture("nearly-the-end", 0)
+    screen("shortly before the end", True)
+    screen("after the end", False, 40)
+    picture("after-the-end")
 
 
 asks = pretend.settle(pathlib.Path("out").resolve() / f"profile-{pictures.name}")
@@ -147,6 +177,7 @@ try:
     launch(pictures / "app.log")
     time.sleep(8)
     picture("start")
+    size = windows()[0][4:]
     refuse()
     do("click", *at(500, 307))
     do("type", pretend.SERVER)
@@ -158,6 +189,7 @@ try:
     do("key", ENTER)
     time.sleep(4)
     picture("home")
+    screen("before the film", False)
     play()
     everything()
     # Each start is another chance for what goes wrong only sometimes.
@@ -167,9 +199,14 @@ try:
         time.sleep(4)
         play()
         picture(f"start-{start}", 0)
+        screen("while it plays", True)
+    if starts > 1:
+        # (In the middle of a film.)
+        end()
+        screen("after the program", False)
 finally:
     end()
     for one in servers:
         one.terminate()
-if black:
-    sys.exit(f"no film in {', '.join(black)}")
+if wrong:
+    sys.exit("\n".join(wrong))

@@ -52,14 +52,12 @@ impl PlayerPage {
         use crate::system::awake::Place;
         use crate::system::media::Shown;
         self.fetch_outside(window, cx);
-        // (While it asks something, nobody may be there.)
-        let runs = self.state.playing.is_some() && !self.state.paused && self.state.question.is_none();
         let small = self.small.as_ref().filter(|s| s.there).map(|s| s.window);
         let place = match small {
             Some(small) => small.update(cx, |_, window, _| Place::of(window)).unwrap_or(Place::Unknown),
             None => Place::of(window),
         };
-        self.outside.awake.keep(runs, place);
+        self.outside.awake.keep(self.runs(), place);
         if let Some(mpris) = &self.outside.mpris {
             mpris.show(Shown::of(&self.state, self.outside.picture.1.clone(), window.is_fullscreen()));
         }
@@ -95,24 +93,35 @@ impl PlayerPage {
     }
 }
 
-/// On other systems it comes with them.
+/// On other systems it is only the screen.
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-pub(super) struct Outside;
+pub(super) struct Outside {
+    awake: crate::system::power::Awake,
+}
 
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
 impl Outside {
     pub fn new(_: Option<Bus>, _: &mut Window, _: &mut Context<PlayerPage>) -> Self {
-        Self
+        Self { awake: Default::default() }
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
 impl PlayerPage {
-    pub(super) fn tell_outside(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    /// What it does now. May be said as often as one likes.
+    pub(super) fn tell_outside(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.outside.awake.keep(self.runs());
+    }
+
     pub(super) fn tell_time(&self) {}
 }
 
 impl PlayerPage {
+    /// The screen is to stay on for it. (While it asks something, nobody may be there.)
+    fn runs(&self) -> bool {
+        self.state.playing.is_some() && !self.state.paused && self.state.question.is_none()
+    }
+
     /// Of the desktop, or of a media key.
     pub fn commanded(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         let p = &self.player;
