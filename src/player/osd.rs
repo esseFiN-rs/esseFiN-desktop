@@ -143,6 +143,8 @@ pub enum Ask {
     ShiftDone,
     /// Something on the playback info.
     Info(Press),
+    /// Something in "Find subtitles".
+    Finder(super::finder::Press),
     /// The pointer is over this part of the seek bar, or left it.
     Look(Option<f32>),
     /// A click on the picture.

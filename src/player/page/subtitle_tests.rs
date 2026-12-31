@@ -3,9 +3,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use essefin_engine::video::player::PlayerEvent;
-use gpui_kit::TestAppContext;
+use essefin_engine::video::player::{FinderMark, FinderState, FinderView, PlayerEvent};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Focusable as _, TestAppContext};
 
 use super::tests::{Watching, watch};
 use crate::player::Ask;
@@ -103,4 +104,89 @@ fn what_was_moved_can_be_undone(cx: &mut TestAppContext) {
         w.after(1000);
         assert_eq!(w.notes(), 0);
     }
+}
+
+/// The pages have their colours again, also when the player goes while something is typed over it.
+#[gpui_kit::test]
+fn it_leaves_nothing_behind(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let caret = |w: &mut Watching| w.t.cx.update(|_, cx| cx.theme().caret);
+    let before = caret(&mut w);
+    w.with_a_file("behind.srt");
+    w.ask(Ask::Choose("panel:timing/by-hand".into()));
+    w.until("the slider", |s| s.delay.open);
+    assert_ne!(caret(&mut w), before);
+    w.ask(Ask::Stop);
+    w.closes();
+    w.after(0);
+    assert_eq!(caret(&mut w), before);
+}
+
+impl Watching<'_> {
+    fn finds(&mut self, what: &str, is_so: impl Fn(&FinderState) -> bool) -> FinderState {
+        let controls = self.controls();
+        let state = |cx: &gpui_kit::App| controls.read(cx).finder_view().read(cx).state.clone();
+        self.t.until(what, |cx| cx.read(|cx| is_so(&state(cx))));
+        self.t.cx.read(state)
+    }
+}
+
+/// The pretend server has subtitles for this one.
+const KNOWN: u32 = 301;
+
+#[gpui_kit::test]
+fn a_subtitle_is_found_and_taken(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(KNOWN);
+    // From the panel, which makes room.
+    w.t.cx.update(|window, cx| window.click("tracks", cx));
+    w.t.cx.run_until_parked();
+    w.ask(Ask::Choose("panel:find".into()));
+    w.finds("results", |f| f.rows.len() == 3);
+    assert!(w.there("finder") && !w.there("tracks-panel"));
+    // Choosing keeps it open.
+    w.t.cx.simulate_keystrokes("down down enter");
+    let found = w.finds("the file", |f| f.rows.iter().any(|r| r.id == "s:0" && r.state == FinderMark::On));
+    assert!(found.open);
+    w.until("the track", |s| s.tracks.subtitles_on());
+    // The menu of what was added.
+    w.t.cx.simulate_keystrokes("end right enter");
+    w.t.until("its menu", |cx| cx.update(|window, _| window.try_find("finder-menu").is_some()));
+    w.t.cx.simulate_keystrokes("up enter");
+    w.finds("one less", |f| !f.rows.iter().any(|r| r.more));
+    // Keys that are not its own are the player's.
+    w.t.cx.simulate_keystrokes("m");
+    w.until("silence", |s| s.volume.muted);
+    w.t.cx.simulate_keystrokes("u");
+    w.finds("it to go", |f| !f.open);
+    assert!(!w.there("finder") && w.state().open);
+}
+
+#[gpui_kit::test]
+fn the_finder_closes_step_by_step(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(KNOWN);
+    w.t.cx.simulate_keystrokes("f u");
+    w.finds("results", |f| f.rows.len() == 3);
+    w.t.cx.simulate_keystrokes("down enter");
+    w.finds("the languages", |f| f.view == FinderView::Language && f.rows.len() == 3);
+    // What is typed there is no key of the player's.
+    w.t.cx.update(|window, cx| window.click("finder-text", cx));
+    w.t.cx.simulate_input("fm");
+    w.finds("nothing", |f| f.rows.is_empty());
+    assert!(!w.state().volume.muted && w.full());
+    w.t.cx.simulate_keystrokes("escape");
+    w.t.cx.simulate_keystrokes("escape");
+    w.finds("the results", |f| f.view == FinderView::Results);
+    // Also with the keys on the picture, and before full screen ends.
+    let focus = w.controls();
+    w.t.cx.update(|window, cx| window.focus(&focus.focus_handle(cx), cx));
+    w.t.cx.simulate_keystrokes("escape");
+    w.finds("it to go", |f| !f.open);
+    assert!(w.full() && w.state().open);
+    // The small window has no place for it.
+    w.t.cx.simulate_keystrokes("u");
+    w.finds("results", |f| f.rows.len() == 3);
+    w.ask(Ask::Mini);
+    w.finds("it to go", |f| !f.open);
 }

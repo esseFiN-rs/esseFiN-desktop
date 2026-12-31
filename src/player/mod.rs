@@ -5,6 +5,7 @@ mod button;
 mod controls;
 mod ends;
 mod field;
+mod finder;
 mod fit;
 mod glide;
 mod glyphs;

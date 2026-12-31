@@ -31,6 +31,9 @@ pub struct Wish {
     pub offer: f32,
     /// How high the small card was when it was drawn last.
     pub card: f32,
+    /// How wide the drawer at the right is, and how high the sheet at the foot. 0: there is none.
+    pub list: f32,
+    pub sheet: f32,
 }
 
 /// How large its texts and rows are, beside the controls with this scale.
@@ -51,6 +54,9 @@ pub struct Room {
     pub left: f32,
     /// Where at the right the offers end.
     pub right: f32,
+    /// The drawer and the sheet, as in the [`Wish`].
+    pub list: f32,
+    pub sheet: f32,
 }
 
 impl Room {
@@ -69,17 +75,19 @@ impl Room {
                 Place { large, left: edge, top, width: (width - 2. * edge).min(440. * scale(s)), height: height.max(120.) }
             }
         });
-        let free = Self { info, wide, middle: width / 2., taken: (0., 0.), left: 0., right: width - fit.gutter };
+        let end = width - wish.list;
+        let right = if wish.list > 0. { (width - fit.gutter).min(end - edge) } else { width - fit.gutter };
+        let free = Self { info, wide, middle: end / 2., taken: (0., wish.list), left: 0., right, list: wish.list, sheet: wish.sheet };
         match info {
             Some(p) if p.large && roomy => {
                 Self { middle: (edge + p.left) / 2., taken: (0., wide + edge), right: free.right.min(p.left - BESIDE), ..free }
             }
             Some(p) if !p.large => {
                 let left = edge + p.width + BESIDE;
-                let middle = if width - left >= 300. { (left + width) / 2. } else { free.middle };
+                let middle = if end - left >= 300. { (left + end) / 2. } else { free.middle };
                 // Does it reach down to where a skip shows, and is there room beside it?
-                let covers = top + wish.card + 8. > height / 2. - 80. * s && width - p.width - edge >= 320.;
-                Self { middle, taken: (if covers { p.width + edge } else { 0. }, 0.), left, ..free }
+                let covers = top + wish.card + 8. > (height - wish.sheet) / 2. - 80. * s && end - p.width - edge >= 320.;
+                Self { middle, taken: (if covers { p.width + edge } else { 0. }, wish.list), left, ..free }
             }
             _ => free,
         }
@@ -90,7 +98,7 @@ impl Room {
 mod tests {
     use super::*;
 
-    const SMALL: Wish = Wish { open: true, large: false, gives_way: false, offer: 0., card: 250. };
+    const SMALL: Wish = Wish { open: true, large: false, gives_way: false, offer: 0., card: 250., list: 0., sheet: 0. };
     const LARGE: Wish = Wish { large: true, ..SMALL };
 
     fn round(v: f32) -> f32 {
@@ -156,6 +164,20 @@ mod tests {
         // Under 900 there is no beside.
         assert!(!place(&Fit::new(890., 600.), Wish { offer: 100., ..LARGE }).0);
         assert!(place(&Fit::new(890., 600.), LARGE).0);
+    }
+
+    /// What is left ends where the drawer begins.
+    #[test]
+    fn the_drawer_takes_from_the_right() {
+        let fit = Fit::new(1280., 720.);
+        let list = Wish { list: 384., ..Wish::default() };
+        assert_eq!(beside(&fit, list), [448., 0., 384., 872.]);
+        assert_eq!(beside(&fit, Wish { list: 384., ..SMALL }), [688., 464., 384., 872.]);
+        // Material's offers end with its panel, unless the drawer begins before that.
+        assert_eq!(beside(&Fit::with_panel(1280., 720.), list)[3], 872.);
+        assert_eq!(beside(&Fit::with_panel(2560., 1440.), Wish { list: 100., ..list })[3], 2176.);
+        // A sheet takes nothing from the sides.
+        assert_eq!(beside(&Fit::new(690., 500.), Wish { sheet: 300., ..Wish::default() }), [345., 0., 0., 674.]);
     }
 
     #[test]

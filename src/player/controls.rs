@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::field::Field;
+use super::finder::{Finding, Place};
 use super::fit::Fit;
 use super::glide::Glide;
 use super::info::{Info, Press, Room, Wish};
@@ -62,10 +63,14 @@ pub struct Controls {
     pub(super) signs: Signs,
     pub(super) offers: Offers,
     pub(super) info: Entity<Info>,
+    pub(super) finder: Entity<Finding>,
+    /// The finder is open, and this had the keys before.
+    pub(super) finder_from: Option<Option<FocusHandle>>,
     /// Where the playback info lies, and what is left beside it.
     pub(super) free: Room,
     _resting: Task<()>,
     _info: Subscription,
+    _finder: Subscription,
 }
 
 impl EventEmitter<Ask> for Controls {}
@@ -73,7 +78,11 @@ impl EventEmitter<Ask> for Controls {}
 impl Controls {
     pub fn new(osd: Osd, cx: &mut Context<Self>) -> Self {
         let info = cx.new(|cx| Info::new(Style::minimal(), cx));
+        let finder = cx.new(|cx| Finding::new(Style::minimal(), cx));
         Self {
+            _finder: cx.subscribe(&finder, |_, _, press: &super::finder::Press, cx| cx.emit(Ask::Finder(press.clone()))),
+            finder,
+            finder_from: None,
             _info: cx.subscribe(&info, |_, _, press: &Press, cx| cx.emit(Ask::Info(press.clone()))),
             info,
             free: Room::default(),
@@ -106,6 +115,7 @@ impl Controls {
         if self.style != style {
             self.style = style;
             self.info.update(cx, |info, cx| info.dress(style, cx));
+            self.finder.update(cx, |finder, cx| finder.dress(style, cx));
             cx.notify();
         }
     }
@@ -132,12 +142,15 @@ impl Controls {
 
     fn free(&self, fit: &Fit, window: &Window, cx: &App) -> Room {
         let info = self.info.read(cx);
+        let finder = self.finder.read(cx).open().then(|| Place::new(fit));
         Room::new(fit, Wish {
             open: info.state.open,
             large: info.state.large,
-            gives_way: self.has_tracks() || self.shifts(),
+            gives_way: self.has_tracks() || self.shifts() || self.finder.read(cx).open(),
             offer: self.offer_width(fit, window),
             card: info.high.get(),
+            list: finder.filter(|p| !p.sheet).map_or(0., |p| fit.width - p.left),
+            sheet: finder.filter(|p| p.sheet).map_or(0., |p| p.height),
         })
     }
 
@@ -193,7 +206,8 @@ impl Controls {
     pub fn clearance(&self) -> (f64, f64) {
         let fit = self.fit();
         let controls = if self.shown() { fit.height - fit.controls_top() } else { 0. };
-        (f64::from(controls.max(self.offers_top(&fit))), f64::from(fit.height))
+        let sheet = if self.free.sheet > 0. { self.free.sheet + 12. } else { 0. };
+        (f64::from(controls.max(sheet).max(self.offers_top(&fit))), f64::from(fit.height))
     }
 
     /// The same while nobody sees them: nothing is drawn for it.
@@ -370,6 +384,7 @@ impl Render for Controls {
         let offers = self.offers.follow(&self.osd, menu, self.shown(), now);
         self.follow_offer(window, cx);
         self.follow_shift(window, cx);
+        self.follow_finder(window, cx);
         let waves = self.follow_wave(now, cx);
         if presence || signs || offers || waves || self.bar.moves(now) || self.volume.moves(now) {
             window.request_animation_frame();

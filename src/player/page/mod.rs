@@ -31,6 +31,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::controls::Controls;
+use super::finder;
 use super::menu::Row;
 use super::offers::Drop;
 use super::osd::{Ask, Osd, Side};
@@ -111,7 +112,7 @@ pub struct PlayerPage {
     _click: Task<()>,
     _sheet: Task<()>,
     _colour: Task<()>,
-    _following: [Task<()>; 4],
+    _following: [Task<()>; 5],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -161,7 +162,7 @@ impl PlayerPage {
         let controls = cx.new(|cx| Controls::new(Osd::default(), cx));
         let (mut state, mut position, mut events) = (player.watch(), player.position(), player.events());
         player.info().program(info::program(&desk.config, window));
-        let mut facts = player.info().watch();
+        let (mut facts, mut found) = (player.info().watch(), player.finder().watch());
         Self::tour(window, cx);
         let _following = [
             cx.spawn_in(window, async move |this, cx| {
@@ -195,6 +196,15 @@ impl PlayerPage {
                 while facts.changed().await.is_ok() {
                     let now = facts.borrow_and_update().clone();
                     if this.update_in(cx, |this, window, cx| this.follow_info(now, window, cx)).is_err() {
+                        break;
+                    }
+                }
+            }),
+            cx.spawn(async move |this, cx| {
+                while found.changed().await.is_ok() {
+                    // (The one of a details page is not shown here.)
+                    let now = Some(found.borrow_and_update().clone()).filter(|now| !now.page).unwrap_or_default();
+                    if this.update(cx, |this, cx| this.controls.update(cx, |c, cx| c.show_finder(now, cx))).is_err() {
                         break;
                     }
                 }
@@ -412,7 +422,13 @@ impl PlayerPage {
             window.toggle_fullscreen();
         }
         self._click = Task::ready(());
-        self.controls.update(cx, |c, cx| if c.has_menu() { c.close_menu(window, cx) });
+        self.controls.update(cx, |c, cx| {
+            if c.has_menu() {
+                c.close_menu(window, cx);
+            }
+            c.put_away(cx);
+        });
+        self.player.finder().close();
         self.player.release_keys();
     }
 
@@ -508,7 +524,12 @@ impl PlayerPage {
             Wants::Statistics => self.player.info().toggle(),
             Wants::StatisticsSize => self.player.info().toggle_size(),
             Wants::StatisticsPage(by) => self.player.info().step(by),
-            Wants::LockTouch | Wants::FindSubtitles => self.note(tr("MessageNotBuiltYet").into(), window, cx),
+            Wants::FindSubtitles => {
+                // (The panel it was chosen in makes room for it.)
+                self.controls.update(cx, |c, cx| if c.has_menu() { c.close_menu(window, cx) });
+                self.player.finder().toggle();
+            }
+            Wants::LockTouch => self.note(tr("MessageNotBuiltYet").into(), window, cx),
         }
     }
 
@@ -601,6 +622,7 @@ impl PlayerPage {
             Ask::Shift(secs) => p.set_subtitle_delay(*secs),
             Ask::ShiftDone => p.open_delay_bar(false),
             Ask::Info(press) => self.info_asked(press, window, cx),
+            Ask::Finder(press) => self.finder_asked(press, cx),
             Ask::Look(at) => self.look(*at, cx),
             Ask::Mouse { button, double, keys } => self.mouse(*button, *double, keys, window, cx),
             Ask::Wheel { x, y, steps, keys } => {
@@ -629,6 +651,26 @@ impl PlayerPage {
             ("find", ..) => self.wanted(Wants::FindSubtitles, window, cx),
             ("add", ..) => self.pick_subtitles(cx),
             _ => log::warn!("nothing is called {id}"),
+        }
+    }
+
+    fn finder_asked(&mut self, press: &finder::Press, cx: &mut Context<Self>) {
+        let own = self.player.finder();
+        match press.clone() {
+            finder::Press::Close => own.close(),
+            finder::Press::Back => own.back(),
+            finder::Press::Choose(id) => own.choose(id),
+            finder::Press::Filter(text) => own.set_filter(text),
+            finder::Press::Retry => own.retry(),
+            finder::Press::Answer(yes) => own.answer(yes),
+            finder::Press::More(id) => {
+                let controls = self.controls.clone();
+                cx.spawn(async move |_, cx| {
+                    let rows = own.more(id.clone()).await.into_iter().map(row).collect();
+                    controls.update(cx, |c, cx| c.show_finder_menu(id, rows, cx));
+                })
+                .detach();
+            }
         }
     }
 

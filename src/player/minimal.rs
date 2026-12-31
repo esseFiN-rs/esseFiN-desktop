@@ -83,6 +83,7 @@ impl Controls {
             .children(self.info_layer())
             .children(foot)
             .children(shift)
+            .children(self.finder_layer(fit, cx))
             .children(self.skip_sign(fit, cx))
             .children(self.offers_layer(fit, window, cx))
             .children(self.over_layer(fit, window, cx))

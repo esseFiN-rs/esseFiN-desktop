@@ -45,9 +45,9 @@ impl Controls {
 
     /// Its left edge, the top and how wide it is.
     fn shift_place(&self, fit: &Fit) -> (f32, f32, f32) {
-        let edge = fit.edge();
+        let (edge, end) = (fit.edge(), fit.width - self.free.list);
         let width = (fit.width - 2. * edge).min(WIDE);
-        (fit.width - width - edge, (76. * fit.s).min(fit.height - HIGH - edge).max(8.), width)
+        ((end - width - edge).max(edge), (76. * fit.s).min(fit.height - HIGH - edge).max(8.), width)
     }
 
     /// How much of the right it takes from a sign so high in the middle of the window.
@@ -67,12 +67,9 @@ impl Controls {
                 self.shift = Some(Field::new(text, SharedString::default(), st, Self::shift_typed, window, cx));
             }
             (None, Some(_)) => {
-                if let Some(field) = self.shift.take() {
-                    if field.has_keys(window, cx) {
-                        let focus = self.presence.focus.clone();
-                        window.focus(&focus, cx);
-                    }
-                    field.end(cx);
+                if self.shift.take().is_some_and(|field| field.has_keys(window, cx)) {
+                    let focus = self.presence.focus.clone();
+                    window.focus(&focus, cx);
                 }
             }
             (None, None) => {}
@@ -109,7 +106,7 @@ impl Controls {
             .h(px(FIELD))
             .gap(px(GAP))
             .child(div().flex_none().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
-            .child(field.draw("shift-text", name.clone(), FIELD, st, window, cx).test_support().aria_value(field.text(cx)).flex_1().min_w_0())
+            .child(field.draw("shift-text", name.clone(), (FIELD, 15.), None, st, field.has_keys(window, cx)).test_support().aria_value(field.text(cx)).flex_1().min_w_0())
             .child(self.button(close, &small, cx));
 
         let part = |secs: f64| ((secs / shift.limit.max(1.) + 1.) / 2.).clamp(0., 1.) as f32;

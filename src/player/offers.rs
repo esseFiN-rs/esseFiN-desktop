@@ -167,13 +167,16 @@ impl Offers {
 
 /// How far above the foot of the window something of this height stands: over where the controls
 /// are, shown or not. Where that is out of the window it covers them.
-fn foot_of(fit: &Fit, height: f32) -> f32 {
-    let top = fit.controls_top() - APART;
+/// `sheet`: how high the one at the foot is.
+fn foot_of(fit: &Fit, sheet: f32, height: f32) -> f32 {
+    let top = fit.controls_top().min(fit.height - sheet) - APART;
     if top - height < 0. { 8. } else { fit.height - top }
 }
 
-fn next_width(fit: &Fit) -> f32 {
-    (fit.width - 2. * fit.gutter).min(440.)
+/// `list`: how wide the drawer beside it is.
+fn next_width(fit: &Fit, list: f32) -> f32 {
+    let room = fit.width - 2. * fit.gutter;
+    (room - list).clamp(280., 440.).min(room)
 }
 
 /// The button that is meant, whichever it is.
@@ -276,16 +279,16 @@ impl Controls {
         } else {
             self.offers.skips.on().then_some(skip)
         };
-        let side = side.map(|height| foot_of(fit, height) + height);
+        let side = side.map(|height| foot_of(fit, self.free.sheet, height) + height);
         let note = self.osd.note.as_ref().filter(|n| !n.text.is_empty() && self.osd.cover.is_none());
-        let note = note.map(|_| if self.shown() { foot_of(fit, NOTE) + NOTE } else { 28. * fit.s + NOTE });
+        let note = note.map(|_| if self.shown() { foot_of(fit, self.free.sheet, NOTE) + NOTE } else { 28. * fit.s + NOTE });
         side.into_iter().chain(note).fold(0., f32::max)
     }
 
     /// How wide the offer at the right is. 0: there is none.
     pub(super) fn offer_width(&self, fit: &Fit, window: &Window) -> f32 {
         if self.offers.nexts.on() {
-            next_width(fit)
+            next_width(fit, self.free.list)
         } else if self.offers.skips.on() {
             width_of(&self.offers.skip.text, TEXT * fit.s, window) + 76. * fit.s
         } else {
@@ -316,7 +319,7 @@ impl Controls {
             let touches = side.as_ref().filter(|(side, ..)| (fit.width + width) / 2. + 16. > self.free.right - side);
             match touches {
                 // Where both have no room, the offer is there alone.
-                Some((_, height, _)) => lifted = (foot_of(fit, *height) + height + APART + NOTE <= fit.height).then_some(line),
+                Some((_, height, _)) => lifted = (foot_of(fit, self.free.sheet, *height) + height + APART + NOTE <= fit.height).then_some(line),
                 None => alone = Some(line),
             }
         }
@@ -325,12 +328,12 @@ impl Controls {
         let end = fit.width - self.free.right;
         if let Some(line) = alone {
             // Without the controls it stands at the edge.
-            let foot = if self.shown() { foot_of(fit, NOTE) } else { 28. * fit.s };
+            let foot = if self.shown() { foot_of(fit, self.free.sheet, NOTE) } else { 28. * fit.s };
             all.push(layer(foot).items_center().child(line).into_any_element());
         }
         if let Some((_, height, side)) = side.take() {
             let above = lifted.map(|line| div().w_full().flex().justify_center().child(line));
-            all.push(layer(foot_of(fit, height)).items_end().children(above).child(div().mr(px(end - fit.gutter)).child(side)).into_any_element());
+            all.push(layer(foot_of(fit, self.free.sheet, height)).items_end().children(above).child(div().mr(px(end - fit.gutter)).child(side)).into_any_element());
         }
         all
     }
@@ -415,7 +418,7 @@ impl Controls {
         let st = self.style;
         let next = &self.offers.next;
         let count = self.offers.counted(cx.background_executor().now());
-        let width = next_width(fit);
+        let width = next_width(fit, self.free.list);
         let (low, tiny) = (fit.height < 480., fit.height < 340.);
         let (narrow, pad) = (width < 400. || low, if tiny { 8. } else { 12. });
         let main = if next.stopping {

@@ -171,6 +171,9 @@ impl Controls {
             cx.emit(Ask::Answer(question.id, false));
             return true;
         }
+        if self.over_all.is_none() {
+            return self.finder.update(cx, |finder, cx| finder.step_back(cx));
+        }
         let Some(over) = &mut self.over_all else { return false };
         let went = match &mut over.what {
             What::Menu(menu) => menu.back(None),
@@ -186,6 +189,11 @@ impl Controls {
     /// What this control is given the keys with.
     pub(super) fn handle(&self, id: &'static str, cx: &App) -> FocusHandle {
         self.presence.handles.borrow_mut().entry(id).or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true)).clone()
+    }
+
+    /// It is one of theirs.
+    pub(super) fn has_handle(&self, handle: &FocusHandle) -> bool {
+        self.presence.handles.borrow().values().any(|own| own == handle)
     }
 
     /// Which control has the keys.
@@ -325,7 +333,7 @@ impl Controls {
     }
 
     fn walk(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.has_menu() {
+        if self.has_menu() || self.finder.update(cx, |finder, cx| finder.walks(window, cx)) {
             return;
         }
         if let Some(question) = &self.osd.question {

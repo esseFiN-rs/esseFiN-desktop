@@ -156,9 +156,10 @@ impl Signs {
 }
 
 /// Lets the pointer through to the video. `middle`: where its middle stands.
-fn centred(what: impl IntoElement, middle: f32, fit: &Fit) -> Div {
+/// `sheet`: so much is covered at the foot.
+fn centred(what: impl IntoElement, middle: f32, sheet: f32, fit: &Fit) -> Div {
     let half = middle.min(fit.width - middle);
-    div().absolute().top_0().h_full().left(px(middle - half)).w(px(2. * half)).px(px(8.)).flex().items_center().justify_center().child(what)
+    div().absolute().top_0().h(px(fit.height - sheet)).left(px(middle - half)).w(px(2. * half)).px(px(8.)).flex().items_center().justify_center().child(what)
 }
 
 fn disc(id: &'static str, size: f32, shade: f32, st: Style) -> ObservedElement<Stateful<Div>> {
@@ -186,7 +187,7 @@ fn pill(id: &'static str, name: SharedString, st: Style) -> ObservedElement<Stat
 }
 
 /// A ring with an arc on it that grows and shrinks while it turns (PLY-140).
-fn ring(size: f32, now: Instant, still: bool, st: Style) -> impl IntoElement {
+pub(super) fn ring(size: f32, now: Instant, still: bool, st: Style) -> impl IntoElement {
     static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
     let t = if still { 400. } else { now.saturating_duration_since(*BEGAN).as_secs_f64() * 1000. };
     let (cycle, phase) = ((t / 1333.).floor(), (t % 1333.) / 1333.);
@@ -307,7 +308,7 @@ impl Controls {
                     .opacity(covers)
                     .child(div().absolute().size_full().child(picture(cover.backdrop.clone(), cover.blurhash.clone())))
                     .child(div().absolute().size_full().bg(st.ground.opacity(0.45)))
-                    .child(centred(disc("cover-ring", 96., 0.55, st).child(ring(64., now, still, st)), fit.width / 2., fit))
+                    .child(centred(disc("cover-ring", 96., 0.55, st).child(ring(64., now, still, st)), fit.width / 2., 0., fit))
                     .children(text)
                     .into_any_element(),
             );
@@ -317,7 +318,7 @@ impl Controls {
             all.push(div().absolute().size_full().bg(black().opacity(dim)).into_any_element());
         }
         if signs.waits.is_some_and(|since| now.saturating_duration_since(since) >= WAIT) {
-            all.push(centred(disc("buffering", 80., 0.5, st).child(ring(52., now, still, st)), self.free.middle, fit).into_any_element());
+            all.push(centred(disc("buffering", 80., 0.5, st).child(ring(52., now, still, st)), self.free.middle, self.free.sheet, fit).into_any_element());
         }
         if let Some(((icon, text), shown)) = signs.flash.at(now) {
             let sign = |size| (!icon.is_empty()).then(|| glyph(icon, size, st.text));
@@ -336,10 +337,10 @@ impl Controls {
                     .child(div().min_w_0().max_w(px(420.)).truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(text.clone()))
                     .into_any_element()
             };
-            all.push(centred(flash, self.free.middle, fit).opacity(shown).into_any_element());
+            all.push(centred(flash, self.free.middle, self.free.sheet, fit).opacity(shown).into_any_element());
         }
         if let Some((level, _)) = signs.level.at(now) {
-            all.push(centred(level_pill(level, st), self.free.middle, fit).into_any_element());
+            all.push(centred(level_pill(level, st), self.free.middle, self.free.sheet, fit).into_any_element());
         }
         all
     }
@@ -360,7 +361,7 @@ impl Controls {
                 .aria_label(text.clone())
                 .absolute()
                 .left(px(centre - radius))
-                .top(px(fit.height / 2. - radius))
+                .top(px((fit.height - self.free.sheet) / 2. - radius))
                 .size(px(2. * radius))
                 .rounded_full()
                 .bg(st.ground.opacity(0.55))
