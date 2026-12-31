@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use essefin_engine::jellyfin::account::Saving;
 use essefin_engine::jellyfin::connection::{ErrorKind, ServerInfo};
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::images::{library_icon, user_image_url};
@@ -15,6 +16,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -112,6 +114,8 @@ pub struct Shell {
     focus: FocusHandle,
     momentum: Momentum,
     _following: Task<()>,
+    /// Whether the server takes what is changed of the account.
+    _saving: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -133,7 +137,7 @@ impl Shell {
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
-        let settings_page = cx.new(|_| SettingsPage::new(settings.clone(), desk.settings.clone()));
+        let settings_page = cx.new(|cx| SettingsPage::new(settings.clone(), desk.settings.clone(), window, cx));
         let _subscriptions = vec![
             // The desktop turned light or dark. It also says so only after the window is there, so
             // this is what makes the first page dark.
@@ -163,8 +167,36 @@ impl Shell {
             focus,
             momentum,
             _following,
+            _saving: Task::ready(()),
             _subscriptions,
         }
+    }
+
+    /// Says so when the server did not take a change of the settings.
+    fn follow_saving(session: &Session, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        let (account, mut saving) = (session.account.clone(), session.account.saving());
+        cx.spawn_in(window, async move |this, cx| {
+            while saving.changed().await.is_ok() {
+                if *saving.borrow_and_update() != Saving::Failed {
+                    continue;
+                }
+                let account = account.clone();
+                let note = Notification::error(tr("SettingsNotSaved")).id::<Saving>().action(move |_, _, cx| {
+                    let account = account.clone();
+                    Button::new("save-again").label(tr("Retry")).on_click(cx.listener(move |note, _, window, cx| {
+                        account.retry();
+                        note.dismiss(window, cx);
+                    }))
+                });
+                let shown = this.update_in(cx, |this, window, cx| match this.player.clone() {
+                    Some(player) => player.update(cx, |player, cx| player.note(note, window, cx)),
+                    None => window.push_notification(note, cx),
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
     }
 
     fn starting(window: &mut Window, cx: &mut Context<Self>) -> Stage {
@@ -209,7 +241,9 @@ impl Shell {
             (SignInState::SignedIn(session), _) => {
                 self.places = Places::default();
                 self.no_player(window, cx);
-                let (played, desk) = (session.clone(), self.desk.clone());
+                // (These settings tell the others what is changed while a video plays.)
+                let desk = PlayerDesk { app: session.settings.app().clone(), ..self.desk.clone() };
+                let played = session.clone();
                 let player = cx.new(|cx| PlayerPage::new(played, desk, window, cx));
                 cx.observe_in(&player, window, |this, player, window, cx| {
                     let title = player.read(cx).title().unwrap_or_else(|| crate::NAME.into());
@@ -239,6 +273,7 @@ impl Shell {
                 })
                 .detach();
                 (self.player, self.mpv) = (Some(player), Some(mpv));
+                self._saving = Self::follow_saving(&session, window, cx);
                 let home = cx.new(|cx| HomePage::new(session.clone(), window, cx));
                 // The rail has the libraries that home finds.
                 cx.observe(&home, |_, _, cx| cx.notify()).detach();
@@ -262,6 +297,7 @@ impl Shell {
     /// Whoever was signed in is not any more.
     fn no_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mpv = None;
+        self._saving = Task::ready(());
         self.settings_page.update(cx, |page, cx| page.follow(None, window, cx));
         if let Some(player) = self.player.take() {
             player.update(cx, |player, cx| player.end(window, cx));
@@ -404,6 +440,9 @@ impl Shell {
     fn shown_afresh(&mut self, cx: &mut Context<Self>) {
         // What still coasts belongs to the page before.
         self.momentum.stop();
+        if matches!(self.stage, Stage::SignedIn(..)) && *self.places.now() == SETTINGS {
+            self.settings_page.update(cx, |page, cx| page.opened(cx));
+        }
         cx.notify();
     }
 
@@ -459,7 +498,7 @@ impl Shell {
     /// Who is signed in, and the way out.
     fn account(&self, session: &Session, p: Palette) -> impl IntoElement + use<> {
         const FACE: Pixels = px(32.);
-        let user = &session.user;
+        let user = session.user();
         let url = user.id.as_deref().and_then(|id| user_image_url(&session.client, id, user.primary_image_tag.as_deref()));
         let source = url.map(|url| Source { client: session.client.clone(), url, width: 64 });
         let name: SharedString = user.name.clone().unwrap_or_default().into();
@@ -725,6 +764,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use essefin_engine::jellyfin::account::Saving;
     use essefin_engine::jellyfin::sign_in::{QuickConnect, SignInState};
     use essefin_engine::jellyfin::tokens::TokenStore as _;
     use fake_server::{Answer, Rule, SERVER_ID};
@@ -732,7 +772,6 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
 
     use super::{Stage, fitting};
-    use crate::pages::settings::MPV_TAB;
     use crate::trial::{self, Asking, Slow};
 
     /// The keychain or the server may take their time. Then there is a way out, but not at once:
@@ -915,6 +954,35 @@ mod tests {
         t.until("home once more", |cx| shell.read_with(cx, |shell, _| *shell.places.now() == crate::places::HOME));
     }
 
+    /// One note, however often it fails, and a button that tries once more.
+    #[gpui_kit::test]
+    fn what_could_not_be_saved_is_said(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        t.until("home", |cx| cx.update(|window, _| window.try_find("settings").is_some()));
+        let session = t.page.read_with(t.cx, |shell, _| match &shell.stage {
+            Stage::SignedIn(session, _) => session.clone(),
+            _ => panic!("nobody is signed in"),
+        });
+        let rule = Rule { method: "POST", path: "/Users/Configuration".into(), answer: Answer::Status(500), ..Rule::default() };
+        fake.rule(rule);
+        let notes = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, cx| window.notifications(cx).len());
+        for on in [false, true] {
+            session.account.change("next", move |c| c.enable_next_episode_auto_play = Some(on));
+            let failed = fake.seen().iter().filter(|r| r.path == "/Users/Configuration").count();
+            t.until("the refusal", |_| fake.seen().iter().filter(|r| r.path == "/Users/Configuration").count() > failed);
+            t.until("the note", |cx| notes(cx) == 1);
+        }
+        fake.clear();
+        t.cx.executor().advance_clock(Duration::from_secs(1));
+        t.cx.update(|window, cx| window.click("save-again", cx));
+        t.until("the saving", |_| *session.account.saving().borrow() == Saving::Done);
+        t.cx.executor().advance_clock(Duration::from_secs(1));
+        t.until("no note", |cx| notes(cx) == 0);
+    }
+
     /// Unsaved changes cannot be left by the rail or by Back, so these pages have the window to
     /// themselves; behind them it is as before.
     #[gpui_kit::test]
@@ -926,7 +994,7 @@ mod tests {
         t.until("home", |cx| cx.update(|window, _| window.try_find("settings").is_some()));
         t.cx.update(|window, cx| window.click("settings", cx));
         t.cx.run_until_parked();
-        t.cx.update(|window, cx| window.click(("settings-tab", MPV_TAB), cx));
+        t.cx.update(|window, cx| window.click(("settings-tab", 6usize), cx));
         t.cx.run_until_parked();
         t.cx.update(|window, cx| window.click("settings-mpv-options", cx));
         t.until("the page", |cx| cx.update(|window, _| window.try_find("mpv").is_some()));

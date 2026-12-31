@@ -27,7 +27,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use self::fields::Kept;
-pub use self::parts::pill;
+pub use self::parts::{field, pill, sign};
 use self::text::TextSide;
 use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
 use crate::look::widgets::{icon_button, segmented};

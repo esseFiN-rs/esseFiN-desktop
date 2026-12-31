@@ -1,0 +1,312 @@
+use essefin_engine::jellyfin::session::Session;
+use essefin_engine::settings::app::{AppSettings, PlayerControls};
+use essefin_engine::settings::desktop::DesktopSettings;
+use essefin_engine::video::player::Player;
+use essefin_engine::video::player::config::{ConfigAnswer, ConfigTab};
+use fake_server::Fake;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AppContext as _, Entity, Modifiers, SharedString, TestAppContext, px, size};
+use serde_json::json;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use super::{SettingsPage, Tab};
+use crate::player::PlayerPage;
+use crate::trial::{self, Trial};
+
+struct Pages<'a> {
+    t: Trial<'a, SettingsPage>,
+    app: AppSettings,
+    settings: DesktopSettings,
+    folder: PathBuf,
+    session: Arc<Session>,
+    player: Player,
+    fake: Fake,
+    /// The player lives as long as its page.
+    _page: Entity<PlayerPage>,
+}
+
+/// The settings of somebody who is signed in, high enough to show each page whole.
+fn open<'a>(cx: &'a mut TestAppContext, before: impl FnOnce(&crate::player::Desk)) -> Pages<'a> {
+    let fake = trial::server();
+    let session = trial::session(&fake);
+    let desk = trial::desk(session.settings.app().clone());
+    before(&desk);
+    let (app, settings, folder) = (desk.app.clone(), desk.settings.clone(), desk.folder.clone());
+    let (mut made, theirs) = (None, session.clone());
+    let t = trial::page(cx, |window, cx| {
+        let player = cx.new(|cx| PlayerPage::new(theirs, desk.clone(), window, cx));
+        let mut page = SettingsPage::new(desk.app, desk.settings, window, cx);
+        page.follow(Some(&player.read(cx).engine()), window, cx);
+        page.opened(cx);
+        made = Some(player);
+        page
+    });
+    let page = made.unwrap();
+    let player = page.read_with(t.cx, |p, _| p.engine());
+    let mut p = Pages { t, app, settings, folder, session, player, fake, _page: page };
+    p.wide(1280., 3600.);
+    p
+}
+
+impl Pages<'_> {
+    fn wide(&mut self, wide: f32, high: f32) {
+        self.t.cx.simulate_resize(size(px(wide), px(high)));
+        self.t.cx.run_until_parked();
+    }
+
+    fn there(&mut self, id: impl Into<SharedString>) -> bool {
+        let id = id.into();
+        self.t.cx.update(|window, _| window.try_find((id.clone(), 0usize)).or_else(|| window.try_find(id)).is_some())
+    }
+
+    fn click(&mut self, id: impl Into<SharedString>) {
+        let id = id.into();
+        self.t.cx.update(|window, cx| window.click(id, cx));
+        self.t.cx.run_until_parked();
+    }
+
+    fn pill(&mut self, id: &'static str, n: usize) {
+        self.t.cx.update(|window, cx| window.click((id, n), cx));
+        self.t.cx.run_until_parked();
+    }
+
+    fn tab(&mut self, tab: Tab) {
+        let n = self.t.page.read_with(self.t.cx, |page, cx| page.tabs(cx).iter().position(|(t, _)| *t == tab)).expect("the tab");
+        self.pill("settings-tab", n);
+    }
+
+    /// In a menu or a list, by what it says.
+    fn pick(&mut self, label: &str) {
+        let at = self.t.cx.update(|window, _| window.find_by_label(label).bounds().center());
+        self.t.cx.simulate_click(at, Modifiers::default());
+        self.t.cx.run_until_parked();
+    }
+
+    fn search(&mut self, text: &str) {
+        self.click("settings-search");
+        self.t.cx.simulate_keystrokes("ctrl-a backspace");
+        self.t.cx.simulate_input(text);
+        self.t.cx.run_until_parked();
+    }
+}
+
+/// Material until somebody wants the other one.
+#[gpui_kit::test]
+fn the_look_of_the_player_can_be_chosen(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.tab(Tab::Playback);
+    assert_eq!(p.app.player_controls(), PlayerControls::Material);
+    for (n, look) in [(1, PlayerControls::Minimal), (0, PlayerControls::Material)] {
+        p.pill("playerControls", n);
+        assert_eq!(p.app.player_controls(), look);
+    }
+}
+
+#[gpui_kit::test]
+fn each_kind_of_row_changes_its_setting(cx: &mut TestAppContext) {
+    let mut p = open(cx, |desk| desk.settings.set("video", "frame_folder", json!("/tmp/frames")));
+    // More than a few choices: a menu.
+    p.tab(Tab::Playback);
+    p.click("skipBackLength");
+    p.pick("45 seconds");
+    assert_eq!(p.session.settings.skip_back_length(), 45_000);
+    let label = p.t.cx.update(|window, _| window.find("skipBackLength").label().map(str::to_owned));
+    assert_eq!(label.as_deref(), Some("Skip back length: 45 seconds"));
+
+    p.tab(Tab::Video);
+    assert!(!p.settings.get_bool("video", "deinterlace"));
+    p.click("video.deinterlace");
+    assert!(p.settings.get_bool("video", "deinterlace"));
+    // No folder is the one in the pictures.
+    p.click("video.frame_folder:none");
+    assert_eq!(p.settings.get_string("video", "frame_folder"), "");
+    assert!(!p.there("video.frame_folder:none") && p.there("video.frame_folder"));
+
+    // Languages are looked for.
+    p.tab(Tab::Audio);
+    let lists = p.t.page.clone();
+    p.t.until("the languages", |cx| lists.read_with(cx, |page, cx| page.choices("audioLanguage", cx)) > 3);
+    p.click("audioLanguage");
+    p.t.cx.simulate_input("fre");
+    p.t.cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    p.t.cx.run_until_parked();
+    p.pick("French");
+    let account = p.session.account.clone();
+    p.t.until("the language", |_| account.user().configuration.as_ref().unwrap().audio_language_preference.as_deref() == Some("fre"));
+
+    // A slider is moved with the keys too, and what follows from it is there at once.
+    p.tab(Tab::Subtitles);
+    let look = |p: &Pages| p.session.settings.subtitle_appearance_settings(None).get("verticalPosition").cloned();
+    let slider = p.t.cx.update(|window, _| window.find("verticalPosition").bounds());
+    p.t.cx.simulate_click(gpui_kit::point(slider.right() - px(3.), slider.center().y), Modifiers::default());
+    p.t.cx.run_until_parked();
+    assert_eq!(look(&p), Some(json!("16")));
+    p.t.cx.simulate_keystrokes("left");
+    p.t.cx.run_until_parked();
+    assert_eq!(look(&p), Some(json!("15")));
+    // Changed somewhere else, it moves by itself.
+    let mut other = p.session.settings.subtitle_appearance_settings(None);
+    other.insert("verticalPosition".into(), json!("-7"));
+    p.session.settings.set_subtitle_appearance_settings(&other, None);
+    let page = p.t.page.clone();
+    p.t.until("the other place", |cx| page.read_with(cx, |page, cx| page.slid("verticalPosition", cx)) == Some(-7.));
+
+    // A colour is typed, or taken from a palette.
+    p.click("textColor");
+    let field = p.t.cx.update(|window, _| window.within("textColor").find("input-state").bounds().center());
+    p.t.cx.simulate_click(field, Modifiers::default());
+    p.t.cx.simulate_keystrokes("ctrl-a");
+    p.t.cx.simulate_input("#ffff00");
+    p.t.cx.simulate_keystrokes("enter");
+    p.t.cx.run_until_parked();
+    assert_eq!(p.session.settings.subtitle_appearance_settings(None)["textColor"], json!("#ffff00"));
+}
+
+/// Over the whole window as well, where they are in a video.
+#[gpui_kit::test]
+fn subtitles_are_shown_as_they_will_be(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.wide(1280., 1600.);
+    p.tab(Tab::Subtitles);
+    assert!(p.there("previewBox") && !p.there("subtitles-over-all"));
+    p.click("previewWhole");
+    let all = p.t.cx.update(|window, _| window.find("subtitles-over-all").bounds());
+    assert_eq!(all, gpui_kit::bounds(gpui_kit::point(px(0.), px(0.)), size(px(1280.), px(1600.))));
+    // It takes no clicks from what is under it, and belongs to this tab.
+    p.pill("textWeight", 1);
+    assert_eq!(p.session.settings.subtitle_appearance_settings(None)["textWeight"], json!("bold"));
+    p.tab(Tab::Audio);
+    assert!(!p.there("subtitles-over-all"));
+
+    // The options that stand over the choices go when somebody says so twice.
+    p.tab(Tab::Subtitles);
+    let extra = |p: &Pages| p.settings.get_string("other", "other_conf");
+    for (answer, there) in [("cancel", true), ("ok", false)] {
+        p.click("subtitlesOwn");
+        assert!(extra(&p).contains("sub-font="));
+        p.click(answer);
+        p.t.until("the answer", |cx| cx.update(|window, _| window.try_find("subtitlesOwn").is_some() == there));
+        assert_eq!(extra(&p).contains("sub-font="), there);
+    }
+}
+
+#[gpui_kit::test]
+fn settings_are_searched_for(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.search("deinterlace");
+    assert!(p.there("video.deinterlace") && !p.there("theme") && !p.there("settings-tab"));
+    let ids = p.t.cx.update(|window, _| window.find_all("video.deinterlace").len());
+    assert_eq!(ids, 1);
+    // It is the row itself.
+    p.click("video.deinterlace");
+    assert!(p.settings.get_bool("video", "deinterlace"));
+    // Of the other pages too.
+    p.search("color style");
+    assert!(p.there("colorStyle"));
+    p.search("input.conf");
+    let config = p.player.mpv_config();
+    p.click("settings-mpv-keys");
+    p.t.until("the page of the keys", |_| config.watch().borrow().open && config.watch().borrow().tab == ConfigTab::Bindings);
+    config.close();
+    p.search("no such thing");
+    assert!(p.there("settings-none"));
+    p.click("settings-search");
+    p.t.cx.simulate_keystrokes("escape");
+    p.t.cx.run_until_parked();
+    assert!(p.there("theme") && !p.there("settings-none"));
+}
+
+/// What cannot be brought back is asked about.
+#[gpui_kit::test]
+fn a_button_asks_first(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    let film = trial::film(&p.fake, 1, 20);
+    p.player.play(vec![film], Default::default());
+    let at = p.player.position();
+    p.t.until("the film", |_| at.borrow().at > 0.);
+    let file = p.folder.join("a.srt");
+    std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+    p.player.add_subtitles(vec![file]);
+    let memories = p.player.memories();
+    p.t.until("the file", |_| memories.added_files().0 == 1);
+    p.tab(Tab::Subtitles);
+    p.t.page.update(p.t.cx, |page, cx| page.opened(cx));
+    p.t.cx.run_until_parked();
+    p.click("removeSubtitles");
+    assert!(p.t.cx.update(|window, cx| window.has_active_dialog(cx)));
+    p.click("cancel");
+    assert_eq!(memories.added_files().0, 1);
+    p.click("removeSubtitles");
+    p.click("ok");
+    p.t.until("no file", |_| memories.added_files().0 == 0);
+}
+
+/// Nothing is cut off in the smallest window, and every tab can be clicked.
+#[gpui_kit::test]
+fn it_fits_a_narrow_window(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.wide(580., 3200.);
+    let tabs = p.t.page.read_with(p.t.cx, |page, cx| page.tabs(cx));
+    assert_eq!(tabs.iter().map(|(tab, _)| *tab).collect::<Vec<_>>(), [
+        Tab::Appearance, Tab::Playback, Tab::Quality, Tab::Video, Tab::Audio, Tab::Subtitles, Tab::Mpv
+    ]);
+    for (n, (tab, name)) in tabs.iter().enumerate() {
+        p.pill("settings-tab", n);
+        assert_eq!(p.t.page.read_with(p.t.cx, |page, _| page.tab), *tab, "{name}");
+        let ids: Vec<SharedString> = p.t.page.read_with(p.t.cx, |page, cx| page.ids(cx));
+        for id in ids {
+            let boxes = p.t.cx.update(|window, _| {
+                let mut all = window.find_all(id.clone());
+                all.extend((0..5usize).flat_map(|n| window.find_all((id.clone(), n))));
+                all.into_iter().map(|e| e.bounds()).collect::<Vec<_>>()
+            });
+            assert!(!boxes.is_empty(), "{id} is not there");
+            for b in boxes {
+                assert!(b.left() >= px(20.) && b.right() <= px(560.) && b.size.width > px(20.), "{id}: {b:?}");
+            }
+        }
+    }
+}
+
+/// How much there is of each, the ways to it, and the last options of all.
+#[gpui_kit::test]
+fn mpvs_own_settings_are_counted_and_opened(cx: &mut TestAppContext) {
+    let mut p = open(cx, |desk| std::fs::write(desk.folder.join("mpv/mpv.conf"), "contrast=7\n").unwrap());
+    let (config, file) = (p.player.mpv_config(), p.folder.join("mpv/mpv.conf"));
+    p.tab(Tab::Mpv);
+    let page = p.t.page.clone();
+    let options = |cx: &mut gpui_kit::VisualTestContext| {
+        page.read_with(cx, |page, cx| page.mpv.as_ref().unwrap().read(cx).counts.as_ref().map(|c| c.options.clone())).unwrap_or_default()
+    };
+    p.t.until("the count", |cx| options(cx).starts_with('1'));
+    // The files can change without this program.
+    std::fs::write(file, "contrast=7\ngamma=2\n").unwrap();
+    p.tab(Tab::Appearance);
+    p.tab(Tab::Mpv);
+    p.t.until("the new count", |cx| options(cx).starts_with('2'));
+    for (id, tab) in [("options", ConfigTab::Options), ("keys", ConfigTab::Bindings), ("scripts", ConfigTab::Scripts), ("profiles", ConfigTab::Profiles)] {
+        p.click(format!("settings-mpv-{id}"));
+        p.t.until("its page", |_| config.watch().borrow().open && config.watch().borrow().tab == tab);
+        config.close();
+        p.t.until("the end", |_| !config.watch().borrow().open);
+    }
+    p.click("settings-mpv-reset");
+    p.t.until("the question", |_| config.watch().borrow().question.is_some());
+    config.answer(ConfigAnswer::Yes(String::new()));
+    p.t.until("no options", |cx| !options(cx).starts_with('2'));
+
+    // Kept after a rest, and at the latest when it is left.
+    p.click("settings-mpv-extra");
+    p.t.cx.simulate_keystrokes("ctrl-a backspace");
+    p.t.cx.simulate_input("sub-pos=90");
+    assert_ne!(p.settings.get_string("other", "other_conf"), "sub-pos=90");
+    p.t.cx.executor().advance_clock(super::mpv::REST);
+    p.t.cx.run_until_parked();
+    assert_eq!(p.settings.get_string("other", "other_conf"), "sub-pos=90");
+    p.t.cx.simulate_input("5");
+    p.t.page.update_in(p.t.cx, |page, window, cx| page.follow(None, window, cx));
+    p.t.cx.run_until_parked();
+    assert_eq!(p.settings.get_string("other", "other_conf"), "sub-pos=905");
+}

@@ -1,71 +1,54 @@
-//! Settings: so far how the app looks, and its player.
+//! Settings: a page for each kind, and a field that looks through all of them.
 
+mod look;
 mod mpv;
+mod rows;
 
-use essefin_engine::settings::app::{AppSettings, PlayerControls};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use essefin_engine::preferences::{self, Card, Page, Preferences, Tab};
+use essefin_engine::settings::app::AppSettings;
 use essefin_engine::settings::desktop::DesktopSettings;
-use essefin_engine::settings::{ColorStyle, ThemeChoice};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use serde_json::Value;
 
 use self::mpv::Mpv;
+use self::rows::Kept;
 use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
-use crate::look::widgets::{headline, scroll_page, segmented, setting_row};
+use crate::look::widgets::{empty_state, headline, scroll_page, segmented};
 use crate::player::Player;
-use crate::words::tr;
+use crate::words::{TEXTS, tr, tr_with};
 
-const THEMES: [(ThemeChoice, &str); 4] = [
-    (ThemeChoice::System, "ThemeSystem"),
-    (ThemeChoice::Light, "ThemeLight"),
-    (ThemeChoice::Dark, "ThemeDark"),
-    (ThemeChoice::Black, "ThemeBlack"),
-];
-
-const STYLES: [(ColorStyle, &str); 5] = [
-    (ColorStyle::Tonal, "ColorStyleTonal"),
-    (ColorStyle::Vibrant, "ColorStyleVibrant"),
-    (ColorStyle::Expressive, "ColorStyleExpressive"),
-    (ColorStyle::Faithful, "ColorStyleFaithful"),
-    (ColorStyle::Mono, "ColorStyleMono"),
-];
-
-const CONTROLS: [(PlayerControls, &str); 2] =
-    [(PlayerControls::Material, "PlayerControlsMaterial"), (PlayerControls::Minimal, "PlayerControlsMinimal")];
-
-/// The pages of the settings, as the pills name them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tab {
-    Appearance,
-    Playback,
-    Mpv,
-}
-
-const TABS: [Tab; 3] = [Tab::Appearance, Tab::Playback, Tab::Mpv];
-
-#[cfg(test)]
-pub const MPV_TAB: usize = 2;
-
-impl Tab {
-    fn name(self) -> SharedString {
-        match self {
-            Self::Appearance => tr("HeaderAppearance"),
-            Self::Playback => tr("TitlePlayback"),
-            Self::Mpv => "mpv".into(),
-        }
-    }
-}
+/// The switch that shows subtitles over the whole window.
+const WHOLE: &str = "previewWhole";
+/// Under this width a control stands below its words.
+const NARROW: Pixels = px(900.);
 
 /// The colours were changed, and everything has to be drawn in them.
 pub struct Recolour;
 
 pub struct SettingsPage {
-    settings: AppSettings,
+    app: AppSettings,
     desktop: DesktopSettings,
     tab: Tab,
-    /// Only while somebody is signed in: the player reads them.
+    search: Entity<InputState>,
+    /// Only while somebody is signed in, as these are.
+    preferences: Option<Preferences>,
+    /// Those pages, and all that are shown.
+    theirs: Arc<Vec<Page>>,
+    shown: Rc<Vec<Page>>,
     mpv: Option<Entity<Mpv>>,
+    kept: Kept,
+    /// The preview of subtitles is over the whole window.
+    whole: bool,
     scroll: ScrollHandle,
+    _following: Task<()>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<Recolour> for SettingsPage {}
@@ -77,164 +60,215 @@ fn card(name: impl Into<SharedString>, p: Palette) -> Div {
 }
 
 impl SettingsPage {
-    pub fn new(settings: AppSettings, desktop: DesktopSettings) -> Self {
-        Self { settings, desktop, tab: Tab::Appearance, mpv: None, scroll: ScrollHandle::new() }
+    pub fn new(app: AppSettings, desktop: DesktopSettings, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("SearchSettings")));
+        let _subscriptions = vec![
+            cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.other_rows(cx);
+                }
+            }),
+            cx.on_release(|this, _| this.preferences = None),
+        ];
+        Self {
+            app,
+            desktop,
+            tab: Tab::Appearance,
+            search,
+            preferences: None,
+            theirs: Arc::default(),
+            shown: Rc::default(),
+            mpv: None,
+            kept: Kept::default(),
+            whole: false,
+            scroll: ScrollHandle::new(),
+            _following: Task::ready(()),
+            _subscriptions,
+        }
     }
 
     /// Who is signed in has this player, or nobody is.
     pub fn follow(&mut self, player: Option<&Player>, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_rows(cx);
         self.mpv = player.map(|player| {
             let (config, settings) = (player.mpv_config(), self.desktop.clone());
             cx.new(|cx| Mpv::new(config, settings, window, cx))
         });
+        self.preferences = player.map(Player::preferences);
+        self.shown = Rc::default();
+        self._following = match self.preferences.as_ref().map(Preferences::watch) {
+            Some(mut pages) => cx.spawn(async move |this, cx| {
+                while pages.changed().await.is_ok() && this.update(cx, |_, cx| cx.notify()).is_ok() {}
+            }),
+            None => Task::ready(()),
+        };
+        self.tab = Tab::Appearance;
         cx.notify();
     }
 
-    /// One of a few values, each with the key of its name.
-    fn choice<T: Copy + PartialEq + 'static>(
-        &self,
-        id: &'static str,
-        options: &'static [(T, &'static str)],
-        now: T,
-        set: fn(&AppSettings, T),
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<T> {
-        let names: Vec<SharedString> = options.iter().map(|(_, key)| tr(key)).collect();
-        let at = options.iter().position(|(value, _)| *value == now).unwrap_or(0);
-        segmented(
-            id,
-            &names,
-            at,
-            cx.listener(move |this, picked: &Vec<usize>, _, cx| {
-                if let Some((value, _)) = picked.first().and_then(|&n| options.get(n)) {
-                    set(&this.settings, *value);
-                    cx.emit(Recolour);
-                    cx.notify();
+    /// Somebody comes to these pages.
+    pub fn opened(&mut self, cx: &mut Context<Self>) {
+        if let Some(preferences) = &self.preferences {
+            preferences.open();
+        }
+        self.look_into_files(cx);
+    }
+
+    /// Other programs change them too.
+    fn look_into_files(&self, cx: &mut Context<Self>) {
+        if let Some(mpv) = self.mpv.as_ref().filter(|_| self.tab == Tab::Mpv) {
+            mpv.update(cx, |mpv, cx| mpv.count(cx));
+        }
+    }
+
+    fn other_rows(&mut self, cx: &mut Context<Self>) {
+        self.leave_rows(cx);
+        self.scroll.set_offset(Point::default());
+        cx.notify();
+    }
+
+    fn set(&mut self, id: &str, value: &Value, cx: &mut Context<Self>) {
+        let looks = preferences::appearance(&self.app, &TEXTS);
+        if looks.cards.iter().flat_map(|c| &c.rows).any(|r| r.id == id) {
+            preferences::set_appearance(&self.app, &TEXTS, id, value);
+            cx.emit(Recolour);
+        } else if let Some(preferences) = &self.preferences {
+            preferences.set(id, value);
+        }
+        cx.notify();
+    }
+
+    /// Everything as it is now, also what was changed a moment ago.
+    fn now(&mut self, cx: &App) -> Rc<Vec<Page>> {
+        let looks = preferences::appearance(&self.app, &TEXTS);
+        let theirs = self.preferences.as_ref().map(Preferences::pages).unwrap_or_default();
+        if self.shown.first() != Some(&looks) || !Arc::ptr_eq(&theirs, &self.theirs) {
+            let own = self.mpv.as_ref().map(|mpv| mpv.read(cx).page());
+            self.shown = Rc::new(std::iter::once(looks).chain(theirs.iter().cloned()).chain(own).collect());
+            self.theirs = theirs;
+        }
+        self.shown.clone()
+    }
+
+    /// The tabs and their names.
+    fn tabs(&self, _: &App) -> Vec<(Tab, SharedString)> {
+        self.shown.iter().map(|page| (page.tab, page.title.clone().into())).collect()
+    }
+
+    fn strip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tabs = self.tabs(cx);
+        let names: Vec<SharedString> = tabs.iter().map(|(_, name)| name.clone()).collect();
+        let now = tabs.iter().position(|(tab, _)| *tab == self.tab);
+        let picked = cx.listener(move |this, picked: &Vec<usize>, _, cx| {
+            if let Some((tab, _)) = picked.first().and_then(|n| tabs.get(*n)) {
+                this.tab = *tab;
+                this.other_rows(cx);
+                this.look_into_files(cx);
+            }
+        });
+        h_flex().child(segmented("settings-tab", &names, now, picked).max_w_full().flex_wrap())
+    }
+
+    fn search_field(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let input = Input::new(&self.search)
+            .appearance(false)
+            .cleanable(true)
+            .aria_label(tr("SearchSettings"))
+            .prefix(Icon::new(Lucide::Search).small().text_color(p.on_surface_variant));
+        h_flex()
+            .id("settings-search")
+            .test_support()
+            .w(px(300.))
+            .max_w_full()
+            .h(px(40.))
+            .px_3()
+            .rounded_full()
+            .bg(p.surface_container_high)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && !this.search.read(cx).value().is_empty() {
+                    cx.stop_propagation();
+                    this.search.update(cx, |search, cx| search.set_value("", window, cx));
+                    this.other_rows(cx);
                 }
-            }),
-        )
+            }))
+            .child(input)
+    }
+
+    fn card_of(&mut self, card_: &Card, narrow: bool, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let note = (!card_.note.is_empty()).then(|| div().max_w(px(640.)).text_sm().text_color(p.on_surface_variant).child(card_.note.clone()));
+        let rows: Vec<AnyElement> = card_.rows.iter().map(|row| self.row(row, None, narrow, p, window, cx)).collect();
+        card(card_.title.clone(), p).children(note).children(rows)
+    }
+
+    /// What was looked for, each as it stands on its page.
+    fn found(&mut self, pages: &[Page], text: &str, narrow: bool, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let found = preferences::find(pages, text);
+        if found.is_empty() {
+            let nothing = empty_state(Lucide::Search, &tr("NoResults"), &tr_with("SearchResultsEmpty", &[text]), p);
+            return div().id("settings-none").test_support().child(nothing).into_any_element();
+        }
+        let mut rows = Vec::new();
+        for f in &found {
+            rows.push(match (f.tab, &self.mpv) {
+                (Tab::Mpv, Some(mpv)) => {
+                    let way = mpv.update(cx, |mpv, cx| mpv.found(&f.row.id, p, cx));
+                    // The last options are typed on their own page.
+                    way.unwrap_or_else(|| self.to_extra(f.row.label.clone().into(), p, cx).into_any_element())
+                }
+                _ => self.row(&f.row, Some(&f.place), narrow, p, window, cx),
+            });
+        }
+        v_flex().p_5().gap_5().rounded(px(16.)).bg(p.surface_container_low).children(rows).into_any_element()
+    }
+
+    fn to_extra(&self, name: SharedString, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        mpv::way("settings-mpv-to-extra", Lucide::Pencil, name, "mpv".into(), p).on_click(cx.listener(|this, _, window, cx| {
+            this.tab = Tab::Mpv;
+            this.search.update(cx, |search, cx| search.set_value("", window, cx));
+            this.other_rows(cx);
+            this.look_into_files(cx);
+        }))
+    }
+
+    #[cfg(test)]
+    fn ids(&self, _: &App) -> Vec<SharedString> {
+        let page = self.shown.iter().find(|page| page.tab == self.tab);
+        page.into_iter().flat_map(|p| &p.cards).flat_map(|c| &c.rows).map(|r| r.id.clone().into()).collect()
+    }
+
+    /// How many there are to choose from.
+    #[cfg(test)]
+    fn choices(&self, id: &str, _: &App) -> usize {
+        let rows = self.shown.iter().flat_map(|p| &p.cards).flat_map(|c| &c.rows);
+        rows.filter(|r| r.id == id).map(|r| if let preferences::Kind::Choice { options, .. } = &r.kind { options.len() } else { 0 }).sum()
     }
 }
 
 impl Render for SettingsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.m3();
-        let tabs = segmented(
-            "settings-tab",
-            &TABS.map(Tab::name),
-            TABS.iter().position(|t| *t == self.tab).unwrap_or(0),
-            cx.listener(|this, picked: &Vec<usize>, _, cx| {
-                if let Some(tab) = picked.first().and_then(|n| TABS.get(*n)) {
-                    this.tab = *tab;
-                    this.scroll.set_offset(Point::default());
-                    if let Some(mpv) = this.mpv.as_ref().filter(|_| *tab == Tab::Mpv) {
-                        mpv.update(cx, |mpv, cx| mpv.count(cx));
-                    }
-                    cx.notify();
-                }
-            }),
-        );
-        let page = scroll_page("settings", &self.scroll).child(headline(tr("Settings"))).child(h_flex().child(tabs));
-        match self.tab {
-            Tab::Appearance => {
-                let theme = self.choice("theme", &THEMES, self.settings.theme(), AppSettings::set_theme, cx);
-                let style = self.choice("color-style", &STYLES, self.settings.color_style(), AppSettings::set_color_style, cx);
-                page.child(
-                    card(tr("HeaderAppearance"), p)
-                        .child(setting_row(tr("LabelTheme"), tr("LabelThemeHelp"), theme, p))
-                        .child(setting_row(tr("LabelColorStyle"), tr("LabelColorStyleHelp"), style, p)),
-                )
-            }
-            Tab::Playback => {
-                let controls = self.choice("player-controls", &CONTROLS, self.settings.player_controls(), AppSettings::set_player_controls, cx);
-                page.child(card(tr("TitlePlayback"), p).child(setting_row(tr("LabelPlayerControls"), tr("LabelPlayerControlsHelp"), controls, p)))
-            }
-            Tab::Mpv => page.children(self.mpv.clone()),
+        let pages = self.now(cx);
+        let narrow = window.viewport_size().width < NARROW;
+        let head = h_flex().flex_wrap().justify_between().items_center().gap_4().child(headline(tr("Settings"))).child(self.search_field(p, cx));
+        let page = scroll_page("settings", &self.scroll).child(head);
+        let looked_for = self.search.read(cx).value().trim().to_owned();
+        if !looked_for.is_empty() {
+            return page.child(self.found(&pages, &looked_for, narrow, p, window, cx));
         }
+        // (A tab can go: somebody lost the right to what is on it.)
+        if !pages.iter().any(|page| page.tab == self.tab) {
+            self.tab = Tab::Appearance;
+        }
+        let page = page.child(self.strip(cx));
+        if self.tab == Tab::Mpv {
+            return page.children(self.mpv.clone());
+        }
+        let tab = self.tab;
+        let cards: Vec<Div> = pages.iter().filter(|page| page.tab == tab).flat_map(|page| &page.cards).map(|card| self.card_of(card, narrow, p, window, cx)).collect();
+        let all = (self.whole && self.tab == Tab::Subtitles).then(|| self.over_all(&pages, window, cx)).flatten();
+        page.child(v_flex().gap_4().children(cards).children(all))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use essefin_engine::settings::app::PlayerControls;
-    use essefin_engine::video::player::config::{ConfigAnswer, ConfigTab};
-    use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, TestAppContext};
-
-    use super::{MPV_TAB, SettingsPage};
-    use crate::player::PlayerPage;
-    use crate::trial;
-
-    /// Material until somebody wants the other one.
-    #[gpui_kit::test]
-    fn the_look_of_the_player_can_be_chosen(cx: &mut TestAppContext) {
-        let settings = trial::settings();
-        let desk = trial::desk(settings.clone());
-        let t = trial::page(cx, |_, _| SettingsPage::new(desk.app, desk.settings));
-        t.cx.update(|window, cx| window.click(("settings-tab", 1usize), cx));
-        t.cx.run_until_parked();
-        assert_eq!(settings.player_controls(), PlayerControls::Material);
-        for (n, look) in [(1, PlayerControls::Minimal), (0, PlayerControls::Material)] {
-            t.cx.update(|window, cx| window.click(("player-controls", n as usize), cx));
-            t.cx.run_until_parked();
-            assert_eq!(settings.player_controls(), look);
-        }
-    }
-
-    /// How much there is of each, the ways to it, and the last options of all.
-    #[gpui_kit::test]
-    fn mpvs_own_settings_are_counted_and_opened(cx: &mut TestAppContext) {
-        let fake = trial::server();
-        let (session, desk) = (trial::session(&fake), trial::desk(trial::settings()));
-        let settings = desk.settings.clone();
-        let file = desk.folder.join("mpv/mpv.conf");
-        std::fs::write(&file, "contrast=7\n").unwrap();
-        let mut player = None;
-        let mut t = trial::page(cx, |window, cx| {
-            let made = cx.new(|cx| PlayerPage::new(session, desk.clone(), window, cx));
-            let mut page = SettingsPage::new(desk.app, desk.settings);
-            page.follow(Some(&made.read(cx).engine()), window, cx);
-            player = Some(made);
-            page
-        });
-        let config = player.as_ref().unwrap().read_with(t.cx, |p, _| p.engine().mpv_config());
-        t.cx.update(|window, cx| window.click(("settings-tab", MPV_TAB), cx));
-        let page = t.page.clone();
-        let options = |cx: &mut gpui_kit::VisualTestContext| {
-            page.read_with(cx, |page, cx| page.mpv.as_ref().unwrap().read(cx).counts.as_ref().map(|c| c.options.clone())).unwrap_or_default()
-        };
-        t.until("the count", |cx| options(cx).starts_with('1'));
-        // The files can change without this program.
-        std::fs::write(file, "contrast=7\ngamma=2\n").unwrap();
-        for tab in [0, MPV_TAB] {
-            t.cx.update(|window, cx| window.click(("settings-tab", tab), cx));
-            t.cx.run_until_parked();
-        }
-        t.until("the new count", |cx| options(cx).starts_with('2'));
-        for (id, tab) in [("options", ConfigTab::Options), ("keys", ConfigTab::Bindings), ("scripts", ConfigTab::Scripts), ("profiles", ConfigTab::Profiles)] {
-            t.cx.update(|window, cx| window.click(gpui_kit::SharedString::from(format!("settings-mpv-{id}")), cx));
-            t.until("its page", |_| config.watch().borrow().open && config.watch().borrow().tab == tab);
-            config.close();
-            t.until("the end", |_| !config.watch().borrow().open);
-        }
-        t.cx.update(|window, cx| window.click("settings-mpv-reset", cx));
-        t.until("the question", |_| config.watch().borrow().question.is_some());
-        config.answer(ConfigAnswer::Yes(String::new()));
-        t.until("no options", |cx| !options(cx).starts_with('2'));
-
-        // Kept after a rest, and at the latest when it is left.
-        t.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(1200.)));
-        t.cx.run_until_parked();
-        t.cx.update(|window, cx| window.click("settings-mpv-extra", cx));
-        t.cx.simulate_keystrokes("ctrl-a backspace");
-        t.cx.simulate_input("sub-pos=90");
-        assert_ne!(settings.get_string("other", "other_conf"), "sub-pos=90");
-        t.cx.executor().advance_clock(super::mpv::REST);
-        t.cx.run_until_parked();
-        assert_eq!(settings.get_string("other", "other_conf"), "sub-pos=90");
-        t.cx.simulate_input("5");
-        t.page.update_in(t.cx, |page, window, cx| page.follow(None, window, cx));
-        t.cx.run_until_parked();
-        assert_eq!(settings.get_string("other", "other_conf"), "sub-pos=905");
-    }
-}
+mod tests;

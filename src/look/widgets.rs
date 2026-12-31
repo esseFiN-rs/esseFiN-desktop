@@ -87,7 +87,7 @@ type OnPick = Rc<dyn Fn(&Vec<usize>, &mut Window, &mut App)>;
 /// chosen one filled, the others plain.
 #[derive(IntoElement)]
 pub struct Choice {
-    id: &'static str,
+    id: SharedString,
     labels: Vec<SharedString>,
     /// An icon for each, to show in place of its name, which is then the
     /// tooltip. Empty: the names are shown.
@@ -111,7 +111,7 @@ impl RenderOnce for Choice {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = cx.m3();
         let pills = self.labels.iter().enumerate().map(|(n, label)| {
-            let pill = Button::new((self.id, n)).rounded(ButtonRounded::Size(px(18.))).h(px(36.)).disabled(!self.usable);
+            let pill = Button::new(ElementId::named_usize(self.id.clone(), n)).rounded(ButtonRounded::Size(px(18.))).h(px(36.)).disabled(!self.usable);
             let pill = match self.icons.get(n) {
                 Some(icon) => pill.w(px(44.)).icon(Icon::new(*icon)).tooltip(label.clone()),
                 None => pill.px_3().label(label.clone()),
@@ -126,18 +126,18 @@ impl RenderOnce for Choice {
     }
 }
 
-/// One choice out of a few, by its place among `labels`.
+/// One choice out of a few, by its place among `labels`. None may be chosen.
 pub fn segmented(
-    id: &'static str,
+    id: impl Into<SharedString>,
     labels: &[SharedString],
-    selected: usize,
+    selected: impl Into<Option<usize>>,
     on_pick: impl Fn(&Vec<usize>, &mut Window, &mut App) + 'static,
 ) -> Choice {
     Choice {
-        id,
+        id: id.into(),
         labels: labels.to_vec(),
         icons: Vec::new(),
-        chosen: Some(selected),
+        chosen: selected.into(),
         usable: true,
         even: false,
         on_pick: Rc::new(on_pick),
@@ -169,7 +169,7 @@ pub fn choices<T: Copy + PartialEq + 'static>(
 ) -> Choice {
     let values: Vec<T> = options.iter().map(|(value, _)| *value).collect();
     Choice {
-        id,
+        id: id.into(),
         labels: options.iter().map(|(_, label)| label.clone()).collect(),
         icons: Vec::new(),
         chosen: values.iter().position(|value| *value == selected),

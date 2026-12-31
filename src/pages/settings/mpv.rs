@@ -2,10 +2,12 @@
 
 use std::time::Duration;
 
+use essefin_engine::preferences::{Card, Kind, Page, Row, Tab};
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::MpvConfig;
 use essefin_engine::video::player::config::{ConfigCounts, ConfigTab};
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
@@ -90,6 +92,19 @@ impl Mpv {
         }
     }
 
+    /// What can be looked for of this page.
+    pub fn page(&self) -> Page {
+        let row = |id: &str, name: &str, help: &str| Row { id: id.to_owned(), label: tr(name).into(), help: help.to_owned(), kind: Kind::Switch(false) };
+        let mut rows: Vec<Row> = WAYS.iter().map(|(id, _, _, name, file)| row(id, name, file)).collect();
+        rows.push(row("settings-mpv-extra", "MpvConfExtraOptions", "mpv.conf"));
+        Page { tab: Tab::Mpv, title: tr(Tab::Mpv.title_key()).into(), cards: vec![Card { title: tr("MpvConfTitle").into(), note: String::new(), rows }] }
+    }
+
+    /// The way of this name; the last options are no way.
+    pub fn found(&self, id: &str, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        WAYS.iter().find(|way| way.0 == id).map(|way| self.way(*way, p, cx).into_any_element())
+    }
+
     fn way(&self, (id, tab, icon, name, file): (&'static str, ConfigTab, Lucide, &'static str, &'static str), p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let count = self.counts.as_ref().map(|c| match tab {
             ConfigTab::Options => &c.options,
@@ -98,11 +113,17 @@ impl Mpv {
             ConfigTab::Profiles => &c.profiles,
         });
         let detail = count.map_or_else(|| file.to_owned(), |count| format!("{file} · {count}"));
+        way(id, icon, tr(name), detail, p).on_click(cx.listener(move |this, _, _, _| this.config.open(tab)))
+    }
+}
+
+/// A row that leads somewhere else.
+pub fn way(id: &'static str, icon: Lucide, name: SharedString, detail: String, p: Palette) -> ObservedElement<Stateful<Div>> {
         h_flex()
             .id(id)
             .test_support()
             .role(Role::Button)
-            .aria_label(tr(name))
+            .aria_label(name.clone())
             .tab_index(0)
             .h(px(60.))
             .px_3()
@@ -112,10 +133,8 @@ impl Mpv {
             .hover(move |d| d.bg(p.hover()))
             .focus_visible(move |d| d.bg(p.hover()))
             .child(Icon::new(icon).size(px(22.)).flex_none().text_color(p.on_surface_variant))
-            .child(v_flex().flex_1().min_w_0().child(tr(name)).child(div().truncate().text_xs().text_color(p.on_surface_variant).child(detail)))
+            .child(v_flex().flex_1().min_w_0().child(name).child(div().truncate().text_xs().text_color(p.on_surface_variant).child(detail)))
             .child(Icon::new(Lucide::ChevronRight).size(px(18.)).flex_none().text_color(p.on_surface_variant))
-            .on_click(cx.listener(move |this, _, _, _| this.config.open(tab)))
-    }
 }
 
 impl Render for Mpv {

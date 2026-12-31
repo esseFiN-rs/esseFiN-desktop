@@ -198,7 +198,7 @@ impl PlayerPage {
     // ------------------------------------------------------------------ notes
 
     /// Something to be read for a moment.
-    pub(super) fn note(&mut self, note: Notification, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn note(&mut self, note: Notification, window: &mut Window, cx: &mut Context<Self>) {
         self.place_notes(window, cx);
         let note = if self.open() { note.placement(Anchor::BottomLeft) } else { note };
         window.push_notification(note, cx);

@@ -699,7 +699,7 @@ mod tests {
         let fake = trial::server();
         let session = trial::session(&fake);
         // (It can have answered everything before anybody looks.)
-        fake.rule(Rule { path: "/".into(), delay: std::time::Duration::from_millis(100), ..Default::default() });
+        fake.rule(Rule { path: "/".into(), delay: std::time::Duration::from_millis(700), ..Default::default() });
         let mut t = trial::page(cx, |window, cx| HomePage::new(session, window, cx));
         let home = t.page.clone();
         assert!(home.read_with(t.cx, |home, _| home.rows_to_come()));
