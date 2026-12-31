@@ -35,7 +35,7 @@ pub mod tests {
         for file in files {
             let code = std::fs::read_to_string(file).unwrap();
             // (These are names, and no texts.)
-            asked.extend(code.split('"').skip(1).step_by(2).filter(|s| looks_like_a_key(s) && !["OpenGL", "UserRound"].contains(s)).map(str::to_owned));
+            asked.extend(code.split('"').skip(1).step_by(2).filter(|s| looks_like_a_key(s) && !["OpenGL", "UserRound", "GitHub", "SudachiDict"].contains(s)).map(str::to_owned));
             asked.extend(code.split("tr(\"").skip(1).filter_map(|s| s.split_once('"')).map(|(key, _)| key.to_owned()));
         }
         assert!(asked.len() > 20, "only {asked:?}");

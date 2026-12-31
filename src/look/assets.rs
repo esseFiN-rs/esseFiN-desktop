@@ -42,12 +42,15 @@ gpui_kit::assets::icon_assets!(
         Folder,
         FolderOpen,
         FunnelX,
+        Github,
+        Globe,
         GripVertical,
         Heart,
         House,
         Images,
         Info,
         Keyboard,
+        KeyboardMusic,
         Layers,
         LayoutGrid,
         LibraryBig,
@@ -60,8 +63,11 @@ gpui_kit::assets::icon_assets!(
         ListX,
         LogOut,
         MicVocal,
+        MonitorPlay,
         Mouse,
         Music,
+        Package,
+        Palette,
         Pencil,
         Play,
         Plus,
@@ -71,10 +77,12 @@ gpui_kit::assets::icon_assets!(
         RotateCcw,
         RotateCcwClock,
         Save,
+        Scale,
         Search,
         Server,
         ServerOff,
         Settings,
+        Shapes,
         Shuffle,
         SlidersHorizontal,
         Sparkles,
@@ -92,11 +100,23 @@ gpui_kit::assets::icon_assets!(
     ]
 );
 
+/// The marks of those the About page thanks. Whose each is, `licenses.txt` says.
+macro_rules! credits {
+    ($($name:literal)*) => {
+        [$((concat!("credits/", $name, ".png"), include_bytes!(concat!("../../assets/credits/", $name, ".png")).as_slice())),*]
+    };
+}
+
+const CREDITS: [(&str, &[u8]); 11] = credits!("github" "google-fonts" "gpui" "gpui-kit" "jellyfin" "lindera" "lucide" "mpv" "rust" "sudachidict" "symphh");
+
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some(bytes) = super::mark::load(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        if let Some((_, bytes)) = CREDITS.iter().find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         if let Some(bytes) = AppIcons.load(path)? {

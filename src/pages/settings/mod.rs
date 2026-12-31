@@ -1,5 +1,6 @@
 //! Settings: a page for each kind, and a field that looks through all of them.
 
+mod about;
 mod look;
 mod mpv;
 mod rows;
@@ -192,7 +193,8 @@ impl SettingsPage {
                 page
             };
             let own = self.mpv.as_ref().map(|mpv| mpv.read(cx).page());
-            self.shown = Rc::new(std::iter::once(looks).chain(theirs.iter().map(with)).chain(own).collect());
+            let last = Page { tab: Tab::About, title: tr(Tab::About.title_key()).into(), cards: Vec::new() };
+            self.shown = Rc::new(std::iter::once(looks).chain(theirs.iter().map(with)).chain(own).chain([last]).collect());
             self.theirs = theirs;
         }
         self.shown.clone()
@@ -310,6 +312,9 @@ impl Render for SettingsPage {
         let page = page.child(self.strip(cx));
         if self.tab == Tab::Mpv {
             return page.children(self.mpv.clone());
+        }
+        if self.tab == Tab::About {
+            return page.child(about::about(p, window));
         }
         let tab = self.tab;
         let cards: Vec<Div> = pages.iter().filter(|page| page.tab == tab).flat_map(|page| &page.cards).map(|card| self.card_of(card, narrow, p, window, cx)).collect();
