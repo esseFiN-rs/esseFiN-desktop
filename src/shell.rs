@@ -186,7 +186,7 @@ pub struct Shell {
     /// there.
     pages: Vec<Kept>,
     home_colour: Option<u32>,
-    /// What the colours were made from last; none: the usual purple.
+    /// The colour that the page in front wants; none: the one that was chosen in the settings.
     source: Option<u32>,
     search: Entity<InputState>,
     settings_page: Entity<SettingsPage>,
@@ -241,7 +241,15 @@ impl Shell {
             // The desktop turned light or dark. It also says so only after the window is there, so
             // this is what makes the first page dark.
             cx.observe_window_appearance(window, |this, window, cx| material::apply_mode(this.settings.theme(), Some(window), cx)),
-            cx.subscribe_in(&settings_page, window, |this, _, _: &Recolour, window, cx| this.colour(this.source, window, cx)),
+            cx.subscribe_in(&settings_page, window, |this, _, said: &Recolour, window, cx| {
+                // (That of the picture comes back with its page.)
+                let source = this.source.filter(|_| !said.chosen);
+                this.colour(source, window, cx);
+                // (It may be in its small window meanwhile.)
+                if let Some(player) = &this.player {
+                    player.update(cx, |player, cx| player.dress(cx));
+                }
+            }),
             cx.subscribe_in(&settings_page, window, |this, _, _: &Restart, window, cx| this.update_now(window, cx)),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.typed(window, cx),
@@ -818,10 +826,10 @@ impl Shell {
         }
     }
 
-    /// The colours everything is in; none: the usual ones.
+    /// The colours everything is in, by the page in front; none: those that were chosen.
     fn colour(&mut self, source: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         self.source = source;
-        let source = source.unwrap_or(material::PALETTES[0].1);
+        let source = source.filter(|_| self.settings.picture_colours()).unwrap_or(self.settings.palette().1);
         material::set_source(source, self.settings.color_style(), self.settings.theme(), Some(window), cx);
     }
 
@@ -1987,6 +1995,38 @@ mod tests {
         assert!(there(&mut t, "account"));
         t.cx.simulate_keystrokes("escape");
         t.until("no question", |cx| cx.update(|window, _| window.try_find("mpv-question").is_none()));
+    }
+
+    /// The page in front has its colour from its picture, and everything else the one that was chosen.
+    #[gpui_kit::test]
+    fn the_colours_are_those_that_were_chosen(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("the colour of the page", |cx| shell.read_with(cx, |shell, _| shell.home_colour.is_some() && shell.source == shell.home_colour));
+        let source = |t: &mut trial::Trial<super::Shell>| t.cx.update(|_, cx| crate::look::material::source(cx));
+        let page = shell.read_with(t.cx, |shell, _| shell.home_colour).unwrap();
+        assert_eq!(source(&mut t), page, "as ever");
+        let app = shell.read_with(t.cx, |shell, _| shell.settings.clone());
+        app.set_color_style(essefin_engine::settings::ColorStyle::Tonal);
+        let press = |t: &mut trial::Trial<super::Shell>, id: gpui_kit::ElementId| {
+            t.cx.update(|window, cx| window.click(id, cx));
+            t.cx.run_until_parked();
+        };
+        press(&mut t, "settings".into());
+        assert_eq!(source(&mut t), page, "a page without a colour leaves the one that is there");
+        press(&mut t, ("palette", 3usize).into());
+        assert_eq!(source(&mut t), 0x386A20, "green at once");
+        t.cx.simulate_keystrokes("alt-left");
+        t.cx.run_until_parked();
+        assert_eq!(source(&mut t), page, "and the page has its own");
+        press(&mut t, "settings".into());
+        press(&mut t, "pictureColours".into());
+        assert_eq!(source(&mut t), 0x386A20);
+        t.cx.simulate_keystrokes("alt-left");
+        t.cx.run_until_parked();
+        assert_eq!(source(&mut t), 0x386A20);
     }
 
     /// Who it is, and where: one is a face and a large name, the other says that it is a server.

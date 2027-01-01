@@ -36,7 +36,10 @@ const NARROW: Pixels = px(900.);
 const WIDEST: Pixels = px(960.);
 
 /// The colours were changed, and everything has to be drawn in them.
-pub struct Recolour;
+pub struct Recolour {
+    /// Another one was chosen, which is to be seen at once.
+    pub chosen: bool,
+}
 
 pub struct SettingsPage {
     app: AppSettings,
@@ -158,10 +161,10 @@ impl SettingsPage {
     }
 
     fn set(&mut self, id: &str, value: &Value, cx: &mut Context<Self>) {
-        let looks = preferences::appearance(&self.app, &TEXTS);
+        let looks = preferences::whole_appearance(&self.app, &TEXTS);
         if looks.cards.iter().flat_map(|c| &c.rows).any(|r| r.id == id) {
             preferences::set_appearance(&self.app, &TEXTS, id, value);
-            cx.emit(Recolour);
+            cx.emit(Recolour { chosen: id == rows::PALETTE });
         } else if id == version::VERSION && value == version::RESTART {
             cx.emit(Restart);
         } else if id == version::VERSION && value == version::PAGE {
@@ -180,7 +183,7 @@ impl SettingsPage {
 
     /// Everything as it is now, also what was changed a moment ago.
     fn now(&mut self, cx: &App) -> Rc<Vec<Page>> {
-        let mut looks = preferences::appearance(&self.app, &TEXTS);
+        let mut looks = preferences::whole_appearance(&self.app, &TEXTS);
         looks.cards.push(preferences::window(&self.desktop, &TEXTS));
         looks.cards.push(version::card(&self.updates, &self.desktop, &TEXTS));
         let theirs = self.preferences.as_ref().map(Preferences::pages).unwrap_or_default();

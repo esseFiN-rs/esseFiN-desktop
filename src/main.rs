@@ -123,7 +123,7 @@ fn main() -> anyhow::Result<()> {
             .expect("bundled fonts load");
         shell::bind_keys(cx);
         Gallery::open(&pictures, cx);
-        material::set_source(material::PALETTES[0].1, settings.color_style(), settings.theme(), None, cx);
+        material::set_source(settings.palette().1, settings.color_style(), settings.theme(), None, cx);
         shell::finish_at_the_end(sign_in.clone(), cx);
         shell::end_when(runtime::asked_to_end(), |cx| cx.quit(), cx);
 

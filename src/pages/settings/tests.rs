@@ -1,5 +1,6 @@
 use essefin_engine::dictionaries::Dictionary;
 use essefin_engine::jellyfin::session::Session;
+use essefin_engine::settings::ColorStyle;
 use essefin_engine::settings::app::{AppSettings, PlayerControls};
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::updates::State;
@@ -557,4 +558,23 @@ fn the_credits_are_there_for_the_keyboard(cx: &mut TestAppContext) {
         let bounds = place(&mut t, credit);
         assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(high), "{credit} is out of sight: {bounds:?}");
     }
+}
+
+/// The colour of the whole program, seen at once. Without colours there is nothing to choose.
+#[gpui_kit::test]
+fn the_colour_is_chosen_by_seeing_it(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.tab(Tab::Appearance);
+    let dot = |p: &mut Pages, n: usize| p.t.cx.update(|window, _| (window.find(("palette", n)).label().map(str::to_owned), window.find(("palette", n)).checked()));
+    assert_eq!(dot(&mut p, 0), (Some("Purple".into()), Some(true)));
+    assert_eq!(p.app.color_style(), ColorStyle::Mono);
+    p.pill("palette", 2);
+    p.click("pictureColours");
+    assert_eq!((p.app.palette().0, p.app.picture_colours()), ("Purple", true), "they do nothing now");
+    p.app.set_color_style(ColorStyle::Tonal);
+    p.search("color");
+    p.pill("palette", 2);
+    p.click("pictureColours");
+    assert_eq!((p.app.palette().0, p.app.picture_colours()), ("Teal", false));
+    assert_eq!((dot(&mut p, 0).1, dot(&mut p, 2).1), (Some(false), Some(true)));
 }

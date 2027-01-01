@@ -450,10 +450,13 @@ impl PlayerPage {
     }
 
     /// The look that was chosen, and in Material the colours of the video.
-    fn dress(&mut self, cx: &mut Context<Self>) {
+    pub fn dress(&mut self, cx: &mut Context<Self>) {
         let style = match self.app.player_controls() {
             PlayerControls::Minimal => Style::minimal(),
-            PlayerControls::Material => Style::material(&on_video(self.colour.unwrap_or_else(|| material::source(cx)), self.app.color_style())),
+            PlayerControls::Material => {
+                let colour = self.colour.filter(|_| self.app.picture_colours()).unwrap_or_else(|| material::source(cx));
+                Style::material(&on_video(colour, self.app.color_style()))
+            }
         };
         self.style = style;
         self.controls.update(cx, |c, cx| c.dress(style, cx));

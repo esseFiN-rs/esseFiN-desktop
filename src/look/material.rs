@@ -1,5 +1,5 @@
 //! Material 3 colour. The scheme is generated from a source colour: a
-//! picture's, or the baseline purple. Light/dark follows the Theme setting.
+//! picture's, or the one that somebody chose. Light/dark follows the Theme setting.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -10,19 +10,6 @@ pub use material_colors::color::Rgb;
 use material_colors::theme::ThemeBuilder;
 
 use essefin_engine::settings::{ColorStyle, ThemeChoice};
-
-/// Source colours offered as palettes: the Material baseline purple first,
-/// then the seeds Material apps commonly ship.
-pub const PALETTES: [(&str, u32); 8] = [
-    ("Purple", 0x6750A4),
-    ("Blue", 0x0B57D0),
-    ("Teal", 0x006A6A),
-    ("Green", 0x386A20),
-    ("Yellow", 0x7C5800),
-    ("Orange", 0x9C4323),
-    ("Red", 0xB3261E),
-    ("Pink", 0x984061),
-];
 
 pub const DISPLAY_FONT: &str = "Gabarito";
 pub const TEXT_FONT: &str = "Rubik";
@@ -466,6 +453,20 @@ fn schemes(source: u32, style: ColorStyle) -> Schemes {
     (light, dark)
 }
 
+/// The same, and with a dark theme that is black where that was chosen.
+fn schemes_for(source: u32, style: ColorStyle, black: bool) -> Schemes {
+    let (light, mut dark) = schemes(source, style);
+    if black {
+        // True black behind everything; raised surfaces stay barely lifted.
+        dark.surface = Rgb::new(0, 0, 0);
+        dark.surface_container = Rgb::new(0, 0, 0);
+        dark.surface_container_low = Rgb::new(12, 12, 12);
+        dark.surface_container_high = Rgb::new(22, 22, 22);
+        dark.surface_container_highest = Rgb::new(30, 30, 30);
+    }
+    (light, dark)
+}
+
 /// What lies over a video is drawn in these: the dark colours of `source` (0xRRGGBB), whatever the
 /// theme of the app is.
 pub fn on_video(source: u32, style: ColorStyle) -> Palette {
@@ -489,15 +490,7 @@ pub fn set_source(source: u32, style: ColorStyle, choice: ThemeChoice, window: O
     let unchanged =
         cx.try_global::<State>().is_some_and(|s| s.source == source && s.style == style && s.black == black);
     if !unchanged {
-        let (light, mut dark) = schemes(source, style);
-        if black {
-            // True black behind everything; raised surfaces stay barely lifted.
-            dark.surface = Rgb::new(0, 0, 0);
-            dark.surface_container = Rgb::new(0, 0, 0);
-            dark.surface_container_low = Rgb::new(12, 12, 12);
-            dark.surface_container_high = Rgb::new(22, 22, 22);
-            dark.surface_container_highest = Rgb::new(30, 30, 30);
-        }
+        let (light, dark) = schemes_for(source, style, black);
         match cx.try_global::<State>().map(|s| s.shown) {
             // Something is already on screen: fade from it to the new colours.
             Some(shown) => {
@@ -596,6 +589,48 @@ pub fn art(hue: f32, size: Pixels, radius: Pixels) -> Div {
             linear_color_stop(hsla(hue, 0.45, 0.52, 1.), 0.),
             linear_color_stop(hsla((hue + 0.08) % 1., 0.50, 0.30, 1.), 1.),
         ))
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use essefin_engine::settings::ColorStyle;
+    use essefin_engine::settings::app::PALETTES;
+    use gpui_kit::{Hsla, Rgba};
+
+    use super::{Palette, schemes_for};
+
+    /// As WCAG counts it.
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let light = |c: Hsla| {
+            let c = Rgba::from(c);
+            let [r, g, b] = [c.r, c.g, c.b].map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn text_can_be_read_in_every_colour() {
+        let styles = [ColorStyle::Mono, ColorStyle::Tonal, ColorStyle::Faithful, ColorStyle::Vibrant, ColorStyle::Expressive];
+        for (name, source) in PALETTES {
+            for style in styles {
+                let themes = [(false, false), (true, false), (true, true)].map(|(night, black)| {
+                    let (light, dark) = schemes_for(source, style, black);
+                    (if black { "black" } else if night { "dark" } else { "light" }, Palette::from(if night { &dark } else { &light }))
+                });
+                for (theme, p) in themes {
+                    let grounds = [p.surface, p.surface_container_low, p.surface_container, p.surface_container_high];
+                    let on_grounds = grounds.into_iter().flat_map(|ground| [(p.on_surface, ground), (p.on_surface_variant, ground)]);
+                    let words = [(p.on_primary, p.primary), (p.on_secondary_container, p.secondary_container), (p.primary, p.surface), (p.primary, p.surface_container_low)];
+                    for (n, (text, ground)) in on_grounds.chain(words).enumerate() {
+                        let found = contrast(text, ground);
+                        assert!(found >= 4.5, "{name}, {style:?}, {theme}, {n}: {found}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -230,7 +230,7 @@ fn set_up(settings: &AppSettings, cx: &mut TestAppContext) -> Folder {
         gpui_kit::init(cx);
         shell::bind_keys(cx);
         Gallery::open(&pictures.0, cx);
-        material::set_source(material::PALETTES[0].1, settings.color_style(), settings.theme(), None, cx);
+        material::set_source(settings.palette().1, settings.color_style(), settings.theme(), None, cx);
     });
     pictures
 }

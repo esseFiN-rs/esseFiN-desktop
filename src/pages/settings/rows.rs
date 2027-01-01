@@ -4,8 +4,11 @@
 use std::collections::HashMap;
 
 use essefin_engine::preferences::{Ask, Choice, Kind, Row};
+use essefin_engine::settings::ColorStyle;
+use essefin_engine::settings::app::PALETTES;
 use essefin_engine::video::subtitle_look::Look;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -14,7 +17,8 @@ use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, IndexPath, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Disableable as _, Icon, IndexPath, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
@@ -23,6 +27,7 @@ use super::look::{colour, css, subtitles};
 use super::mpv::REST;
 use super::{SettingsPage, WHOLE};
 use crate::look::material::Palette;
+use crate::look::rows::keys_of;
 use crate::look::widgets::{progress, segmented, setting_row};
 use crate::pages::mpv::{field, pill, sign};
 use crate::words::tr;
@@ -89,6 +94,9 @@ pub struct Kept {
     colours: HashMap<String, Coloured>,
 }
 
+/// The colours of the program, which are chosen by seeing them.
+pub const PALETTE: &str = "palette";
+
 /// As it is written beside a slider.
 fn number(n: f64) -> String {
     ((n * 100.).round() / 100.).to_string()
@@ -110,13 +118,20 @@ impl SettingsPage {
         }
         // These have room beside the words in the smallest window.
         let small = matches!(row.kind, Kind::Switch(_));
+        let dim = self.does_nothing(row);
         let control = self.control(row, narrow, p, window, cx);
+        let control = if dim { div().opacity(0.4).child(control).into_any_element() } else { control };
         let help = v_flex().gap_1p5().max_w(px(640.)).children(row.help.split("\n\n").filter(|t| !t.trim().is_empty()).map(|t| div().child(t.trim().to_owned())));
-        let label = v_flex().children(place.map(|place| div().text_xs().text_color(p.primary).child(place.to_owned()))).child(row.label.clone());
+        let label = v_flex().children(place.map(|place| div().text_xs().text_color(p.primary).child(place.to_owned()))).child(div().when(dim, |d| d.opacity(0.5)).child(row.label.clone()));
         if narrow && !small {
             return v_flex().gap_3().child(setting_row(label, help, div(), p)).child(control).into_any_element();
         }
         setting_row(label, help, div().flex_none().child(control), p).into_any_element()
+    }
+
+    /// Without colours there is none to choose. (What the colour is for says so.)
+    fn does_nothing(&self, row: &Row) -> bool {
+        matches!(row.id.as_str(), PALETTE | "pictureColours") && self.app.color_style() == ColorStyle::Mono
     }
 
     fn control(&mut self, row: &Row, narrow: bool, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -125,9 +140,11 @@ impl SettingsPage {
         match &row.kind {
             Kind::Switch(on) => Switch::new(SharedString::from(id.clone()))
                 .checked(*on)
+                .disabled(self.does_nothing(row))
                 .accessibility_label(row.label.clone())
                 .on_click(cx.listener(move |this, on: &bool, _, cx| this.set(&id, &Value::Bool(*on), cx)))
                 .into_any_element(),
+            Kind::Choice { options, now } if row.id == PALETTE => self.dots(row, options, *now, p, window, cx).into_any_element(),
             Kind::Choice { options, now } if options.len() > MANY => {
                 let list = self.list(&id, options, *now, window, cx);
                 let select = Select::new(&list).h(HIGH).rounded(px(12.)).search_placeholder(tr("Search")).placeholder(tr("Custom")).accessibility_label(row.label.clone());
@@ -231,6 +248,47 @@ impl SettingsPage {
             }
         });
         h_flex().child(segmented(row.id.clone(), &names, now, picked).max_w_full())
+    }
+
+    /// Each colour as itself, with its name for who rests on it or listens.
+    fn dots(&self, row: &Row, options: &[Choice], now: Option<usize>, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let off = self.does_nothing(row);
+        let dot = |(n, option): (usize, &Choice)| {
+            let id = ElementId::from((SharedString::from(row.id.clone()), n));
+            let (keys, _) = keys_of(&id, window, cx);
+            let (row, value, name) = (row.id.clone(), option.value.clone(), SharedString::from(option.label.clone()));
+            let colour = PALETTES.iter().find(|(name, _)| option.value == *name).map_or(0, |(_, colour)| *colour);
+            let (chosen, says) = (now == Some(n), name.clone());
+            div()
+                .id(id)
+                .role(Role::RadioButton)
+                .aria_label(name)
+                .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
+                .p(px(2.))
+                .rounded_full()
+                .border_2()
+                .border_color(transparent_black())
+                .tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx))
+                .child(
+                    div()
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(p.outline)
+                        .bg(rgb(colour))
+                        .when(chosen, |d| d.child(Icon::new(Lucide::Check).with_size(px(18.)).text_color(white()))),
+                )
+                .test_support()
+                .when(!off, |d| {
+                    d.cursor_pointer().focus_visible(|s| s.border_color(p.primary)).on_click(cx.listener(move |this, _, _, cx| this.set(&row, &value, cx))).track_focus(&keys)
+                })
+                .a11y_disabled(off)
+        };
+        let dots: Vec<_> = options.iter().enumerate().map(dot).collect();
+        h_flex().id(SharedString::from(row.id.clone())).role(Role::RadioGroup).aria_label(row.label.clone()).flex_wrap().gap_1().children(dots).test_support()
     }
 
     fn menu(&self, row: &Row, options: &[Choice], now: Option<usize>, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {

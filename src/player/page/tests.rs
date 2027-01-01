@@ -658,12 +658,21 @@ fn the_look_is_changed_in_the_gears_menu(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_panel_takes_the_colours_of_the_video(cx: &mut TestAppContext) {
     let mut w = watch(cx);
-    w.t.page.read_with(w.t.cx, |page, _| page.app.set_color_style(ColorStyle::Faithful));
+    w.t.page.update(w.t.cx, |page, cx| {
+        page.app.set_color_style(ColorStyle::Faithful);
+        page.dress(cx);
+    });
     let plain = w.controls().read_with(w.t.cx, |c, _| c.style);
     let film = BaseItemDto { backdrop_image_tags: Some(vec!["behind".into()]), ..trial::film(&w.fake, 1, 60) };
     w.play(film);
     let controls = w.controls();
     w.t.until("the colours", |cx| controls.read_with(cx, |c, _| c.style.material && c.style.accent != plain.accent));
+    // Or those of the program, if somebody wants no colours from pictures.
+    w.t.page.update(w.t.cx, |page, cx| {
+        page.app.set_picture_colours(false);
+        page.dress(cx);
+    });
+    assert!(controls.read_with(w.t.cx, |c, _| c.style.accent == plain.accent));
 }
 
 // ------------------------------------------------------------- pictures over the seek bar
