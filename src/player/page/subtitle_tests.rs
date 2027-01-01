@@ -84,6 +84,30 @@ fn the_rows_for_the_timing_do_what_they_say(cx: &mut TestAppContext) {
     assert!(w.there("shift") && !w.there("tracks-panel"));
 }
 
+/// The list stays open: one presses several times, and sees what comes of it.
+#[gpui_kit::test]
+fn size_and_height_are_chosen_in_the_panel(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.with_a_file("size.srt");
+    w.t.cx.update(|window, cx| window.click("tracks", cx));
+    w.t.cx.run_until_parked();
+    w.t.cx.update(|window, cx| window.click("panel:size", cx));
+    w.after(50);
+    assert!(w.there("panel:size/larger"));
+    assert!(!w.t.page.read_with(w.t.cx, |p, _| p.told.timing), "that is for the other list");
+    w.t.cx.simulate_keystrokes("down down enter enter down enter");
+    w.until("larger and higher", |s| s.subtitle_size.value == "120%, 2% higher");
+    assert!(w.there("panel:size/larger"));
+    w.t.cx.simulate_keystrokes("end enter");
+    w.until("as it was", |s| s.subtitle_size.value == "Normal");
+    // What does nothing now does nothing.
+    let lower = w.state().subtitle_size.rows.iter().find(|r| r.id == "lower").map(|r| r.disabled);
+    assert_eq!(lower, Some(true));
+    w.ask(Ask::Choose("panel:size/lower".into()));
+    w.after(50);
+    assert_eq!(w.state().subtitle_size.value, "Normal");
+}
+
 /// The player moved them by itself, and that can be taken back, for a while.
 #[gpui_kit::test]
 fn what_was_moved_can_be_undone(cx: &mut TestAppContext) {

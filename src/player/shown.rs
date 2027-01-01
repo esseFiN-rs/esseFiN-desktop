@@ -201,12 +201,18 @@ fn tracks(state: &PlayerState) -> Tracks {
             ..Default::default()
         });
         let note = [&t.note, &t.percent].into_iter().filter(|text| !text.is_empty()).cloned().collect::<Vec<_>>().join(" ");
-        let under = Level { rows: rows.collect(), value: t.value.clone().into(), note: note.into(), low: true };
+        let under = Level { rows: rows.collect(), value: t.value.clone().into(), note: note.into(), low: true, ..Default::default() };
         Line { under: Some(under), ..row("timing", "SubTiming", "timer", &t.value) }
+    });
+    let size = (!state.subtitle_size.rows.is_empty()).then(|| {
+        let s = &state.subtitle_size;
+        let rows = s.rows.iter().map(|r| Line { id: id(&format!("size/{}", r.id)), name: r.name.clone().into(), icon: r.icon, dim: r.disabled, ..Default::default() });
+        let under = Level { rows: rows.collect(), value: s.value.clone().into(), note: s.note.clone().into(), low: true, aside: true };
+        Line { under: Some(under), ..row("size", "SubSize", "format_size", &s.value) }
     });
     let find = row("find", "SubFindRow", "search", "U");
     let add = row("add", "SubAddFile", "folder_open", "");
-    Tracks { audio: lines("audio", &t.audio), subtitles: lines("subtitle", &t.subtitles), more: second.into_iter().chain(furigana).chain(timing).chain([find, add]).collect() }
+    Tracks { audio: lines("audio", &t.audio), subtitles: lines("subtitle", &t.subtitles), more: second.into_iter().chain(furigana).chain(size).chain(timing).chain([find, add]).collect() }
 }
 
 pub fn loudness(level: engine::Level) -> Loudness {
@@ -221,7 +227,7 @@ mod tests {
 
     use essefin_engine::japanese::shown::Readings;
     use essefin_engine::video::player::{
-        self as engine, Asks, Chapter, Playing, PlayerState, Position, Queue, SkipOffer, SubtitleDelay, Timing, Track, Tracks, Volume,
+        self as engine, Asks, Chapter, Playing, PlayerState, Position, Queue, SkipOffer, SubtitleDelay, SubtitleSize, Timing, Track, Tracks, Volume,
     };
 
     use super::super::fit::Has;
@@ -352,6 +358,21 @@ mod tests {
         assert!(moved(false).is_none());
         let shift = moved(true).unwrap();
         assert_eq!((shift.secs, shift.text.as_ref(), shift.limit), (0.5, "+0.5 s", 30.));
+    }
+
+    /// Where a subtitle is on. The panel gets low, so that it is seen.
+    #[test]
+    fn the_size_of_subtitles_has_a_row() {
+        let more = |size| osd(&PlayerState { subtitle_size: Arc::new(size), ..plays() }, &at(), &here()).tracks.more;
+        assert!(more(SubtitleSize::default()).iter().all(|l| l.id != "panel:size"));
+        let row = |id: &str, disabled| engine::Row { id: id.into(), name: id.to_uppercase(), icon: "add", disabled, ..Default::default() };
+        let size = SubtitleSize { value: "120%".into(), rows: vec![row("larger", false), row("lower", true)], note: "Pictures".into() };
+        let line = more(size).into_iter().find(|l| l.id == "panel:size").unwrap();
+        assert_eq!((line.name.as_ref(), line.detail.as_ref()), ("Size and height", "120%"));
+        let under = line.under.unwrap();
+        assert_eq!((under.value.as_ref(), under.note.as_ref(), under.low && under.aside), ("120%", "Pictures", true));
+        let rows: Vec<_> = under.rows.iter().map(|l| (l.id.as_ref(), l.name.as_ref(), l.icon, l.dim)).collect();
+        assert_eq!(rows, [("panel:size/larger", "LARGER", "add", false), ("panel:size/lower", "LOWER", "add", true)]);
     }
 
     #[test]

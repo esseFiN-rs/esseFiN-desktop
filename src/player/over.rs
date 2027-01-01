@@ -153,6 +153,7 @@ impl Controls {
         let first = if self.has_tracks() && self.free.left + width + fit.gutter <= fit.width { self.free.left.max(fit.gutter) } else { fit.gutter };
         // What the playback info opens ends where that does.
         let side = if self.over_all.as_ref()?.from == "info" { fit.edge() } else { fit.gutter };
+        let right = if self.tracks_aside() { fit.width } else { right };
         let left = (right - width).min(fit.width - width - side).max(first.min(first - fit.gutter + side));
         let (foot, height) = room(fit);
         // (The button of the group is at the top there, and its menu hangs from it.)

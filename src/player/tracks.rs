@@ -48,6 +48,8 @@ pub struct Level {
     pub note: SharedString,
     /// The panel gets as low as it can: the subtitles it moves are to be seen above it.
     pub low: bool,
+    /// It stands alone at the side: how the subtitles look in the middle is to be seen beside it.
+    pub aside: bool,
 }
 
 /// A row, and with the gap to the next one.
@@ -60,6 +62,8 @@ const LINE: f32 = 9.;
 /// Around the lists: left and right together, above and under them together.
 const SIDES: f32 = 24.;
 const ENDS: f32 = 20.;
+/// How wide a list is that stands alone at the side.
+const ASIDE: f32 = 250.;
 /// A detail is cut from here on.
 const DETAIL: f32 = 120.;
 const NAME: f32 = 15.;
@@ -122,12 +126,15 @@ impl Shape {
     fn new(t: &Tracks, level: &Option<SharedString>, fit: &Fit, window: &Window) -> Self {
         let opened = t.opened(level).map(|(_, level)| level);
         let low = opened.is_some_and(|level| level.low);
-        let (sound, stacked) = (!t.audio.is_empty(), !t.audio.is_empty() && fit.narrow);
+        let aside = opened.filter(|level| level.aside);
+        let sound = !t.audio.is_empty() && aside.is_none();
+        let stacked = sound && fit.narrow;
         // Every list counts, so that the panel keeps its width when another opens.
         let widest = |rows: &mut dyn Iterator<Item = &Line>| rows.map(|row| row.width(window) + 4.).fold(0., f32::max).clamp(220., 560.);
         let under = || t.more.iter().filter_map(|row| row.under.as_ref());
         let audio = if sound { widest(&mut t.audio.iter()) } else { 0. };
-        let subtitles = widest(&mut t.subtitles.iter().chain(&t.more).chain(under().flat_map(|level| &level.rows)));
+        let all = || widest(&mut t.subtitles.iter().chain(&t.more).chain(under().flat_map(|level| &level.rows)));
+        let subtitles = aside.map_or_else(all, |level| widest(&mut level.rows.iter()).max(ASIDE));
         let between = if sound && !stacked { LINE } else { 0. };
         let wanted = SIDES + between + if stacked { audio.max(subtitles) } else { audio + subtitles };
         let width = wanted.min(fit.width - 2. * fit.gutter);
@@ -298,8 +305,13 @@ impl Controls {
     /// The rows for the times of the subtitles are open.
     pub fn has_timing(&self) -> bool {
         let Some(What::Tracks(panel)) = self.over_all.as_ref().map(|over| &over.what) else { return false };
-        // (The only list that is as low as it can be.)
-        self.osd.tracks.opened(&panel.level).is_some_and(|(_, level)| level.low)
+        self.osd.tracks.opened(&panel.level).is_some_and(|(row, _)| row.id.ends_with("timing"))
+    }
+
+    /// A list is open that stands at the side.
+    pub(super) fn tracks_aside(&self) -> bool {
+        let Some(What::Tracks(panel)) = self.over_all.as_ref().map(|over| &over.what) else { return false };
+        self.osd.tracks.opened(&panel.level).is_some_and(|(_, level)| level.aside)
     }
 
     /// Opens the tracks, their right edge at `right`.
@@ -540,6 +552,7 @@ mod tests {
             value: "+0.5 s".into(),
             note: "Checking the timing… 12 %".into(),
             low: true,
+            ..Default::default()
         };
         Tracks {
             audio: vec![Line { chosen: true, ..line("audio/1", "Japanese", "") }, line("audio/2", "English", "Commentary")],
@@ -706,6 +719,40 @@ mod tests {
         assert_eq!(s.there(&t).len(), 6);
         s.keys("down up enter");
         assert_eq!(s.asked().len(), 1);
+    }
+
+    /// What one presses there stays in its place, whatever is said beside its name.
+    #[gpui_kit::test]
+    fn the_size_is_chosen_beside_the_subtitles(cx: &mut TestAppContext) {
+        let with_size = |value: &str| {
+            let rows = vec![line("larger", "Larger", ""), line("higher", "Higher", "")];
+            let size = Level { rows, value: value.to_owned().into(), low: true, aside: true, ..Default::default() };
+            let mut t = tracks();
+            t.more.insert(1, Line { under: Some(size), ..line("size", "Size and height", value) });
+            t
+        };
+        let mut s = open(cx, with(with_size("Normal")), 1280., 720.);
+        s.tracks();
+        let whole = s.place("tracks-panel").unwrap();
+        s.press("size");
+        let side = s.place("tracks-panel").unwrap();
+        assert!(s.place("audio-head").is_none() && side.left() > px(900.) && side.right() > whole.right() && side.right() <= px(1280. - 16.), "{side:?}, {whole:?}");
+        let page = s.t.page.clone();
+        s.t.cx.update(|_, cx| page.update(cx, |c, cx| c.show(with(with_size("130%, 10% higher")), cx)));
+        s.t.cx.run_until_parked();
+        assert_eq!(s.place("tracks-panel").unwrap(), side);
+        s.keys("escape");
+        assert_eq!(s.place("tracks-panel").unwrap().right(), whole.right());
+        assert!(s.place("audio-head").is_some());
+        // It fits into the smallest windows too.
+        for (w, h) in [(600., 480.), (213., 120.)] {
+            s.t.cx.simulate_resize(size(px(w), px(h)));
+            s.t.cx.run_until_parked();
+            s.keys("enter");
+            let side = s.place("tracks-panel").unwrap();
+            assert!(side.left() >= px(0.) && side.right() <= px(w) && side.top() >= px(0.) && side.bottom() <= px(h), "{w} × {h}: {side:?}");
+            s.keys("escape");
+        }
     }
 
     #[gpui_kit::test]

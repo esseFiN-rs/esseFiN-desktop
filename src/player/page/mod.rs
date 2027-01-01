@@ -775,6 +775,9 @@ impl PlayerPage {
                     self.controls.update(cx, |c, cx| c.close_menu(window, cx));
                 }
             }
+            // (One that does nothing for this subtitle would change those of other videos.)
+            ("size", row, _) if self.state.subtitle_size.rows.iter().any(|r| r.id == row && !r.disabled) => p.subtitle_size_chosen(row.into()),
+            ("size", ..) => {}
             ("find", ..) => self.wanted(Wants::FindSubtitles, window, cx),
             ("add", ..) => self.pick_subtitles(cx),
             ("group", what, _) => self.group_chosen(what, cx),

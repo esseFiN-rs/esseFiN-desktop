@@ -108,6 +108,7 @@ const GLYPHS: &[(&str, char)] = &[
     ("first_page", '\u{e5dc}'),
     ("folder", '\u{e2c7}'),
     ("folder_open", '\u{e2c8}'),
+    ("format_size", '\u{e245}'),
     ("forward_10", '\u{e056}'),
     ("forward_30", '\u{e057}'),
     ("forward_5", '\u{e058}'),

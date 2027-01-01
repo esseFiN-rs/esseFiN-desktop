@@ -60,10 +60,16 @@ pub fn subtitles(text: SharedString, look: &Look, high: f32, cx: &App) -> Div {
         (0..AROUND).map(turn).map(|(s, c)| copy(x + c * far, y + s * far, colour)).collect::<Vec<_>>()
     };
     let faint = |[r, g, b, a]: [u8; 4]| [r, g, b, a / 6];
+    // (As wide as the longest line, and all of it in one piece.)
+    let back = look.back.map(|(colour, far)| {
+        let far = of(-far);
+        div().id("subtitle-back").test_support().absolute().top(far).bottom(far).left(far).right(far).bg(paint(colour))
+    });
     let words = div()
         .relative()
-        .w_full()
+        .map(|d| if back.is_some() { d.max_w_full().mx_auto() } else { d.w_full() })
         .text_center()
+        .children(back)
         .when(look.shadow != 0. && look.shadow_color[3] > 0, |d| d.children(ring(look.shadow, look.shadow, look.border, look.shadow_color)))
         // (Softer at the edge.)
         .when(look.border > 0. && look.blur >= 0.5, |d| d.children(ring(0., 0., look.border + look.blur * 2., faint(look.border_color))))
@@ -85,9 +91,41 @@ pub fn subtitles(text: SharedString, look: &Look, high: f32, cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::TestAppContext;
+    use essefin_engine::video::subtitle_look::Look;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{IntoElement, ParentElement as _, Styled as _, TestAppContext, div, px};
 
-    use super::{colour, css, face};
+    use super::{colour, css, face, subtitles};
+    use crate::trial;
+
+    struct Shown(Look);
+
+    impl gpui_kit::Render for Shown {
+        fn render(&mut self, _: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            div().relative().w(px(1280.)).h(px(720.)).child(subtitles("Two words".into(), &self.0, 720., cx))
+        }
+    }
+
+    /// Behind the words and a little beyond them, in the middle, as the player has it.
+    #[gpui_kit::test]
+    fn a_background_is_a_box_around_the_words(cx: &mut TestAppContext) {
+        let look = |far: &'static str| Look::of([("sub-border-style", "background-box"), ("sub-back-color", "#BF000000"), ("sub-shadow-offset", far)]);
+        let t = trial::page(cx, |_, _| Shown(look("0")));
+        let mut shown = |look: Look| {
+            t.page.update(t.cx, |page, cx| {
+                page.0 = look;
+                cx.notify();
+            });
+            t.cx.run_until_parked();
+            t.cx.update(|window, _| window.try_find("subtitle-back").map(|back| back.bounds()))
+        };
+        assert_eq!(shown(Look::of([])), None);
+        let (tight, wide) = (shown(look("0")).unwrap(), shown(look("8")).unwrap());
+        assert!((f32::from(wide.center().x) - 640.).abs() < 1. && tight.size.width > px(100.) && tight.size.width < px(600.), "{tight:?}");
+        assert_eq!((wide.size.width - tight.size.width, wide.size.height - tight.size.height), (px(16.), px(16.)));
+        // (22 from the edge, and a line is 55 high.)
+        assert_eq!((tight.size.height, tight.bottom()), (px(55.), px(698.)));
+    }
 
     #[test]
     fn colours_are_written_as_they_were_read() {
