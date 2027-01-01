@@ -2,6 +2,9 @@
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod above;
+mod group;
+#[cfg(test)]
+mod group_tests;
 mod info;
 #[cfg(test)]
 mod info_tests;
@@ -29,7 +32,7 @@ use essefin_engine::jellyfin::start::Start;
 use essefin_engine::settings::app::{AppSettings, PlayerControls};
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::info::{Output, OutputMode};
-use essefin_engine::video::player::{Around, Frame, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
+use essefin_engine::video::player::{Around, Frame, GroupState, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
 use essefin_engine::video::user_mpv::forward::Key;
 use essefin_engine::video::user_mpv::keys::{KeyMods, Mouse};
 use gpui_kit::prelude::*;
@@ -108,6 +111,8 @@ pub struct PlayerPage {
     colour: Option<u32>,
     behind: Option<String>,
     state: PlayerState,
+    /// The group this player is in, if any.
+    group: GroupState,
     position: Position,
     here: Here,
     /// Tells which screen the window is on.
@@ -131,7 +136,9 @@ pub struct PlayerPage {
     _click: Task<()>,
     _sheet: Task<()>,
     _colour: Task<()>,
-    _following: [Task<()>; 5],
+    /// Until it says that the group waits.
+    _waits: Task<()>,
+    _following: [Task<()>; 6],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -205,8 +212,17 @@ impl PlayerPage {
             player.info().output(Output { requested: own, effective: own, ..Default::default() });
         }
         let (mut facts, mut found) = (player.info().watch(), player.finder().watch());
+        let mut group = player.together().watch();
         Self::tour(window, cx);
         let _following = [
+            cx.spawn(async move |this, cx| {
+                while group.changed().await.is_ok() {
+                    let now = group.borrow_and_update().clone();
+                    if this.update(cx, |this, cx| this.follow_group(now, cx)).is_err() {
+                        break;
+                    }
+                }
+            }),
             cx.spawn_in(window, async move |this, cx| {
                 loop {
                     let now = state.borrow_and_update().clone();
@@ -278,6 +294,7 @@ impl PlayerPage {
             colour: None,
             behind: None,
             state: PlayerState::default(),
+            group: GroupState::default(),
             position: Position::default(),
             here: Here { client: Some(client), locale: TEXTS.datetime_locale(), ..Default::default() },
             middle,
@@ -294,6 +311,7 @@ impl PlayerPage {
             _click: Task::ready(()),
             _sheet: Task::ready(()),
             _colour: Task::ready(()),
+            _waits: Task::ready(()),
             _following,
             _subscriptions,
         }
@@ -351,6 +369,7 @@ impl PlayerPage {
             info.update(cx, |info, _| info.begin());
         }
         self.here.mini = self.offers_small();
+        self.follow_waiting(before.group, cx);
         if self.state.open && !before.open {
             self.enter_screen(window, cx);
         } else if before.open && !self.state.open {
@@ -521,6 +540,7 @@ impl PlayerPage {
             }
             PlayerEvent::Forgotten { text, undo, for_time } => self.undo_note(text, undo, for_time, Player::remember_show_again, window, cx),
             PlayerEvent::SubtitlesMoved { text, undo, for_time } => self.undo_note(text, undo, for_time, Player::undo_match, window, cx),
+            PlayerEvent::GroupStarted { text } => self.started_note(text, window, cx),
             PlayerEvent::Closed { played, last } => cx.emit(Said::Closed { played, last: last.map(Box::new) }),
             PlayerEvent::Wants(what) => self.wanted(what, window, cx),
             // The pages hear of it from the server, and a details page from the engine.
@@ -646,6 +666,7 @@ impl PlayerPage {
                 })
                 .detach();
             }
+            Ask::Together(right) => self.open_group(*right, window, cx),
             Ask::Choose(id) => match (id.strip_prefix(PANEL), LOOKS.iter().find(|(look, ..)| *look == id.as_ref())) {
                 (Some(id), _) => self.chosen(id, window, cx),
                 (_, Some((_, look, _))) => {
@@ -659,6 +680,7 @@ impl PlayerPage {
             Ask::HideNext => p.hide_up_next(),
             Ask::StopAfter => p.stop_after_this(true),
             Ask::UndoStop => p.stop_after_this(false),
+            Ask::NoteChosen if self.here.waits => p.together().play_anyway(),
             Ask::NoteChosen => p.sleep_not_yet(),
             Ask::Answer(id, yes) => p.answer(*id, *yes),
             Ask::Reset => p.reset(),
@@ -700,6 +722,7 @@ impl PlayerPage {
             }
             ("find", ..) => self.wanted(Wants::FindSubtitles, window, cx),
             ("add", ..) => self.pick_subtitles(cx),
+            ("group", what, _) => self.group_chosen(what, cx),
             _ => log::warn!("nothing is called {id}"),
         }
     }

@@ -13,6 +13,7 @@ mod player;
 mod shell;
 mod shortcuts;
 mod system;
+mod together;
 #[cfg(test)]
 mod trial;
 mod window;

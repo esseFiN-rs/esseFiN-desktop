@@ -67,6 +67,8 @@ pub struct Osd {
     pub note: Option<Note>,
     pub question: Option<Question>,
     pub drop: Option<Drop>,
+    /// This player is in a group of the server.
+    pub together: bool,
     pub fullscreen: bool,
 }
 
@@ -124,6 +126,7 @@ pub enum Ask {
     /// A menu whose right edge stands here.
     Tracks(f32),
     Settings(f32),
+    Together(f32),
     /// The row of a menu with this id.
     Choose(SharedString),
     SkipSegment,

@@ -44,6 +44,13 @@ impl Menu {
         Self { title, rows, level: String::new(), lit: None, rest: Rest::default(), scroll: Scroll::default() }
     }
 
+    /// Other rows under the same pointer: what is lit stays so where it is still there.
+    pub(super) fn renew(&mut self, title: SharedString, rows: Vec<Row>) {
+        let lit = self.lit.and_then(|n| self.rows.get(n)).map(|r| r.id.clone());
+        self.lit = lit.and_then(|id| rows.iter().position(|r| r.id == id));
+        (self.title, self.rows) = (title, rows);
+    }
+
     fn shown(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         (0..self.rows.len()).filter(|&n| self.rows[n].parent == self.level)
     }

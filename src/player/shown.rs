@@ -36,6 +36,9 @@ pub struct Here {
     /// The picture for that place: its address, and it.
     pub sheet: Option<(String, Arc<RenderImage>)>,
     pub drop: Option<Drop>,
+    /// This player is in a group of the server, and that waits for somebody for a while already.
+    pub together: bool,
+    pub waits: bool,
 }
 
 impl Here {
@@ -107,7 +110,10 @@ pub fn osd(state: &PlayerState, position: &Position, here: &Here) -> Osd {
             can_stop: n.can_stop,
             stopping: n.stopping,
         }),
-        note: state.sleep.as_ref().map(|(text, button)| Note { text: text.clone().into(), button: button.clone().into() }),
+        note: state.sleep.as_ref().map(|(text, button)| Note { text: text.clone().into(), button: button.clone().into() }).or_else(|| {
+            let group = state.group.as_ref().filter(|group| here.waits && group.waiting)?;
+            Some(Note { text: tr("TogetherWaiting"), button: if group.can_play_anyway { tr("TogetherPlayAnyway") } else { SharedString::default() } })
+        }),
         question: state.question.as_ref().map(|q| Question {
             id: q.id,
             title: q.title.clone().unwrap_or_default().into(),
@@ -116,6 +122,7 @@ pub fn osd(state: &PlayerState, position: &Position, here: &Here) -> Osd {
             no: q.no.clone().unwrap_or_default().into(),
         }),
         drop: here.drop.clone(),
+        together: here.together,
         fullscreen: here.fullscreen,
     }
 }

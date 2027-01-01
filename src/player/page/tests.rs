@@ -52,6 +52,7 @@ impl Watching<'_> {
     pub fn state(&mut self) -> PlayerState {
         self.t.page.read_with(self.t.cx, |p, _| p.state.clone())
     }
+    #[track_caller]
     pub fn until(&mut self, what: &str, is_so: impl Fn(&PlayerState) -> bool) {
         let page = self.t.page.clone();
         self.t.until(what, |cx| page.read_with(cx, |p, _| is_so(&p.state)));

@@ -1,0 +1,108 @@
+//! The button in the title bar, in the whole window, with somebody else at the same server.
+
+use essefin_engine::jellyfin::start::Start;
+use essefin_engine::preferences::Kind;
+use essefin_engine::runtime;
+use essefin_engine::video::player::PlayOptions;
+use fake_server::{Answer, Fake, Rule};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::TestAppContext;
+use serde_json::Value;
+
+use crate::shell::Shell;
+use crate::trial::{self, Trial};
+
+fn open<'a>(fake: &Fake, cx: &'a mut TestAppContext) -> Trial<'a, Shell> {
+    let (storage, tokens) = trial::again(fake);
+    let mut t = trial::open(storage, tokens, cx);
+    until(&mut t, "home", "settings");
+    t
+}
+
+fn there(t: &mut Trial<Shell>, id: &'static str) -> bool {
+    t.cx.update(|window, _| window.try_find(id).is_some())
+}
+
+fn until(t: &mut Trial<Shell>, what: &str, id: &'static str) {
+    t.until(what, |cx| cx.update(|window, _| window.try_find(id).is_some()));
+}
+
+fn click(t: &mut Trial<Shell>, id: &'static str) {
+    t.cx.update(|window, cx| window.click(id, cx));
+    t.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn who_may_not_use_groups_has_no_button(cx: &mut TestAppContext) {
+    for (access, button, create) in [("None", false, false), ("JoinGroups", true, false), ("CreateAndJoinGroups", true, true)] {
+        let fake = trial::server();
+        let mut user: Value = runtime::handle().block_on(async {
+            let client = trial::session(&fake).client.clone();
+            serde_json::to_value(client.get_current_user().await.unwrap()).unwrap()
+        });
+        user["Policy"]["SyncPlayAccess"] = access.into();
+        fake.rule(Rule { path: "/Users/Me".into(), answer: Answer::Json(user), ..Default::default() });
+        let mut t = open(&fake, cx);
+        assert_eq!(there(&mut t, "together"), button, "{access}");
+        if button {
+            click(&mut t, "together");
+            until(&mut t, "the panel", "no-groups");
+            assert_eq!(there(&mut t, "group-create"), create, "{access}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_group_is_made_and_left(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = open(&fake, cx);
+    assert!(!there(&mut t, "together-dot"));
+    click(&mut t, "together");
+    until(&mut t, "that there is none", "no-groups");
+    click(&mut t, "group-create");
+    until(&mut t, "the group", "group-here");
+    assert!(there(&mut t, "together-dot") && there(&mut t, "group-hint") && there(&mut t, "group-leave"));
+    assert!(!there(&mut t, "group-create") && !there(&mut t, "group-back"));
+    assert_eq!(fake.group().unwrap().people, ["demo"]);
+    // The switches are the program's.
+    let app = t.page.read_with(t.cx, |shell, cx| shell.player().unwrap().read(cx).engine()).preferences();
+    let on = move |id: &str| app.pages().iter().flat_map(|p| &p.cards).flat_map(|c| &c.rows).find(|r| r.id == id).map(|r| r.kind.clone());
+    t.until("both of them in the settings", |_| ["groupSigns", "groupRejoins"].iter().all(|id| matches!(on(id), Some(Kind::Switch(true)))));
+    click(&mut t, "group-leave");
+    until(&mut t, "that it is over", "group-create");
+    assert!(!there(&mut t, "together-dot") && fake.group().is_none());
+    t.cx.simulate_keystrokes("escape");
+    t.cx.run_until_parked();
+    assert!(!there(&mut t, "together-panel"));
+}
+
+#[gpui_kit::test]
+fn what_another_plays_opens_here(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let ben = trial::another(&fake, "ben");
+    runtime::handle().block_on(ben.together().create("Evening".into())).unwrap();
+    let mut t = open(&fake, cx);
+    click(&mut t, "together");
+    t.until("the group", |cx| cx.update(|window, _| window.try_find(("group-join", 0usize)).is_some()));
+    t.cx.update(|window, cx| window.click(("group-join", 0usize), cx));
+    until(&mut t, "that it is in", "group-here");
+    assert_eq!(fake.group().unwrap().people.len(), 2);
+
+    let film = trial::film_by_id(&fake, 1, 60);
+    ben.play(Start::from(film).items, PlayOptions::default());
+    let shell = t.page.clone();
+    let open = move |cx: &mut gpui_kit::VisualTestContext| shell.read_with(cx, |shell, cx| shell.player().unwrap().read(cx).open());
+    t.until("the film", open.clone());
+    t.cx.run_until_parked();
+    assert!(!there(&mut t, "together-panel"), "it went away");
+
+    // Who closes the player gets back from the panel.
+    let player = t.page.read_with(t.cx, |shell, cx| shell.player().unwrap().read(cx).engine());
+    player.leave();
+    t.until("the end here", |cx| !open(cx));
+    click(&mut t, "together");
+    until(&mut t, "the way back", "group-back");
+    click(&mut t, "group-back");
+    t.until("the film again", open);
+    assert!(!there(&mut t, "together-panel"));
+}

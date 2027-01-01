@@ -95,6 +95,7 @@ gpui_kit::assets::icon_assets!(
         Tv,
         Undo2,
         UserRound,
+        Users,
         WifiOff,
         X,
     ]

@@ -52,6 +52,7 @@ use crate::places::{FAVOURITES, HOME, Places, SETTINGS};
 use crate::debug::Debug;
 use crate::system::{self, media::Command};
 use crate::shortcuts::{Closed, ShowShortcuts, Shortcuts};
+use crate::together::{self, Together};
 use crate::window::Stand;
 use crate::words::{TEXTS, tr, tr_with};
 use crate::NAME;
@@ -179,6 +180,8 @@ pub struct Shell {
     /// What the player of a session needs, and that player while somebody is signed in.
     desk: PlayerDesk,
     player: Option<Entity<PlayerPage>>,
+    /// The groups of the server.
+    together: Option<Entity<Together>>,
     /// The menus of all items, and what comes of them.
     menus: Option<Entity<ItemMenus>>,
     /// The user's own settings of that player's mpv.
@@ -272,6 +275,7 @@ impl Shell {
             desk,
             player: None,
             menus: None,
+            together: None,
             mpv: None,
             shortcuts: None,
             debug: None,
@@ -472,10 +476,12 @@ impl Shell {
                     cx.notify();
                 })
                 .detach();
+                let together = cx.new(|cx| Together::new(session.clone(), engine.clone(), cx));
+                cx.observe(&together, |_, _, cx| cx.notify()).detach();
                 let menus = cx.new(|cx| ItemMenus::new(session.clone(), engine, window, cx));
                 cx.subscribe_in(&menus, window, |this, _, said: &Said, window, cx| this.said(said, window, cx)).detach();
                 cx.subscribe_in(&menus, window, |this, _, note: &Note, window, cx| this.note(note.clone(), window, cx)).detach();
-                (self.player, self.mpv, self.menus) = (Some(player), Some(mpv), Some(menus));
+                (self.player, self.mpv, self.menus, self.together) = (Some(player), Some(mpv), Some(menus), Some(together));
                 self._saving = Self::follow_saving(&session, window, cx);
                 let folder = self.home_folder();
                 let home = cx.new(|cx| HomePage::new(session.clone(), Some(folder), window, cx));
@@ -520,7 +526,7 @@ impl Shell {
 
     /// Whoever was signed in is not any more.
     fn no_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.mpv, self.menus) = (None, None);
+        (self.mpv, self.menus, self.together) = (None, None, None);
         Gallery::of(None, cx);
         self.pages.clear();
         self._saving = Task::ready(());
@@ -978,6 +984,7 @@ impl Shell {
                             .pr_2()
                             .items_center()
                             .children(self.update_sign(p, cx))
+                            .children(self.together.as_ref().and_then(|together| together::button(together, p, cx)))
                             .child(
                                 icon_button("settings", Lucide::Settings, tr("Settings"))
                                     .occlude()
