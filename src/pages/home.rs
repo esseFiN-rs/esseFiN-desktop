@@ -151,9 +151,11 @@ impl HomePage {
         self.state.loading && self.rows.is_empty()
     }
 
-    /// What can be done about a page with nothing on it. Somebody may also have taken all rows off it.
+    /// What can be done about a page with nothing on it. Somebody may also have taken all rows off it,
+    /// or hidden the libraries from it.
     fn why_empty(&self) -> &'static str {
-        match (self.state.libraries.is_empty(), self.session.is_admin()) {
+        let hidden = self.session.configuration().my_media_excludes.is_some_and(|hidden| !hidden.is_empty());
+        match (self.state.libraries.is_empty() && !hidden, self.session.is_admin()) {
             (true, true) => "MessageHomeEmptyAdmin",
             (true, false) => "MessageHomeEmpty",
             (false, _) => "MessageNoItemsAvailable",
@@ -549,7 +551,12 @@ mod tests {
         user.policy.as_mut().unwrap().is_administrator = Some(false);
         fake.rule(Rule { path: "/Users/".into(), answer: Answer::Json(serde_json::to_value(user).unwrap()), ..Default::default() });
         let other = trial::session(&fake);
-        for (session, text) in [(admin, "MessageHomeEmptyAdmin"), (other, "MessageHomeEmpty")] {
+        // The server does not tell of libraries that the user has hidden.
+        let mut user = (*admin.user()).clone();
+        user.configuration.get_or_insert_default().my_media_excludes = Some(vec!["films".into()]);
+        fake.rule(Rule { path: "/Users/".into(), answer: Answer::Json(serde_json::to_value(user).unwrap()), ..Default::default() });
+        let hides = trial::session(&fake);
+        for (session, text) in [(admin, "MessageHomeEmptyAdmin"), (other, "MessageHomeEmpty"), (hides, "MessageNoItemsAvailable")] {
             let mut t = trial::page(cx, |window, cx| HomePage::new(session, None, window, cx));
             let home = t.page.clone();
             t.until("the words", |cx| cx.update(|window, _| window.try_find("nothing").is_some()));
