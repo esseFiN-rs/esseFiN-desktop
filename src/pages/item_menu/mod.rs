@@ -111,6 +111,11 @@ fn icon(action: Action) -> Lucide {
     }
 }
 
+/// What is said of an address that was copied. `secret`: whoever has it can act as this user.
+fn copied(secret: bool) -> &'static str {
+    if secret { "CopyStreamURLHoldsSignIn" } else { "LinkCopied" }
+}
+
 /// What can be done now or once the server is back. What comes with a later stage is not offered.
 fn offered(groups: &[Vec<Entry>]) -> Vec<Vec<Entry>> {
     let there = |group: &Vec<Entry>| group.iter().filter(|e| !matches!(e.state, State::Later(_))).cloned().collect::<Vec<_>>();
@@ -225,9 +230,9 @@ impl ItemMenus {
             Chosen::ClearQueue => self.player.clear_queue(),
             Chosen::ForgetShow => self.player.forget_show(item),
             Chosen::Select => select.into_iter().for_each(|select| select(window, cx)),
-            Chosen::Copy(text) => {
+            Chosen::Copy { text, secret } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                cx.emit(note(Notification::success(tr("CopyStreamURLSuccess"))));
+                cx.emit(note(Notification::success(tr(copied(secret)))));
             }
             Chosen::MediaInfo(versions) => self.media_info(&versions, window, cx),
             Chosen::AskDelete(delete) => self.ask_delete(delete, window, cx),

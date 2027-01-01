@@ -1,7 +1,7 @@
 use core::prelude::v1::test;
 use std::time::Duration;
 
-use fake_server::{Answer, Fake, Rule};
+use fake_server::{Answer, Fake, Rule, TOKEN};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};
@@ -168,6 +168,26 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
     t.cx.executor().advance_clock(Duration::from_secs(1));
     t.cx.update(|window, cx| window.click("ok", cx));
     t.until("the end of the film", |_| sent(&fake, "DELETE", "/Items/") == 1);
+}
+
+/// Who gives the address of a stream away gives away the sign-in, and hears that.
+#[gpui_kit::test]
+fn a_copied_stream_holds_the_sign_in(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let film = trial::film(&fake, 1, 60);
+    let id = film.id.clone().unwrap();
+    let mut whole = serde_json::to_value(&film).unwrap();
+    whole["CanDownload"] = true.into();
+    whole["UserData"] = serde_json::json!({ "PlaybackPositionTicks": 100_000_000 });
+    fake.rule(Rule { path: format!("/Items/{id}"), answer: Answer::Json(whole), ..Default::default() });
+    let mut t = home(&fake, cx);
+    open_with(&mut t, "Copy stream URL");
+    t.cx.update(|window, cx| trial::choose(window, "Copy stream URL", cx));
+    t.until("the note", |cx| cx.update(|window, cx| window.notifications(cx).len() == 1));
+    let text = t.cx.update(|_, cx| cx.read_from_clipboard()).and_then(|it| it.text()).unwrap();
+    assert!(text.contains(&id) && text.contains(TOKEN));
+    // A link to the page of an item holds none.
+    assert_eq!([true, false].map(super::copied), ["CopyStreamURLHoldsSignIn", "LinkCopied"]);
 }
 
 /// The buttons on the picture are there while the pointer is.
