@@ -1,6 +1,11 @@
 //! What was clicked to play something, until the player opens: what was clicked last counts, and if
 //! it takes long there is a sign on it.
 
+use std::cell::RefCell;
+use std::future::{Future as _, poll_fn};
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::Poll;
 use std::time::Duration;
 
 use gpui_kit::component::Sizable as _;
@@ -22,12 +27,26 @@ pub enum Clicked {
     Button(EntityId, &'static str),
 }
 
+/// What a page asks, and what waits for the end of it.
+struct Asking {
+    question: Rc<RefCell<Option<Task<()>>>>,
+    _end: Task<()>,
+}
+
+/// The question itself has to go at once. Let go only with what waits for it, it would still have
+/// its turn when the answer is there already, and would play.
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.question.take();
+    }
+}
+
 #[derive(Default)]
 struct Waits {
     /// What was clicked last, and the item the engine knows it by once it is to play.
     last: Option<(Clicked, Option<String>)>,
     /// A page asks the server what to play.
-    asking: Option<Task<()>>,
+    asking: Option<Asking>,
     /// That takes long.
     long: bool,
     clock: Option<Task<()>>,
@@ -54,8 +73,10 @@ fn set_long(long: bool, cx: &mut App) {
 /// clicked before that: a late answer never takes its place.
 pub fn asks(clicked: Clicked, question: Task<()>, cx: &mut App) {
     set_long(false, cx);
-    let asking = cx.spawn(async move |cx| {
-        question.await;
+    let question = Rc::new(RefCell::new(Some(question)));
+    let asked = question.clone();
+    let end = cx.spawn(async move |cx| {
+        poll_fn(|cx| asked.borrow_mut().as_mut().map_or(Poll::Pending, |question| Pin::new(question).poll(cx))).await;
         cx.update(|cx| {
             cx.default_global::<Waits>().clock = None;
             set_long(false, cx);
@@ -63,7 +84,7 @@ pub fn asks(clicked: Clicked, question: Task<()>, cx: &mut App) {
     });
     let clock = after(SIGN_AFTER, true, cx);
     let waits = cx.default_global::<Waits>();
-    (waits.last, waits.asking, waits.clock) = (Some((clicked, None)), Some(asking), clock);
+    (waits.last, waits.asking, waits.clock) = (Some((clicked, None)), Some(Asking { question, _end: end }), clock);
 }
 
 /// The engine is about to play this item.
@@ -182,6 +203,32 @@ mod tests {
         assert_eq!(signs(cx), [false; 2]);
         later(2000, cx);
         assert!(!first.get() && !second.get());
+    }
+
+    /// The answer is there and waits for its turn when something else is clicked.
+    #[gpui_kit::test(iterations = 20)]
+    fn an_answer_of_the_same_moment_is_too_late(cx: &mut TestAppContext) {
+        for stop in [false, true] {
+            let answered = Rc::<Cell<bool>>::default();
+            let done = answered.clone();
+            let (answer, asked) = tokio::sync::oneshot::channel();
+            cx.update(|cx| {
+                let question = cx.spawn(async move |_| {
+                    _ = asked.await;
+                    done.set(true);
+                });
+                asks(card("a"), question, cx);
+            });
+            cx.run_until_parked();
+            _ = answer.send(());
+            if stop {
+                cx.update(stops);
+            } else {
+                ask(card("b"), 1000, cx);
+            }
+            cx.run_until_parked();
+            assert!(!answered.get(), "{stop}");
+        }
     }
 
     #[gpui_kit::test]

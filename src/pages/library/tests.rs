@@ -457,7 +457,7 @@ fn playing_all_says_that_it_takes_long(cx: &mut TestAppContext) {
     let mut t = films(&fake, 40, cx);
     let page = t.page.clone();
     let heard = said(&page, t.cx);
-    fake.rule(Rule { path: "/Items?limit=300".into(), delay: Duration::from_millis(400), ..Default::default() });
+    fake.rule(Rule { path: "/Items?limit=300".into(), delay: Duration::from_secs(3), ..Default::default() });
     let buttons = ["play-all", "shuffle-all"];
     let waits = |cx: &mut VisualTestContext| buttons.map(|id| cx.update(|_, cx| wait::is_on(&Clicked::Button(page.entity_id(), id), cx)));
     let places = |cx: &mut VisualTestContext| ["play-all", "shuffle-all", "look"].map(|id| cx.update(|window, _| window.find(id).bounds()));

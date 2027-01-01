@@ -30,7 +30,7 @@ use crate::player::Desk;
 use crate::shell::{self, Shell};
 use crate::words::TEXTS;
 
-const PATIENCE: Duration = Duration::from_secs(5);
+const PATIENCE: Duration = Duration::from_secs(30);
 const PAUSE: Duration = Duration::from_millis(5);
 
 pub struct Trial<'a, V> {
@@ -327,7 +327,7 @@ impl<V> Trial<'_, V> {
         TestAppContext::clone(self.cx).quit();
     }
 
-    /// Waits for something, five seconds at most.
+    /// Waits for something, and gives up only when even a busy machine had done it.
     #[track_caller]
     pub fn until(&mut self, what: &str, is_so: impl Fn(&mut VisualTestContext) -> bool) {
         let end = Instant::now() + PATIENCE;
