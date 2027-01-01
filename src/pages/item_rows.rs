@@ -37,7 +37,7 @@ pub struct ItemRows {
     /// What each shelf was made of, and how many of it were covered.
     made_of: Vec<(Arc<Vec<BaseItemDto>>, usize)>,
     /// How dates were written then, and how large the pictures were.
-    locale: String,
+    pub(super) locale: String,
     pictures: PictureSize,
 }
 
@@ -48,8 +48,8 @@ impl ItemRows {
     }
 
     /// What did not change stays as it is: hundreds of genres take a while. A row that is still
-    /// there keeps its place.
-    pub fn follow(&mut self, rows: Arc<Vec<ItemRow>>, session: &Session, scale: f32) {
+    /// there keeps its place. False: everything is drawn in another way now.
+    pub fn follow(&mut self, rows: Arc<Vec<ItemRow>>, session: &Session, scale: f32) -> bool {
         let before = std::mem::replace(&mut self.locale, TEXTS.datetime_locale());
         let pictures = session.settings.app().picture_size();
         let same = before == self.locale && pictures == std::mem::replace(&mut self.pictures, pictures);
@@ -70,6 +70,7 @@ impl ItemRows {
             self.made_of.push((row.items.clone(), covered));
         }
         self.rows = rows;
+        same
     }
 
     /// Somebody may want the pictures larger or smaller by now. True: so they are drawn anew.

@@ -146,6 +146,31 @@ fn all_of_a_group_is_a_grid(cx: &mut TestAppContext) {
     assert!(!there(s.t.cx, ("see-all", 0usize)) && !there(s.t.cx, ("Movies", 90usize)));
 }
 
+/// What the grid says stays as it was drawn, until dates are written in another way.
+#[gpui_kit::test]
+fn all_of_a_group_has_the_dates_that_were_chosen(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.many(200);
+    let mut s = open(fake, Scope::default(), "Film", cx);
+    s.t.until("the films", |cx| there(cx, ("Movies", 0usize)) && there(cx, ("see-all", 0usize)));
+    s.click(("see-all", 0usize));
+    let page = s.t.page.clone();
+    s.t.until("all of them", |cx| page.read_with(cx, |page, _| page.grids.iter().any(Option::is_some)));
+    let n = page.read_with(s.t.cx, |page, _| page.grids.iter().position(Option::is_some)).unwrap();
+    let mut again = |locale: Option<&str>| {
+        page.update_in(s.t.cx, |page, window, cx| {
+            page.grids[n].as_mut().unwrap().1.cards[0].lines = vec!["as it was".into()];
+            if let Some(locale) = locale {
+                page.rows.locale = locale.into();
+            }
+            page.make(window, cx);
+            page.grids[n].as_ref().unwrap().1.cards[0].lines[0].clone()
+        })
+    };
+    assert_eq!(again(None), "as it was");
+    assert_ne!(again(Some("de")), "as it was");
+}
+
 /// The arrow down in the field gives the keys to what was found, and the others go on there.
 #[gpui_kit::test]
 fn the_arrows_go_through_what_was_found(cx: &mut TestAppContext) {

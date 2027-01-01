@@ -153,12 +153,12 @@ impl SearchPage {
         let frame = self.measure(window);
         let mut old = std::mem::take(&mut self.grids);
         let rows: Vec<ItemRow> = self.state.groups.iter().map(|group| group.row.clone()).collect();
-        self.rows.follow(Arc::new(rows), &self.session, frame.1);
+        let same = self.rows.follow(Arc::new(rows), &self.session, frame.1) && self.frame == frame;
         old.resize_with(self.state.groups.len(), || None);
         for (n, group) in self.state.groups.iter().enumerate() {
             self.rows.shelves[n].more = group.more() > 0;
             let whole = group.unfolded();
-            let before = old.iter_mut().find(|grid| grid.as_ref().is_some_and(|(items, grid)| self.frame == frame && grid.id == group.row.id && Arc::ptr_eq(items, &group.row.items)));
+            let before = old.iter_mut().find(|grid| grid.as_ref().is_some_and(|(items, grid)| same && grid.id == group.row.id && Arc::ptr_eq(items, &group.row.items)));
             let grid = before.and_then(Option::take).or_else(|| {
                 whole.then(|| {
                     let (shape, _) = resolve_shape(&group.row.items, &group.row.card);
