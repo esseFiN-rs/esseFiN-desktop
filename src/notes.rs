@@ -246,11 +246,15 @@ impl Notes {
             self.next += 1;
             self.all.push(Shown { id, note, came: now, goes: None, place: None, left, began: now, over: None });
         }
-        // The oldest makes room, but one that waits for an answer only for others that do.
-        while self.all.iter().filter(|s| s.goes.is_none()).count() > MOST {
+        // The oldest makes room, but one that waits for an answer only for others that do: beside
+        // three of them, one that goes by itself is a fourth for as long as it takes to read it.
+        loop {
             let there = || self.all.iter().filter(|s| s.goes.is_none());
-            let oldest = there().find(|s| s.left.is_some()).or_else(|| there().next()).map(|s| s.id);
-            self.go(oldest.expect("more than one is there"), cx);
+            let (count, newest) = (there().count(), there().last().map(|s| (s.id, s.left.is_some())));
+            let Some((newest, goes)) = newest.filter(|_| count > MOST) else { break };
+            let by_itself = there().find(|s| s.left.is_some() && s.id != newest);
+            let Some(oldest) = by_itself.or_else(|| there().next().filter(|_| !goes)).map(|s| s.id) else { break };
+            self.go(oldest, cx);
         }
         self.count_down(cx);
         cx.notify();
@@ -625,6 +629,21 @@ mod tests {
         assert_eq!(read(&mut t), ["Three", "Two", "Not saved"]);
         after(&mut t, 20_000);
         assert_eq!(read(&mut t), ["Not saved"]);
+    }
+
+    /// What goes by itself is to be read before that, whatever waits for an answer beside it.
+    #[gpui_kit::test]
+    fn a_message_shows_beside_three_questions(cx: &mut TestAppContext) {
+        let mut t = empty(cx);
+        for n in 1..=3 {
+            say(&mut t, Note::info(format!("Question {n}")).button("yes", "Yes", |_, _| ()));
+        }
+        say(&mut t, Note::error("It broke"));
+        assert_eq!(read(&mut t), ["It broke", "Question 3", "Question 2", "Question 1"]);
+        say(&mut t, Note::error("It broke again"));
+        assert_eq!(read(&mut t), ["It broke again", "Question 3", "Question 2", "Question 1"]);
+        after(&mut t, 11_000);
+        assert_eq!(read(&mut t), ["Question 3", "Question 2", "Question 1"]);
     }
 
     /// Whoever reads is not hurried, and a pointer that is gone holds nothing.
