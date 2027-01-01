@@ -368,6 +368,41 @@ fn the_marks_of_a_line_are_reached_by_tab(cx: &mut TestAppContext) {
     assert_eq!(s.t.cx.update(|window, _| trial::nameless(window)), Vec::<String>::new());
 }
 
+/// The head of a page is higher than a low window: it is seen again, and the way down begins with
+/// the card that is under it.
+#[gpui_kit::test]
+fn up_on_the_first_card_shows_the_head(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.more(24);
+    let mut s = open(fake, SEASON_1, cx);
+    let page = s.t.page.clone();
+    s.t.cx.simulate_resize(size(px(960.), px(360.)));
+    s.t.until("the episodes", |cx| page.read_with(cx, |page, _| !page.state.loading && page.lists.iter().any(|list| list.part().many > 0)));
+    s.t.cx.run_until_parked();
+    page.update_in(s.t.cx, |page, window, cx| page.focus.focus(window, cx));
+    // The line with the keys, and whether it is seen as a whole.
+    let lit = |cx: &mut VisualTestContext| {
+        let view = page.read_with(cx, |page, _| page.scroll.bounds());
+        cx.update(|window, _| {
+            let line = (0..6usize).find(|n| window.try_find(("List0", *n)).is_some_and(|line| line.focused() == Some(true)))?;
+            let at = window.find(("List0", line)).bounds();
+            Some((line, at.top() >= view.top() && at.bottom() <= view.bottom()))
+        })
+    };
+    let offset = |cx: &VisualTestContext| page.read_with(cx, |page, _| page.scroll.offset().y);
+    s.t.cx.simulate_keystrokes("down down up");
+    assert_eq!(lit(s.t.cx), Some((0, true)));
+    assert!(offset(s.t.cx) < px(0.));
+    s.t.cx.simulate_keystrokes("up");
+    s.t.cx.run_until_parked();
+    assert_eq!(offset(s.t.cx), px(0.));
+    assert_ne!(lit(s.t.cx), Some((0, true)), "the head fills the window");
+    for line in [0, 1] {
+        s.t.cx.simulate_keystrokes("down");
+        assert_eq!(lit(s.t.cx), Some((line, true)));
+    }
+}
+
 /// Through lines, lines with headings, shelves and grids, and back.
 #[gpui_kit::test]
 fn the_arrows_go_through_all_lists(cx: &mut TestAppContext) {

@@ -685,6 +685,33 @@ mod tests {
         }
     }
 
+    /// What stands over the first row comes back into view: there is nothing else up there for the keys.
+    #[gpui_kit::test]
+    fn up_on_the_first_row_leads_to_the_top(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(60);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let home = at_home(&mut t);
+        let offset = |t: &Trial<Shell>| home.read_with(t.cx, |home, _| home.scroll.offset().y);
+        t.cx.simulate_resize(size(px(1280.), px(600.)));
+        t.cx.run_until_parked();
+        for key in ["up", "pageup"] {
+            t.cx.simulate_keystrokes("end");
+            let mut at = after(&mut t, "down");
+            while at.row < 3 {
+                at = after(&mut t, "down");
+            }
+            while at.row > 0 {
+                at = after(&mut t, "up");
+            }
+            assert!(offset(&t) < px(0.), "the banner is not seen as a whole");
+            t.cx.simulate_keystrokes(key);
+            t.cx.run_until_parked();
+            assert_eq!(offset(&t), px(0.), "{key}");
+        }
+    }
+
     /// The wheel was turned, and the page still glides: it stops, and the card stays in view.
     #[gpui_kit::test]
     fn an_arrow_stops_a_page_that_glides(cx: &mut TestAppContext) {

@@ -228,16 +228,27 @@ fn last<T: Cards>(page: &T) -> Option<Spot> {
 /// it may not exist. False: there are no cards.
 fn go<T: Cards>(page: &T, at: Option<Spot>, way: Way, window: &Window, cx: &App) -> bool {
     let parts = |n| page.part(n);
-    let view = page.view().0.bounds();
+    let (scroll, foot) = page.view();
+    let view = scroll.bounds();
     let Some(from) = at.or_else(|| last(page)).or_else(|| first_seen(&parts, view)) else { return false };
+    let below = || {
+        let Some(part) = parts(from.row) else { return false };
+        part.place(from.n).bottom() > view.bottom() - foot && way_to(&part, from.n, view, foot) < px(-1.)
+    };
     let to = match way {
         Way::Left | Way::Right | Way::Up | Way::Down if at.is_none() => Some(from),
+        // (The top of the page was shown, and not all of this card.)
+        Way::Down if below() => Some(from),
         _ => step(&parts, from, way, view.size.height),
     };
     page.walk().waits.set((to.is_none() && matches!(way, Way::Down | Way::PageDown) && page.more()).then_some(from));
-    let to = to.unwrap_or(from);
-    reveal(page, to);
-    page.walk().send(to, window, cx);
+    if to.is_none() && matches!(way, Way::Up | Way::PageUp) {
+        // What stands over the first cards is not for the keys, but to be seen.
+        scroll.set_offset(point(scroll.offset().x, px(0.)));
+    } else {
+        reveal(page, to.unwrap_or(from));
+    }
+    page.walk().send(to.unwrap_or(from), window, cx);
     true
 }
 
@@ -261,15 +272,19 @@ pub fn go_on<T: Cards>(page: &T, window: &Window, cx: &App) {
     }
 }
 
+/// How far a page has to move for this card to be seen. `foot`: so much of the view is covered.
+fn way_to(part: &Part, n: usize, view: Bounds<Pixels>, foot: Pixels) -> Pixels {
+    let place = part.place(n);
+    let above = if n < part.columns { ROOM + TITLE } else { ROOM };
+    shift((place.top(), place.bottom()), (view.top(), view.bottom() - foot), (above, ROOM))
+}
+
 /// Scrolls as far as it must for this card to be seen.
 pub fn reveal<T: Cards>(page: &T, at: Spot) {
     let Some(part) = page.part(at.row).filter(|part| at.n < part.many) else { return };
     let place = part.place(at.n);
     let (scroll, foot) = page.view();
-    let view = scroll.bounds();
-    let above = if at.n < part.columns { ROOM + TITLE } else { ROOM };
-    let by = shift((place.top(), place.bottom()), (view.top(), view.bottom() - foot), (above, ROOM));
-    let now = scroll.offset();
+    let (now, by) = (scroll.offset(), way_to(&part, at.n, scroll.bounds(), foot));
     scroll.set_offset(point(now.x, (now.y + by).min(px(0.))));
     // (A row that was never drawn stands at its beginning.)
     if let Some(row) = part.row.filter(|row| row.bounds().size.width > px(0.)) {
