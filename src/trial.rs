@@ -226,6 +226,7 @@ fn show<'a, V: Render>(_pictures: Folder, cx: &'a mut TestAppContext, build: imp
     let (_, cx) = cx.add_window_view(|window, cx| {
         let shown = cx.new(|cx| build(window, cx));
         page = Some(shown.clone());
+        let shown = crate::notes::over(shown, window, cx);
         gpui_kit::component::Root::new(shown, window, cx)
     });
     cx.simulate_resize(size(px(1280.), px(800.)));

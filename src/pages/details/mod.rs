@@ -25,7 +25,6 @@ use essefin_engine::video::player::{Finder, FinderState, Player, PlayerEvent};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::h_flex;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -39,6 +38,7 @@ use crate::look::material::{Material as _, Palette};
 use crate::look::pictures::{Gallery, Source};
 use crate::look::shelves::{Shelf, Shelves};
 use crate::look::widgets::{back_button, scroll_page};
+use crate::notes::{self, Note};
 use crate::player::finder::{Finding, Press, pass};
 use crate::player::style::Style as FinderStyle;
 use crate::shell::{self, GoBack};
@@ -334,7 +334,7 @@ impl DetailsPage {
             let Ok(start) = start.await else { return };
             _ = this.update_in(cx, |_, window, cx| match start {
                 Ok(start) => cx.emit(Said::Play(Box::new(start))),
-                Err(key) => window.push_notification(Notification::error(tr(key)), cx),
+                Err(key) => notes::show(Note::error(tr(key)), window, cx),
             });
         });
     }
@@ -377,7 +377,7 @@ impl DetailsPage {
                 window
                     .spawn(cx, async move |cx| {
                         if let Ok(Err(key)) = done.await {
-                            _ = cx.update(|window, cx| window.push_notification(Notification::error(tr(key)), cx));
+                            _ = cx.update(|window, cx| notes::show(Note::error(tr(key)), window, cx));
                         }
                     })
                     .detach();

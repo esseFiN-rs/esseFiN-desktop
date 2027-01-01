@@ -6,7 +6,6 @@ use std::time::Duration;
 use essefin_engine::video::player::ConfigState;
 use essefin_engine::video::player::config::{ConfigAnswer, ConfigTab, Pressed};
 use fake_server::Fake;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{ClickOptions, TestWindowExt as _};
 use gpui_kit::{Entity, Modifiers, MouseButton, SharedString, TestAppContext, point, px, size};
 
@@ -362,7 +361,7 @@ fn a_profile_is_made_and_goes(cx: &mut TestAppContext) {
     assert!(text.contains("[night]") && text.contains("profile-cond=width >= 3840") && text.contains("gamma="), "{text}");
     // Nothing plays: it says so.
     p.click("mpv-profile-apply:night");
-    p.t.until("a note", |cx| cx.update(|window, cx| window.notifications(cx).len() == 1));
+    p.t.until("a note", |cx| cx.update(|window, cx| crate::notes::shown(window, cx).len() == 1));
     p.click("mpv-profile-gone:night");
     p.until("the question", |s| s.question.as_ref().is_some_and(|q| q.deletes));
     p.click("mpv-no");
@@ -461,7 +460,7 @@ fn a_reset_asks_without_the_page(cx: &mut TestAppContext) {
     p.t.page.read_with(p.t.cx, |page, _| page.config().reset());
     p.comes("mpv-question");
     p.click("mpv-yes");
-    p.t.until("a note", |cx| cx.update(|window, cx| window.notifications(cx).len() == 1));
+    p.t.until("a note", |cx| cx.update(|window, cx| crate::notes::shown(window, cx).len() == 1));
     assert_eq!((p.file("mpv.conf").as_str(), p.file("mpv.conf.bak").as_str()), ("", "contrast=7\n"));
 }
 

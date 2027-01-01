@@ -187,7 +187,6 @@ mod tests {
     use essefin_engine::settings::storage::Storage;
     use essefin_engine::settings::{ColorStyle, ThemeChoice};
     use gpui_kit::TestAppContext;
-    use gpui_kit::component::WindowExt as _;
     use gpui_kit::test::TestWindowExt as _;
 
     use crate::trial::{self, Trial};
@@ -265,7 +264,7 @@ mod tests {
         let storage = Storage::in_memory();
         let mut t = trial::first(storage.clone(), Arc::new(MemoryTokens::default()), trial::dictionaries(AppSettings::new(storage), false), cx);
         click(&mut t, "welcome-continue");
-        let notes = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, cx| window.notifications(cx).len());
+        let notes = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, cx| crate::notes::shown(window, cx).len());
         t.until("the note", |cx| notes(cx) == 1);
         assert!(there(&mut t, "dictionary-again"));
     }

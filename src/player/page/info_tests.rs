@@ -3,8 +3,7 @@
 use std::time::Duration;
 
 use essefin_engine::video::player::info::{InfoState, Tab};
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::WindowExt as _;
+use crate::notes::Stand;
 use gpui_kit::{TestAppContext, px};
 
 use super::tests::{Watching, watch};
@@ -114,7 +113,7 @@ fn the_report_goes_to_the_clipboard(cx: &mut TestAppContext) {
     w.t.cx.simulate_keystrokes("i");
     w.until_info("the card", |s| s.open);
     w.t.cx.simulate_keystrokes("ctrl-c");
-    w.t.until("the note", |cx| cx.update(|window, cx| window.notifications(cx).len() == 1));
+    w.t.until("the note", |cx| cx.update(|window, cx| crate::notes::shown(window, cx).len() == 1));
     let text = w.t.cx.read_from_clipboard().and_then(|c| c.text()).unwrap();
     assert!(text.starts_with("esseFiN") && text.contains("Toolkit: GPUI") && text.contains("UI 1280×800"), "{text}");
     assert!(!text.contains(fake_server::TOKEN));
@@ -148,13 +147,12 @@ fn notes_stand_clear_of_the_controls(cx: &mut TestAppContext) {
     w.film(1);
     w.t.cx.simulate_keystrokes("i");
     w.until_info("the card", |s| s.open);
-    let margins = |w: &mut Watching| w.t.cx.update(|_, cx| cx.theme().notification.margins.clone());
+    let stands = |w: &mut Watching| w.t.cx.update(|window, cx| crate::notes::stands(window, cx));
     let taken = w.controls().read_with(w.t.cx, |c, _| c.clearance().0) as f32;
     assert!(taken > 50.);
-    let at = margins(&mut w);
-    assert_eq!((at.left, at.bottom), (px(24.), px(taken + 12.)));
-    // Lower when the controls are gone, but not while one shows.
+    assert_eq!(stands(&mut w), Stand::Video { side: 24., bottom: taken + 12. });
+    // Lower when the controls are gone.
     w.after(3100);
     w.after(400);
-    assert_eq!(margins(&mut w).bottom, px(24.));
+    assert_eq!(stands(&mut w), Stand::Video { side: 24., bottom: 24. });
 }

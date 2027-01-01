@@ -375,6 +375,11 @@ impl Material for App {
     }
 }
 
+/// The dark colours of the theme, whichever it shows: for what lies over a video.
+pub fn dark(cx: &App) -> Palette {
+    cx.global::<State>().dark
+}
+
 /// Map M3 roles onto GPUI Kit's theme keys so stock components (buttons,
 /// sliders, switches, inputs, scrollbars, tooltips) match our own views.
 fn theme_config(name: &str, mode: &str, s: &material_colors::scheme::Scheme) -> ThemeConfig {

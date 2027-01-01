@@ -11,7 +11,6 @@ use essefin_engine::jellyfin::start::Start;
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::PlayerState;
 use fake_server::Fake;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 
@@ -80,7 +79,7 @@ impl Watching<'_> {
     }
     /// How many notes show.
     pub fn notes(&mut self) -> usize {
-        self.t.cx.update(|window, cx| window.notifications(cx).len())
+        self.t.cx.update(|window, cx| crate::notes::shown(window, cx).len())
     }
     pub fn closes(&mut self) {
         self.until("the end", |s| !s.open);

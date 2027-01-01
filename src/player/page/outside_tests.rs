@@ -9,7 +9,6 @@ use essefin_engine::runtime;
 use essefin_engine::video::player::PlayerEvent;
 use fake_server::TOKEN;
 use gpui_kit::TestAppContext;
-use gpui_kit::component::WindowExt as _;
 use zbus::{Connection, OwnedVariant, Variant};
 
 use super::Desk;
@@ -169,5 +168,5 @@ fn a_saved_frame_can_be_looked_at_in_its_folder(cx: &mut TestAppContext) {
     assert!(w.there("show-in-folder"));
     w.after(5000);
     w.after(1000);
-    assert!(w.t.cx.update(|window, cx| window.notifications(cx).is_empty()));
+    assert!(w.t.cx.update(|window, cx| crate::notes::shown(window, cx).is_empty()));
 }

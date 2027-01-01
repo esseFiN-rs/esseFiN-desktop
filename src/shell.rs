@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use essefin_engine::dictionaries::{Dictionaries, Dictionary, State, States};
+use essefin_engine::dictionaries::{Dictionaries, State, States};
 use essefin_engine::jellyfin::account::Saving;
 use essefin_engine::jellyfin::connection::{ErrorKind, ServerInfo};
 use essefin_engine::api::models::BaseItemDto;
@@ -22,10 +22,9 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Selectable as _, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -35,11 +34,12 @@ use crate::look::material::{self, DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
 use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header, progress};
+use crate::notes::{self, Note};
 use crate::pages::{AnyPage, Page, Said};
 use crate::pages::details::DetailsPage;
 use crate::pages::favorites::FavoritesPage;
 use crate::pages::home::HomePage;
-use crate::pages::item_menu::{ItemMenus, Note};
+use crate::pages::item_menu::ItemMenus;
 use crate::pages::library::LibraryPage;
 use crate::pages::servers::{List, Servers};
 use crate::pages::mpv::MpvPage;
@@ -76,13 +76,13 @@ const MEDIA_KEYS: [(&str, Command); 7] = [
 ];
 
 const MAC: bool = cfg!(target_os = "macos");
-const TITLE_BAR: f32 = 52.;
+pub const TITLE_BAR: f32 = 52.;
 const RAIL: Pixels = px(88.);
 const RAIL_TOP: f32 = 12.;
 const RAIL_TAB: f32 = 55.;
 const RAIL_GAP: f32 = 16.;
 /// What is free beside the panel, and under it and the rail.
-const SIDE: f32 = 12.;
+pub const SIDE: f32 = 12.;
 const FOOT: f32 = 12.;
 /// After this long at the start there is a button to another server.
 const LONG_START: Duration = Duration::from_secs(3);
@@ -300,7 +300,7 @@ impl Shell {
             Ok(_) => system::updates::restart(&self.updates, cx),
             Err(e) => {
                 log::warn!("update: {e:#}");
-                self.note(Notification::error(tr_with("UpdateFailed", &[&format!("{e:#}")])), window, cx);
+                self.note(Note::error(tr_with("UpdateFailed", &[&format!("{e:#}")])), window, cx);
                 // What was wrong with it is gone by now, or it is fetched again.
                 self.updates.look();
             }
@@ -359,13 +359,9 @@ impl Shell {
                         continue;
                     }
                     let (all, dictionary) = (all.clone(), *dictionary);
-                    let note = Notification::error(tr_with("DictionaryNotDownloaded", &[dictionary.name()])).id1::<Dictionary>(dictionary.name()).action(move |_, _, cx| {
-                        let all = all.clone();
-                        Button::new("dictionary-again").label(tr("Retry")).on_click(cx.listener(move |note, _, window, cx| {
-                            all.get(dictionary);
-                            note.dismiss(window, cx);
-                        }))
-                    });
+                    let note = Note::error(tr_with("DictionaryNotDownloaded", &[dictionary.name()]))
+                        .key(format!("dictionary {}", dictionary.name()))
+                        .button("dictionary-again", tr("Retry"), move |_, _| all.get(dictionary));
                     if this.update_in(cx, |this, window, cx| this.note(note, window, cx)).is_err() {
                         return;
                     }
@@ -379,10 +375,10 @@ impl Shell {
     }
 
     /// Also over a video.
-    fn note(&self, note: Notification, window: &mut Window, cx: &mut Context<Self>) {
+    fn note(&self, note: Note, window: &mut Window, cx: &mut Context<Self>) {
         match self.player.clone() {
             Some(player) => player.update(cx, |player, cx| player.note(note, window, cx)),
-            None => window.push_notification(note, cx),
+            None => notes::show(note, window, cx),
         }
     }
 
@@ -395,13 +391,7 @@ impl Shell {
                     continue;
                 }
                 let account = account.clone();
-                let note = Notification::error(tr("SettingsNotSaved")).id::<Saving>().action(move |_, _, cx| {
-                    let account = account.clone();
-                    Button::new("save-again").label(tr("Retry")).on_click(cx.listener(move |note, _, window, cx| {
-                        account.retry();
-                        note.dismiss(window, cx);
-                    }))
-                });
+                let note = Note::error(tr("SettingsNotSaved")).key("saving").button("save-again", tr("Retry"), move |_, _| account.retry());
                 if this.update_in(cx, |this, window, cx| this.note(note, window, cx)).is_err() {
                     break;
                 }
@@ -484,7 +474,7 @@ impl Shell {
                 .detach();
                 let menus = cx.new(|cx| ItemMenus::new(session.clone(), engine, window, cx));
                 cx.subscribe_in(&menus, window, |this, _, said: &Said, window, cx| this.said(said, window, cx)).detach();
-                cx.subscribe_in(&menus, window, |this, _, Note(note): &Note, window, cx| note.take().into_iter().for_each(|note| this.note(note, window, cx))).detach();
+                cx.subscribe_in(&menus, window, |this, _, note: &Note, window, cx| this.note(note.clone(), window, cx)).detach();
                 (self.player, self.mpv, self.menus) = (Some(player), Some(mpv), Some(menus));
                 self._saving = Self::follow_saving(&session, window, cx);
                 let folder = self.home_folder();
@@ -802,7 +792,7 @@ impl Shell {
     /// What was clicked on a page. Most pages are not built yet, and it says so.
     fn open(&mut self, to: Route, window: &mut Window, cx: &mut Context<Self>) {
         let there = [HOME, FAVOURITES, SETTINGS].contains(&to) || matches!(to, Route::Library { .. } | Route::List(_) | Route::Details(_) | Route::Search { .. });
-        if there { self.go(to, window, cx) } else { window.push_notification(tr("MessageNotBuiltYet"), cx) }
+        if there { self.go(to, window, cx) } else { notes::show(Note::info(tr("MessageNotBuiltYet")), window, cx) }
     }
 
     fn libraries(&self, cx: &App) -> Vec<Tab> {
@@ -1707,7 +1697,6 @@ mod tests {
     /// One note, however often it fails, and a button that tries once more.
     #[gpui_kit::test]
     fn what_could_not_be_saved_is_said(cx: &mut TestAppContext) {
-        use gpui_kit::component::WindowExt as _;
         let fake = trial::server();
         let (storage, tokens) = trial::again(&fake);
         let mut t = trial::open(storage, tokens, cx);
@@ -1718,7 +1707,7 @@ mod tests {
         });
         let rule = Rule { method: "POST", path: "/Users/Configuration".into(), answer: Answer::Status(500), ..Rule::default() };
         fake.rule(rule);
-        let notes = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, cx| window.notifications(cx).len());
+        let notes = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, cx| crate::notes::shown(window, cx).len());
         for on in [false, true] {
             session.account.change("next", move |c| c.enable_next_episode_auto_play = Some(on));
             let failed = fake.seen().iter().filter(|r| r.path == "/Users/Configuration").count();

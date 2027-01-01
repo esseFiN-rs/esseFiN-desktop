@@ -6,6 +6,7 @@
 
 mod debug;
 mod look;
+mod notes;
 mod pages;
 mod places;
 mod player;
@@ -134,7 +135,10 @@ fn main() -> anyhow::Result<()> {
             titlebar: Some(TitlebarOptions { title: Some(NAME.into()), ..TitleBar::title_bar_options() }),
             ..TitleBar::window_options()
         };
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(settings, dictionaries, updates, sign_in, desk, window, cx))).detach_and_log_err(cx);
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            let shell = cx.new(|cx| shell::Shell::new(settings, dictionaries, updates, sign_in, desk, window, cx));
+            notes::over(shell, window, cx)
+        }).detach_and_log_err(cx);
     });
     Ok(())
 }

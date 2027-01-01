@@ -1,7 +1,6 @@
 //! The menu of an item, wherever a card, a row or a button opens it, and what comes of a choice:
 //! questions, notes, media information. One for the whole window.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,7 +17,6 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -27,6 +25,7 @@ use gpui_kit::*;
 use super::Said;
 use crate::look::material::Material as _;
 use crate::look::widgets::scroll_page;
+use crate::notes::{self, Note};
 use crate::words::{TEXTS, tr, tr_with};
 
 #[cfg(test)]
@@ -65,13 +64,7 @@ struct Open {
 
 impl EventEmitter<Said> for ItemMenus {}
 
-/// Something to be read for a moment, also over a video. Whoever shows it takes it.
-pub struct Note(pub Cell<Option<Notification>>);
-
-fn note(note: Notification) -> Note {
-    Note(Cell::new(Some(note)))
-}
-
+/// Something to be read for a moment, also over a video.
 impl EventEmitter<Note> for ItemMenus {}
 
 fn icon(action: Action) -> Lucide {
@@ -217,7 +210,7 @@ impl ItemMenus {
     fn done(&mut self, chosen: Chosen, item: BaseItemDto, select: Option<Select>, window: &mut Window, cx: &mut Context<Self>) {
         match chosen {
             Chosen::Done | Chosen::Nothing | Chosen::NotYet(_) => {}
-            Chosen::Failed(key) => cx.emit(note(Notification::error(tr(key)))),
+            Chosen::Failed(key) => cx.emit(Note::error(tr(key))),
             Chosen::Play(start) => cx.emit(Said::Play(Box::new(start))),
             Chosen::Open(route) => cx.emit(Said::Open(Box::new(route))),
             Chosen::Queue { item, next } => self.player.queue(vec![item], next),
@@ -227,7 +220,7 @@ impl ItemMenus {
             Chosen::Select => select.into_iter().for_each(|select| select(window, cx)),
             Chosen::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                cx.emit(note(Notification::success(tr("CopyStreamURLSuccess"))));
+                cx.emit(Note::success(tr("CopyStreamURLSuccess")));
             }
             Chosen::MediaInfo(versions) => self.media_info(&versions, window, cx),
             Chosen::AskDelete(delete) => self.ask_delete(delete, window, cx),
@@ -260,12 +253,12 @@ impl ItemMenus {
     fn say_failure(done: tokio::task::JoinHandle<Result<(), item_menu::Failure>>, text: Option<&'static str>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let said = match done.await {
-                Ok(Ok(())) => text.map(|key| Notification::info(tr(key))),
-                Ok(Err(key)) => Some(Notification::error(tr(key))),
+                Ok(Ok(())) => text.map(|key| Note::info(tr(key))),
+                Ok(Err(key)) => Some(Note::error(tr(key))),
                 Err(_) => None,
             };
             if let Some(said) = said {
-                _ = this.update(cx, |_, cx| cx.emit(note(said)));
+                _ = this.update(cx, |_, cx| cx.emit(said));
             }
         })
         .detach();
@@ -313,7 +306,7 @@ impl ItemMenus {
                 let copy = Button::new(("copy-block", n)).ghost().small().rounded(ButtonRounded::Size(px(16.))).icon(Icon::new(Lucide::Copy)).tooltip(tr("Copy")).on_click(
                     move |_, window, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                        window.push_notification(Notification::success(tr("Copied")), cx);
+                        notes::show(Note::success(tr("Copied")), window, cx);
                     },
                 );
                 let title = div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(block.title.clone());
@@ -337,15 +330,9 @@ impl ItemMenus {
         match event {
             MarkEvent::Say { text_key, args, undo } => {
                 let text = tr_with(text_key, &args.iter().map(String::as_str).collect::<Vec<_>>());
-                let said = Notification::info(text).id::<MarkEvent>();
-                let Some(undo) = undo else { return cx.emit(note(said)) };
-                cx.emit(note(said.timeout(Some(TO_UNDO)).action(move |_, _, cx| {
-                    let marks = marks.clone();
-                    Button::new("undo-mark").label(tr("Undo")).on_click(cx.listener(move |note, _, window, cx| {
-                        marks.undo(undo);
-                        note.dismiss(window, cx);
-                    }))
-                })));
+                let said = Note::info(text).key("marks");
+                let Some(undo) = undo else { return cx.emit(said) };
+                cx.emit(said.lasts(TO_UNDO).button("undo-mark", tr("Undo"), move |_, _| marks.undo(undo)));
             }
             MarkEvent::Ask { question, text_key, episodes } => {
                 window.open_alert_dialog(cx, move |dialog, _, _| {

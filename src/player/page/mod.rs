@@ -32,8 +32,6 @@ use essefin_engine::video::player::info::{Output, OutputMode};
 use essefin_engine::video::player::{Around, Frame, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
 use essefin_engine::video::user_mpv::forward::Key;
 use essefin_engine::video::user_mpv::keys::{KeyMods, Mouse};
-use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -51,6 +49,7 @@ use outside::Outside;
 use small::Small;
 use crate::look::material::{self, on_video};
 use crate::look::pictures::{Gallery, Source};
+use crate::notes::{self, Note};
 use crate::system::Bus;
 use crate::system::screens::Place;
 use crate::window::always;
@@ -445,7 +444,7 @@ impl PlayerPage {
     /// The sound goes on without it.
     fn no_picture(why: &str, window: &mut Window, cx: &mut Context<Self>) {
         log::error!("the video cannot be shown: {why}");
-        window.push_notification(Notification::error(tr("PlaybackError.PLAYER_ERROR")), cx);
+        notes::show(Note::error(tr("PlaybackError.PLAYER_ERROR")), window, cx);
     }
 
     fn leave_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -513,11 +512,11 @@ impl PlayerPage {
                 let side = if back { Side::Back } else { Side::Forward };
                 self.controls.update(cx, |c, cx| c.skipped(side, secs, for_time, cx));
             }
-            PlayerEvent::Say(text) => self.note(Notification::info(text), window, cx),
+            PlayerEvent::Say(text) => self.note(Note::info(text), window, cx),
             PlayerEvent::FrameSaved { text, file } => self.saved_note(text, file, window, cx),
-            PlayerEvent::Failed(text) => self.note(Notification::error(text), window, cx),
+            PlayerEvent::Failed(text) => self.note(Note::error(text), window, cx),
             PlayerEvent::FrameCopied { text, frame } => {
-                self.note(Notification::info(text), window, cx);
+                self.note(Note::info(text), window, cx);
                 self.copy(frame, cx);
             }
             PlayerEvent::Forgotten { text, undo, for_time } => self.undo_note(text, undo, for_time, Player::remember_show_again, window, cx),
@@ -572,7 +571,7 @@ impl PlayerPage {
                 self.controls.update(cx, |c, cx| if c.has_menu() { c.close_menu(window, cx) });
                 self.player.finder().toggle();
             }
-            Wants::LockTouch => self.note(tr("MessageNotBuiltYet").into(), window, cx),
+            Wants::LockTouch => self.note(Note::info(tr("MessageNotBuiltYet")), window, cx),
         }
     }
 
