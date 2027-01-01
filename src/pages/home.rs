@@ -151,6 +151,15 @@ impl HomePage {
         self.state.loading && self.rows.is_empty()
     }
 
+    /// What can be done about a page with nothing on it. Somebody may also have taken all rows off it.
+    fn why_empty(&self) -> &'static str {
+        match (self.state.libraries.is_empty(), self.session.is_admin()) {
+            (true, true) => "MessageHomeEmptyAdmin",
+            (true, false) => "MessageHomeEmpty",
+            (false, _) => "MessageNoItemsAvailable",
+        }
+    }
+
     fn follow(&mut self, state: HomeState, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.banner.take();
         self.banner = state.spotlight.clone().map(|top| self.banner_of(top, window));
@@ -463,7 +472,7 @@ impl Render for HomePage {
             return page.child(problem);
         }
         if bare && !self.state.loading {
-            return page.child(empty_state(Lucide::House, &tr("MessageNothingHere"), &tr("MessageNoItemsAvailable"), p));
+            return page.child(empty_state(Lucide::House, &tr("MessageNothingHere"), &tr(self.why_empty()), p).id("nothing").test_support());
         }
         let banner = match &self.banner {
             Some(banner) => Some(self.banner(banner, p, cx)),
@@ -495,8 +504,11 @@ impl Render for HomePage {
 
 #[cfg(test)]
 mod tests {
-    use fake_server::Rule;
+    use std::sync::Arc;
+
+    use fake_server::{Answer, Rule};
     use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt as _;
 
     use super::{HomePage, SpotlightInfo, banner_line, column, tiles_in_a_row};
     use crate::trial;
@@ -523,6 +535,29 @@ mod tests {
         t.until("home", |cx| home.read_with(cx, |home, _| !home.state.loading && home.banner.is_some()));
         home.update(t.cx, |home, _| home.rows.clear());
         assert!(!home.read_with(t.cx, |home, _| home.rows_to_come()));
+    }
+
+    /// Without any library: who can add one is told so, and the others whom to ask.
+    #[gpui_kit::test]
+    fn a_home_without_libraries_says_what_to_do(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        for path in ["/UserViews", "/UserItems/Resume", "/Shows/NextUp", "/Items", "/Movies"] {
+            fake.rule(Rule { path: path.into(), answer: Answer::Json(serde_json::json!({ "Items": [] })), ..Default::default() });
+        }
+        let admin = trial::session(&fake);
+        let mut user = (*admin.user()).clone();
+        user.policy.as_mut().unwrap().is_administrator = Some(false);
+        fake.rule(Rule { path: "/Users/".into(), answer: Answer::Json(serde_json::to_value(user).unwrap()), ..Default::default() });
+        let other = trial::session(&fake);
+        for (session, text) in [(admin, "MessageHomeEmptyAdmin"), (other, "MessageHomeEmpty")] {
+            let mut t = trial::page(cx, |window, cx| HomePage::new(session, None, window, cx));
+            let home = t.page.clone();
+            t.until("the words", |cx| cx.update(|window, _| window.try_find("nothing").is_some()));
+            assert_eq!(home.read_with(t.cx, |home, _| home.why_empty()), text);
+            // With libraries it is the rows that are missing.
+            home.update(t.cx, |home, _| home.state.libraries = Arc::new(vec![Default::default()]));
+            assert_eq!(home.read_with(t.cx, |home, _| home.why_empty()), "MessageNoItemsAvailable");
+        }
     }
 
     /// "Hide spoilers": neither the title nor the picture of an episode that was not watched.
