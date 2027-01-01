@@ -7,7 +7,7 @@ use essefin_engine::rules::problem::LoadProblem;
 use fake_server::{Answer, Fake, Rule};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
 
 use super::LibraryPage;
 use crate::pages::Said;
@@ -468,6 +468,36 @@ fn several_are_marked_at_once(cx: &mut TestAppContext) {
     let sent = |fake: &Fake| fake.seen().iter().filter(|r| r.method == "POST" && r.path.contains("/UserPlayedItems")).count();
     t.until("both sent", |_| sent(&fake) == 2);
     assert!(!there(t.cx, "selection"));
+}
+
+/// It lies over the foot of the list. Nothing moves when it comes or goes, and the last films can be
+/// brought out from under it.
+#[gpui_kit::test]
+fn the_bar_leaves_room_for_the_last_films(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 60, cx);
+    let page = t.page.clone();
+    let offset = |t: &Trial<LibraryPage>| page.read_with(t.cx, |page, _| page.scroll.offset().y);
+    let to_the_end = |t: &mut Trial<LibraryPage>| {
+        let position = page.read_with(t.cx, |page, _| page.scroll.bounds().center());
+        t.cx.simulate_event(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.), px(-20_000.))), ..Default::default() });
+        t.cx.run_until_parked();
+    };
+    for (look, film) in [("mode:grid", "card"), ("mode:list", "row")] {
+        page.update(t.cx, |page, _| page.library.pick_look(look));
+        t.until(look, |cx| cx.update(|window, _| window.try_find((film, 0usize)).is_some() || window.try_find((film, 59usize)).is_some()));
+        to_the_end(&mut t);
+        let before = offset(&t);
+        page.update(t.cx, |page, _| page.library.select(59));
+        t.until("the bar", |cx| there(cx, "selection"));
+        assert_eq!(offset(&t), before, "{look}");
+        to_the_end(&mut t);
+        let (last, bar) = t.cx.update(|window, _| (window.find((film, 59usize)).bounds().bottom(), window.find("selection").bounds().top()));
+        assert!(last <= bar, "{look}: {last:?} is under {bar:?}");
+        page.update(t.cx, |page, _| page.library.stop_selecting());
+        t.until("no bar", |cx| !there(cx, "selection"));
+        assert_eq!(offset(&t), before, "{look}");
+    }
 }
 
 #[gpui_kit::test]

@@ -45,9 +45,9 @@ mod toolbar;
 const SIDE: f32 = 32. - RIM;
 /// Cards that are drawn while nobody knows yet how many there are.
 const WAITING: usize = 60;
-/// Under the last row, so that the bar of a selection does not cover it.
+/// Under the last row.
 const FOOT: f32 = 24.;
-/// So much of the list that bar covers.
+/// So much of the list the bar of a selection covers.
 const BAR: f32 = 72.;
 
 pub struct LibraryPage {
@@ -90,6 +90,8 @@ struct Frame {
     tops: Vec<Pixels>,
     /// Of a card of the grid or a row of the list.
     card: Size<Pixels>,
+    /// How much of the height of the last row is the room under it.
+    foot: Pixels,
 }
 
 impl EventEmitter<Said> for LibraryPage {}
@@ -226,7 +228,12 @@ impl LibraryPage {
     fn measure(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (room, many) = (self.room(window), if self.state.view == View::Rows { self.shelves.shelves.len() } else { self.many() });
         let of = ([room, window.scale_factor()].map(f32::to_bits), self.state.list, self.state.revision, many);
+        // (The bar of a selection lies over the last row, which can be scrolled out from under it.)
+        let foot = px(if self.state.selection.active() { BAR + FOOT } else { FOOT });
         if self.frame.of == of && !self.frame.sizes.is_empty() {
+            if let Some(last) = Rc::make_mut(&mut self.frame.sizes).last_mut().filter(|_| self.frame.foot != foot) {
+                last.height += foot - std::mem::replace(&mut self.frame.foot, foot);
+            }
             return;
         }
         // (The list puts every row at whole dots of the screen. Over many rows that adds up.)
@@ -264,9 +271,9 @@ impl LibraryPage {
         });
         let tops = tops.collect();
         if let Some(last) = sizes.last_mut() {
-            last.height += px(FOOT);
+            last.height += foot;
         }
-        let before = std::mem::replace(&mut self.frame, Frame { of, columns, picture, sizes: Rc::new(sizes), tops, card });
+        let before = std::mem::replace(&mut self.frame, Frame { of, columns, picture, sizes: Rc::new(sizes), tops, card, foot });
         if before.of.1 == of.1 && self.state.view == View::Items {
             self.keep_in_view(&before);
             // So is the card that has the keys, if somebody uses them. (How high the list is by then, is
