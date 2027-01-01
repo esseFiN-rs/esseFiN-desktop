@@ -45,6 +45,10 @@ struct NoPicture;
 impl PlayerPage {
     /// Into the window the video is in.
     pub(super) fn bring_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // (The button of the note can be clicked until that is gone: twice, or after the film.)
+        if self.video.is_some() || !self.state.open {
+            return;
+        }
         let player = self.player.clone();
         let small = self.small.as_ref().filter(|s| s.there).map(|s| (s.window, s.view.clone()));
         let made = match &small {

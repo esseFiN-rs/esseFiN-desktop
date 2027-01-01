@@ -435,7 +435,7 @@ impl PlayerPage {
     }
 
     fn enter_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.drawn && self.video.is_none() {
+        if self.drawn {
             self.bring_picture(window, cx);
         }
         if let Some(display) = window.display(cx) {

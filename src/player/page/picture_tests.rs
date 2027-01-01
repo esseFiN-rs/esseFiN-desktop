@@ -10,6 +10,7 @@ use gpui_kit::{TestAppContext, WindowId};
 
 use super::tests::{Watching, watch};
 use crate::player::Ask;
+use crate::player::mini::Does;
 use crate::player::video::{Pretend, Video};
 
 /// The windows the pictures were made in, and how the last one fails.
@@ -93,6 +94,34 @@ fn one_that_always_fails_is_tried_three_times(cx: &mut TestAppContext) {
     assert_eq!(w.notes(), 0);
 }
 
+/// The button can be clicked until the note is gone altogether.
+#[gpui_kit::test]
+fn the_button_brings_one_picture(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let made = draws(&mut w, 4);
+    w.film(1);
+    w.after(10_000);
+    assert_eq!((made.count(), w.notes()), (4, 1));
+    let click = |w: &mut Watching| {
+        w.t.cx.update(|window, cx| window.click("picture-again", cx));
+        w.t.cx.run_until_parked();
+    };
+    click(&mut w);
+    assert!(made.count() == 5 && w.notes() == 1);
+    click(&mut w);
+    assert!(made.count() == 5 && w.picture());
+    // Nor is there one after the film.
+    _ = made.last.take().unwrap().send("gone".into());
+    let made = draws(&mut w, 3);
+    w.after(10_000);
+    assert_eq!((made.count(), w.notes()), (3, 1));
+    w.ask(Ask::Stop);
+    w.closes();
+    assert_eq!(w.notes(), 1);
+    click(&mut w);
+    assert!(made.count() == 3 && !w.picture());
+}
+
 #[gpui_kit::test]
 fn a_closed_player_tries_nothing(cx: &mut TestAppContext) {
     let mut w = watch(cx);
@@ -128,4 +157,10 @@ fn it_comes_back_where_the_video_is(cx: &mut TestAppContext) {
     w.after(1100);
     let windows = made.windows.borrow().clone();
     assert!(windows.len() == 3 && windows[2] == windows[1]);
+    // One that cannot be carried to the large window is made anew there.
+    w.does(Does::Full);
+    assert!(!w.picture());
+    w.after(3100);
+    let windows = made.windows.borrow().clone();
+    assert!(windows.len() == 4 && windows[3] == windows[0] && w.picture());
 }

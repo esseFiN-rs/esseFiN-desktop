@@ -28,7 +28,8 @@ const LOOK: Duration = Duration::from_millis(100);
 /// What a picture failed of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
-    /// What it is drawn on is out of date, and nothing else.
+    /// What it is drawn on is out of date, and nothing else. (On Windows mpv sees to that.)
+    #[cfg_attr(windows, allow(dead_code))]
     Surface,
     /// The graphics card was lost, or it is something nobody knows of.
     Other,
@@ -244,6 +245,8 @@ impl Video {
         let Some(over) = self.over.take() else { return };
         self.shared.ends.store(true, Ordering::Relaxed);
         self.shared.wake();
+        // (A move that was asked for after the last picture: nobody else would answer it.)
+        self.shared.next().take();
         let spots = self.spots.clone();
         cx.spawn(async move |cx| {
             _ = over.await;
