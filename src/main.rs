@@ -20,6 +20,7 @@ mod words;
 use essefin_engine::dictionaries::Dictionaries;
 use essefin_engine::jellyfin::session::device_info;
 use essefin_engine::jellyfin::sign_in::{Options, SignIn};
+use essefin_engine::runtime;
 use essefin_engine::settings::app::AppSettings;
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::settings::storage::Storage;
@@ -122,6 +123,7 @@ fn main() -> anyhow::Result<()> {
         Gallery::open(&pictures, cx);
         material::set_source(material::PALETTES[0].1, settings.color_style(), settings.theme(), None, cx);
         shell::finish_at_the_end(sign_in.clone(), cx);
+        shell::end_when(runtime::asked_to_end(), |cx| cx.quit(), cx);
 
         let window_bounds = match window_size(std::env::var("ESSEFIN_WINDOW").ok().as_deref()) {
             Some((width, height)) => WindowBounds::centered(None, size(px(width), px(height)), cx),

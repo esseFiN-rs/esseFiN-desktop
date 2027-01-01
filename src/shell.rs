@@ -134,6 +134,16 @@ pub fn finish_at_the_end(sign_in: SignIn, cx: &mut App) {
     .detach();
 }
 
+/// The system wants the program to end, or somebody does in its terminal. It ends as it does by
+/// itself, and the server still hears where a video stopped.
+pub fn end_when(asked: impl Future<Output = ()> + 'static, end: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        asked.await;
+        cx.update(end);
+    })
+    .detach();
+}
+
 /// What the window is for right now.
 enum Stage {
     /// Whether it takes long, and what finds that out.
@@ -1392,7 +1402,7 @@ mod tests {
     use essefin_engine::jellyfin::sign_in::{QuickConnect, SignInState};
     use essefin_engine::jellyfin::tokens::{MemoryTokens, TokenStore as _};
     use essefin_engine::settings::storage::Storage;
-    use fake_server::{Answer, Rule, SERVER_ID};
+    use fake_server::{Answer, Fake, Rule, SERVER_ID};
     use gpui_kit::{Focusable as _, Role, TestAppContext};
     use gpui_kit::test::TestWindowExt as _;
 
@@ -1728,19 +1738,43 @@ mod tests {
         assert_eq!(signs(t.cx), [false; 2]);
     }
 
+    fn heard(fake: &Fake, path: &str) -> bool {
+        fake.seen().iter().any(|r| r.path == path)
+    }
+
+    /// The program, with a film in it.
+    fn watching<'a>(fake: &Fake, cx: &'a mut TestAppContext) -> Trial<'a, Shell> {
+        trial::begun(fake, trial::film(fake, 1, 60), 10);
+        let (storage, tokens) = trial::again(fake);
+        let mut t = trial::open(storage, tokens, cx);
+        t.until("the large button", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
+        t.cx.update(|window, cx| window.click("banner-play", cx));
+        t.until("the film", |_| heard(fake, "/Sessions/Playing"));
+        t
+    }
+
     /// The program ends over a film: the server keeps the place all the same.
     #[gpui_kit::test]
     fn the_end_of_the_program_says_where_the_film_was(cx: &mut TestAppContext) {
         let fake = trial::server();
-        trial::begun(&fake, trial::film(&fake, 1, 60), 10);
-        let (storage, tokens) = trial::again(&fake);
-        let mut t = trial::open(storage, tokens, cx);
-        t.until("the large button", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
-        t.cx.update(|window, cx| window.click("banner-play", cx));
-        let heard = |path: &str| fake.seen().iter().any(|r| r.path == path);
-        t.until("the film", |_| heard("/Sessions/Playing"));
-        t.quit();
-        assert!(heard("/Sessions/Playing/Stopped"));
+        watching(&fake, cx).quit();
+        assert!(heard(&fake, "/Sessions/Playing/Stopped"));
+    }
+
+    /// So it does when the system wants it to end: somebody logs out.
+    #[gpui_kit::test]
+    fn told_to_end_it_says_where_the_film_was(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let t = watching(&fake, cx);
+        t.cx.update(|_, cx| {
+            let asked = cx.background_executor().timer(Duration::from_secs(5));
+            super::end_when(asked, |cx| cx.shutdown(), cx);
+        });
+        t.cx.run_until_parked();
+        assert!(!heard(&fake, "/Sessions/Playing/Stopped"));
+        t.cx.executor().advance_clock(Duration::from_secs(5));
+        t.cx.run_until_parked();
+        assert!(heard(&fake, "/Sessions/Playing/Stopped"));
     }
 
     /// It says how far it is, and waits: something may be playing.
