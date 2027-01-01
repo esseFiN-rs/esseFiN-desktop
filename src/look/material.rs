@@ -622,7 +622,7 @@ mod palette_tests {
                 for (theme, p) in themes {
                     let grounds = [p.surface, p.surface_container_low, p.surface_container, p.surface_container_high];
                     let on_grounds = grounds.into_iter().flat_map(|ground| [(p.on_surface, ground), (p.on_surface_variant, ground)]);
-                    let words = [(p.on_primary, p.primary), (p.on_secondary_container, p.secondary_container), (p.primary, p.surface), (p.primary, p.surface_container_low)];
+                    let words = [(p.on_primary, p.primary), (p.on_secondary_container, p.secondary_container), (p.primary, p.surface), (p.primary, p.surface_container_low), (p.primary, p.surface_container), (p.error, p.surface), (p.error, p.surface_container_high)];
                     for (n, (text, ground)) in on_grounds.chain(words).enumerate() {
                         let found = contrast(text, ground);
                         assert!(found >= 4.5, "{name}, {style:?}, {theme}, {n}: {found}");
