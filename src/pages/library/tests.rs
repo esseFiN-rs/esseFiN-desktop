@@ -147,6 +147,25 @@ fn an_empty_library_says_so(cx: &mut TestAppContext) {
     fake.rule(Rule { path: "/Items".into(), answer: Answer::Json(serde_json::json!({ "Items": [], "TotalRecordCount": 0, "StartIndex": 0 })), ..Default::default() });
     let mut t = open(&fake, library(LibraryKind::Movies, FILMS, 0), cx);
     t.until("the words", |cx| there(cx, "nothing"));
+    assert!(!there(t.cx, "show-all"));
+}
+
+/// It is not empty: the filters leave nothing of it.
+#[gpui_kit::test]
+fn filters_that_leave_nothing_can_be_reset_there(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 5, cx);
+    let page = t.page.clone();
+    let none = Answer::Json(serde_json::json!({ "Items": [], "TotalRecordCount": 0, "StartIndex": 0 }));
+    fake.rule(Rule { path: "/Items".into(), answer: none, ..Default::default() });
+    page.update(t.cx, |page, _| page.library.pick_filter(&page.state.filters.groups[0].choices[0].id));
+    t.until("the words", |cx| there(cx, "nothing") && there(cx, "show-all"));
+    let text = page.read_with(t.cx, |page, _| page.state.nothing.unwrap().1);
+    assert_eq!(text, "MessageNothingMatches");
+    fake.clear();
+    t.cx.update(|window, cx| window.click("show-all", cx));
+    t.until("the films", |cx| shows(cx, 4) && !there(cx, "show-all"));
+    assert!(!page.read_with(t.cx, |page, _| page.state.buttons.reset));
 }
 
 /// A name of 200 letters, one film, and a small window.

@@ -412,7 +412,13 @@ impl LibraryPage {
             return problem(what, true, busy, p, again).into_any_element();
         }
         if let Some((title, text)) = self.state.nothing {
-            return empty_state(Lucide::Folder, &tr(title), &tr(text), p).id("nothing").test_support().into_any_element();
+            // (Without the filters there may be something.)
+            let reset = self.state.buttons.reset.then(|| {
+                let button = Button::new("show-all").primary().rounded(ButtonRounded::Size(px(20.))).label(tr("ResetFilters"));
+                button.on_click(cx.listener(|this, _, _, _| this.library.reset_filters()))
+            });
+            let words = empty_state(Lucide::Folder, &tr(title), &tr(text), p).flex_none().id("nothing").test_support();
+            return v_flex().flex_1().items_center().justify_center().child(words).children(reset).into_any_element();
         }
         if self.state.view == View::Rows && bare {
             return div().flex_1().into_any_element();
