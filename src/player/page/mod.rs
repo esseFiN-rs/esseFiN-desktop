@@ -10,6 +10,9 @@ mod line_tests;
 mod outside;
 #[cfg(all(test, any(target_os = "linux", target_os = "freebsd")))]
 mod outside_tests;
+mod picture;
+#[cfg(test)]
+mod picture_tests;
 mod small;
 #[cfg(test)]
 mod small_tests;
@@ -33,7 +36,6 @@ use essefin_engine::video::player::info::{Output, OutputMode};
 use essefin_engine::video::player::{Around, Frame, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
 use essefin_engine::video::user_mpv::forward::Key;
 use essefin_engine::video::user_mpv::keys::{KeyMods, Mouse};
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -49,6 +51,7 @@ use super::style::Style;
 use super::video::{Spot, Video};
 pub use info::{facts, program};
 use outside::Outside;
+use picture::Tries;
 use small::Small;
 use crate::look::material::{self, on_video};
 use crate::look::pictures::{Gallery, Source};
@@ -125,6 +128,7 @@ pub struct PlayerPage {
     video: Option<Video>,
     /// Its place in this window.
     spot: Option<Spot>,
+    tries: Tries,
     /// The window was not full before.
     entered: bool,
     /// It was Backspace that asked to go back.
@@ -134,6 +138,8 @@ pub struct PlayerPage {
     told_window: Option<essefin_engine::video::player::info::Window>,
     told_layout: Option<(bool, f32, f32)>,
     outside: Outside,
+    /// Waits for a failure of the picture, or to try it again.
+    _picture: Task<()>,
     _moves: Task<()>,
     _click: Task<()>,
     _colour: Task<()>,
@@ -177,6 +183,7 @@ impl PlayerPage {
     /// Nothing plays any more; the server is told where it was.
     pub fn over(&mut self, cx: &mut App) {
         // (First what is drawn on, then the window that has it.)
+        self._picture = Task::ready(());
         drop(self.video.take());
         if let Some(small) = self.small.take() {
             small::close(small.window, cx);
@@ -285,6 +292,7 @@ impl PlayerPage {
             settings,
             small: None,
             style: Style::minimal(),
+            _picture: Task::ready(()),
             _moves: Task::ready(()),
             colour: None,
             behind: None,
@@ -298,6 +306,7 @@ impl PlayerPage {
             drawn: desk.drawn,
             video: None,
             spot: None,
+            tries: Tries::default(),
             entered: false,
             backspace: false,
             told: Around::default(),
@@ -427,20 +436,7 @@ impl PlayerPage {
 
     fn enter_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.drawn && self.video.is_none() {
-            let failed = cx.weak_entity();
-            match Video::new(&self.player, window, cx) {
-                Ok((video, problem)) => {
-                    self.spot = video.spot();
-                    self.video = Some(video);
-                    cx.spawn_in(window, async move |_, cx| {
-                        if let Ok(why) = problem.await {
-                            _ = failed.update_in(cx, |_, window, cx| Self::no_picture(&why, window, cx));
-                        }
-                    })
-                    .detach();
-                }
-                Err(e) => Self::no_picture(&format!("{e:#}"), window, cx),
-            }
+            self.bring_picture(window, cx);
         }
         if let Some(display) = window.display(cx) {
             let wide = f64::from(f32::from(display.bounds().size.width) * window.scale_factor());
@@ -454,17 +450,12 @@ impl PlayerPage {
         self.controls.update(cx, |c, cx| c.activity(cx));
     }
 
-    /// The sound goes on without it.
-    fn no_picture(why: &str, window: &mut Window, cx: &mut Context<Self>) {
-        log::error!("the video cannot be shown: {why}");
-        window.push_notification(Notification::error(tr("PlaybackError.PLAYER_ERROR")), cx);
-    }
-
     fn leave_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(video) = self.video.take() {
             self.spot = None;
             video.end(cx);
         }
+        self.forget_picture(window, cx);
         self._moves = Task::ready(());
         (self.coming, self.failed) = Default::default();
         self.close_small(cx);

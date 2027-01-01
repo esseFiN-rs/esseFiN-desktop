@@ -263,15 +263,20 @@ impl PlayerPage {
         match went {
             Some(Ok((spot, went))) => {
                 self.spot = Some(spot);
-                self._moves = cx.spawn(async move |this, cx| {
-                    if let Err(e) = went.await {
-                        log::warn!("the video does not come back: {e:#}");
-                    }
-                    _ = this.update(cx, |this, cx| this.close_small(cx));
+                self._moves = cx.spawn_in(window, async move |this, cx| {
+                    let went = went.await;
+                    _ = this.update_in(cx, |this, window, cx| {
+                        // (The small window takes along what it was drawn on. Without a video it is
+                        // known already.)
+                        if let Err(e) = went && this.video.is_some() {
+                            this.picture_failed(&format!("{e:#}"), window, cx);
+                        }
+                        this.close_small(cx);
+                    });
                 });
             }
             Some(Err(e)) => {
-                Self::no_picture(&format!("{e:#}"), window, cx);
+                self.picture_failed(&format!("{e:#}"), window, cx);
                 self.close_small(cx);
             }
             None => self.close_small(cx),

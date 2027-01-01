@@ -25,6 +25,35 @@ use gpui_kit::*;
 /// Without word of a picture it looks this often whether something changed.
 const LOOK: Duration = Duration::from_millis(100);
 
+/// What a picture failed of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// What it is drawn on is out of date, and nothing else.
+    Surface,
+    /// The graphics card was lost, or it is something nobody knows of.
+    Other,
+}
+
+/// What comes after a failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    /// This picture is left out. The next one has something new to be drawn on.
+    Skip,
+    /// The thread is over, and another one begins this much later.
+    Renew(Duration),
+    GiveUp,
+}
+
+/// `tries`: so often it was tried anew already.
+pub fn then(fault: Fault, tries: usize) -> Then {
+    const WAITS: [Duration; 3] = [Duration::from_millis(200), Duration::from_secs(1), Duration::from_secs(3)];
+    match (fault, WAITS.get(tries)) {
+        (_, None) => Then::GiveUp,
+        (Fault::Surface, _) => Then::Skip,
+        (Fault::Other, Some(wait)) => Then::Renew(*wait),
+    }
+}
+
 /// How large a part of a window is, in pixels of the screen.
 #[derive(Default)]
 struct Size(AtomicU64);
@@ -151,6 +180,10 @@ pub struct Video {
 impl Video {
     /// It, and the word that it failed later on.
     pub fn new(player: &Player, window: &mut Window, cx: &mut App) -> anyhow::Result<(Self, oneshot::Receiver<String>)> {
+        #[cfg(test)]
+        if let Some(Pretend(made)) = cx.try_global::<Pretend>().cloned() {
+            return made(window);
+        }
         let shared = Arc::<Shared>::default();
         let (spot, target) = Spot::new(shared.clone(), window, cx)?;
         let (done, over) = oneshot::channel();
@@ -220,6 +253,27 @@ impl Video {
     }
 }
 
+/// What is made instead in a test, where there is nothing to draw on.
+#[cfg(test)]
+#[derive(Clone)]
+pub struct Pretend(pub Rc<dyn Fn(&Window) -> Made>);
+
+/// What [Video::new] says.
+#[cfg(test)]
+type Made = anyhow::Result<(Video, oneshot::Receiver<String>)>;
+
+#[cfg(test)]
+impl Global for Pretend {}
+
+#[cfg(test)]
+impl Video {
+    /// It is nowhere. It fails when that is said.
+    pub fn pretend() -> (Self, oneshot::Sender<String>, oneshot::Receiver<String>) {
+        let (fails, problem) = oneshot::channel();
+        (Self { spots: Rc::default(), shared: Arc::default(), over: None }, fails, problem)
+    }
+}
+
 impl std::ops::Drop for Video {
     /// The window goes with it. What is drawn on is there until this is over.
     fn drop(&mut self) {
@@ -284,6 +338,7 @@ fn draw(player: &Player, mut target: Target, mut place: Arc<Size>, shared: &Arc<
     let screen = unsafe { player.screen(system, gl.address(), move || due.wake())? };
     let mut new = true;
     let mut old = None;
+    let mut skipped = 0;
     while !shared.ends() {
         if let Some((m, there)) = shared.move_to() {
             // SAFETY: the place it came from is taken away only after the answer.
@@ -302,7 +357,12 @@ fn draw(player: &Player, mut target: Target, mut place: Arc<Size>, shared: &Arc<
         if screen.frame_waits() || new {
             new = false;
             screen.render(gl.framebuffer()?, size.0, size.1)?;
-            gl.swap()?;
+            if !gl.swap()? {
+                anyhow::ensure!(then(Fault::Surface, skipped) == Then::Skip, "what it is drawn on is out of date again and again");
+                (skipped, new) = (skipped + 1, true);
+                continue;
+            }
+            skipped = 0;
             screen.swapped();
             drop(old.take());
             if let Some(told) = told.take() {
@@ -314,4 +374,18 @@ fn draw(player: &Player, mut target: Target, mut place: Arc<Size>, shared: &Arc<
     // Before the context it draws with.
     drop(screen);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{Fault, Then, then};
+
+    #[test]
+    fn a_surface_is_made_anew_and_all_of_it_later_and_later() {
+        assert_eq!([0, 1, 2, 3, 9].map(|tries| then(Fault::Surface, tries)), [Then::Skip, Then::Skip, Then::Skip, Then::GiveUp, Then::GiveUp]);
+        let later = |ms| Then::Renew(Duration::from_millis(ms));
+        assert_eq!([0, 1, 2, 3, 9].map(|tries| then(Fault::Other, tries)), [later(200), later(1000), later(3000), Then::GiveUp, Then::GiveUp]);
+    }
 }

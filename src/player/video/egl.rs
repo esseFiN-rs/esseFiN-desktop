@@ -7,6 +7,7 @@ use anyhow::{Context as _, ensure};
 use essefin_engine::video::player::WindowSystem;
 use libloading::Library;
 
+use super::Fault;
 use super::seal::Seal;
 
 /// What is drawn on: a part of our window, and the connection it belongs to.
@@ -123,13 +124,27 @@ impl On {
             Ok(Self { surface, display, destroy: c.eglDestroySurface, sized })
         }
     }
+
+    fn clear(&mut self) {
+        if !self.surface.is_null() {
+            // SAFETY: made in `new`, and gone after this.
+            unsafe { (self.destroy)(self.display, self.surface) };
+            self.surface = null_mut();
+        }
+        self.sized = None;
+    }
 }
 
 impl Drop for On {
     fn drop(&mut self) {
-        // SAFETY: made in `new`, and gone after this.
-        unsafe { (self.destroy)(self.display, self.surface) };
+        self.clear();
     }
+}
+
+/// What the number of a failure means for the surface.
+fn fault(error: c_int) -> Fault {
+    // EGL_BAD_CURRENT_SURFACE, EGL_BAD_NATIVE_WINDOW, EGL_BAD_SURFACE
+    if matches!(error, 0x3007 | 0x300B | 0x300D) { Fault::Surface } else { Fault::Other }
 }
 
 /// An OpenGL context on the thread that made it, and what it draws on.
@@ -140,6 +155,8 @@ pub struct Gl {
     context: Ptr,
     /// Where the surface has an alpha channel.
     seal: Option<Seal>,
+    target: Target,
+    size: (i32, i32),
     on: On,
     // (Last: the calls are in it.)
     _library: Library,
@@ -189,7 +206,7 @@ impl Gl {
             let on = On::new(&c, display, config, target, size)?;
             let context = (c.eglCreateContext)(display, config, null_mut(), [0x3098, 3, 0x30FB, 3, 0x3038].as_ptr());
             ensure!(!context.is_null(), "no OpenGL 3.3 ({:#x})", (c.eglGetError)());
-            let mut made = Self { calls: c, display, config, context, seal: None, on, _library: library };
+            let mut made = Self { calls: c, display, config, context, seal: None, target, size, on, _library: library };
             made.current()?;
             if matches!(target, Target::Wayland { .. }) {
                 made.seal = Some(Seal::new(&made.address())?);
@@ -224,11 +241,25 @@ impl Gl {
             self.current()?;
             return Err(e);
         }
+        (self.target, self.size) = (target, size);
         Ok(before)
+    }
+
+    /// Another surface on the same part of the window.
+    fn renew(&mut self) -> anyhow::Result<()> {
+        // SAFETY: as in `new`. A window has one surface at a time, so the old one goes first; until
+        // the new one is there the context is current without any.
+        unsafe {
+            (self.calls.eglMakeCurrent)(self.display, null_mut(), null_mut(), self.context);
+            self.on.clear();
+            self.on = On::new(&self.calls, self.display, self.config, self.target, self.size)?;
+        }
+        self.current()
     }
 
     /// Under X11 it follows the window by itself.
     pub fn resize(&mut self, (w, h): (i32, i32)) {
+        self.size = (w, h);
         if let Some(s) = &self.on.sized {
             // SAFETY: the window is alive.
             unsafe { (s.resize)(s.window, w, h, 0, 0) }
@@ -240,16 +271,23 @@ impl Gl {
         Ok(0)
     }
 
-    /// What was drawn shows.
-    pub fn swap(&mut self) -> anyhow::Result<()> {
+    /// What was drawn shows. False: it does not, what it was drawn on was out of date. The next one
+    /// is drawn on something new.
+    pub fn swap(&mut self) -> anyhow::Result<bool> {
         // SAFETY: both are alive, and current on this thread.
-        unsafe {
+        let error = unsafe {
             if let Some(seal) = &self.seal {
                 seal.close(0);
             }
-            ensure!((self.calls.eglSwapBuffers)(self.display, self.on.surface) != 0, "a picture was not shown ({:#x})", (self.calls.eglGetError)());
-        }
-        Ok(())
+            if (self.calls.eglSwapBuffers)(self.display, self.on.surface) != 0 {
+                return Ok(true);
+            }
+            (self.calls.eglGetError)()
+        };
+        ensure!(fault(error) == Fault::Surface, "a picture was not shown ({error:#x})");
+        log::info!("the video has a new surface ({error:#x})");
+        self.renew()?;
+        Ok(false)
     }
 
     pub fn address(&self) -> impl Fn(&CStr) -> *const c_void + 'static {
@@ -267,5 +305,17 @@ impl Drop for Gl {
             (c.eglMakeCurrent)(self.display, null_mut(), null_mut(), null_mut());
             (c.eglDestroyContext)(self.display, self.context);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// EGL_CONTEXT_LOST, EGL_BAD_ALLOC and EGL_BAD_MATCH take more than another surface.
+    #[test]
+    fn only_a_lost_surface_is_made_anew() {
+        assert_eq!([0x3007, 0x300B, 0x300D].map(fault), [Fault::Surface; 3]);
+        assert_eq!([0x300E, 0x3003, 0x3009, 0].map(fault), [Fault::Other; 4]);
     }
 }

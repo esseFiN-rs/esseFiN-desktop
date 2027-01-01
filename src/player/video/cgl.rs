@@ -297,8 +297,8 @@ impl Gl {
         Ok(self.next.insert(next).framebuffer as i32)
     }
 
-    /// What was drawn shows.
-    pub fn swap(&mut self) -> anyhow::Result<()> {
+    /// What was drawn shows. (Always: the pictures are made here, and never out of date.)
+    pub fn swap(&mut self) -> anyhow::Result<bool> {
         let picture = self.next.take().context("nothing was drawn")?;
         // SAFETY: the context is current, and the framebuffer one of it.
         unsafe {
@@ -317,7 +317,7 @@ impl Gl {
             CATransaction::flush();
         });
         self.spare.extend(self.shown.replace(picture));
-        Ok(())
+        Ok(true)
     }
 
     pub fn address(&self) -> impl Fn(&CStr) -> *const c_void + 'static {
