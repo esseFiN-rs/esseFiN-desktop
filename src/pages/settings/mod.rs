@@ -9,7 +9,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use essefin_engine::dictionaries::Dictionaries;
-use essefin_engine::preferences::{self, Card, Page, Preferences, Tab, japanese, updates as version};
+use essefin_engine::preferences::{self, Card, Page, Preferences, Tab, japanese, pictures as stored, updates as version};
+use essefin_engine::jellyfin::pictures::Pictures;
 use essefin_engine::settings::app::AppSettings;
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::updates::Updates;
@@ -23,6 +24,7 @@ use serde_json::Value;
 use self::mpv::Mpv;
 use self::rows::Kept;
 use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
+use crate::look::pictures::Gallery;
 use crate::look::widgets::{empty_state, headline, scroll_page, segmented};
 use crate::player::Player;
 use crate::system::updates::PAGE;
@@ -45,6 +47,7 @@ pub struct SettingsPage {
     app: AppSettings,
     dictionaries: Dictionaries,
     updates: Updates,
+    pictures: Pictures,
     desktop: DesktopSettings,
     tab: Tab,
     search: Entity<InputState>,
@@ -59,7 +62,7 @@ pub struct SettingsPage {
     whole: bool,
     scroll: ScrollHandle,
     _following: Task<()>,
-    _fetching: [Task<()>; 2],
+    _fetching: [Task<()>; 3],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -86,7 +89,8 @@ impl SettingsPage {
             }),
             cx.on_release(|this, _| this.preferences = None),
         ];
-        let (mut states, mut version) = (dictionaries.watch(), updates.watch());
+        let pictures = Gallery::store(cx);
+        let (mut states, mut version, mut kept) = (dictionaries.watch(), updates.watch(), pictures.stored());
         let _fetching = [
             cx.spawn(async move |this, cx| {
                 while states.changed().await.is_ok() && this.update(cx, |_, cx| cx.notify()).is_ok() {}
@@ -94,11 +98,15 @@ impl SettingsPage {
             cx.spawn(async move |this, cx| {
                 while version.changed().await.is_ok() && this.update(cx, |_, cx| cx.notify()).is_ok() {}
             }),
+            cx.spawn(async move |this, cx| {
+                while kept.changed().await.is_ok() && this.update(cx, |_, cx| cx.notify()).is_ok() {}
+            }),
         ];
         Self {
             app,
             dictionaries,
             updates,
+            pictures,
             _fetching,
             desktop,
             tab: Tab::Appearance,
@@ -144,6 +152,7 @@ impl SettingsPage {
         if let Some(preferences) = &self.preferences {
             preferences.open();
         }
+        self.pictures.count();
         self.look_into_files(cx);
     }
 
@@ -165,6 +174,8 @@ impl SettingsPage {
         if looks.cards.iter().flat_map(|c| &c.rows).any(|r| r.id == id) {
             preferences::set_appearance(&self.app, &TEXTS, id, value);
             cx.emit(Recolour { chosen: id == rows::PALETTE });
+        } else if [stored::LIMIT, stored::KEPT].contains(&id) {
+            stored::set(&self.app, &self.pictures, &TEXTS, id, value);
         } else if id == version::VERSION && value == version::RESTART {
             cx.emit(Restart);
         } else if id == version::VERSION && value == version::PAGE {
@@ -185,6 +196,7 @@ impl SettingsPage {
     fn now(&mut self, cx: &App) -> Rc<Vec<Page>> {
         let mut looks = preferences::whole_appearance(&self.app, &TEXTS);
         looks.cards.push(preferences::window(&self.desktop, &TEXTS));
+        looks.cards.push(stored::card(&self.app, &self.pictures, &TEXTS));
         looks.cards.push(version::card(&self.updates, &self.desktop, &TEXTS));
         let theirs = self.preferences.as_ref().map(Preferences::pages).unwrap_or_default();
         let words = japanese::card(&self.dictionaries, &TEXTS);

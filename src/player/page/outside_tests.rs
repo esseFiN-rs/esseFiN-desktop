@@ -7,12 +7,13 @@ use std::time::Duration;
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::runtime;
 use essefin_engine::video::player::PlayerEvent;
-use fake_server::TOKEN;
+use fake_server::{Fake, TOKEN};
 use gpui_kit::TestAppContext;
 use zbus::{Connection, OwnedVariant, Variant};
 
 use super::Desk;
 use super::tests::{Watching, watch, watch_with};
+use crate::look::pictures::Gallery;
 use crate::player::Ask;
 use crate::system::bus::pair::{self, Ends, Saver};
 use crate::system::media::Command;
@@ -107,6 +108,31 @@ fn the_picture_is_a_file(cx: &mut TestAppContext) {
     let address = about["mpris:artUrl"].downcast_ref::<&str>().unwrap();
     assert!(std::path::Path::new(address.strip_prefix("file://").unwrap()).is_file(), "{address}");
     assert!(!format!("{about:?}").contains(TOKEN));
+}
+
+/// Nothing is kept on the disk, so there is no file: the desktop shows the film without a picture.
+#[gpui_kit::test]
+fn without_kept_pictures_the_desktop_has_the_rest(cx: &mut TestAppContext) {
+    let (mut w, panel, _ends) = on_a_desktop(cx);
+    w.t.cx.update(|_, cx| Gallery::store(cx).set_limit(0));
+    let asked = |fake: &Fake| fake.seen().iter().filter(|r| r.path.ends_with("/Images/Primary")).count();
+    for n in 1..=2 {
+        let tags = HashMap::from([("Primary".to_owned(), "p1".to_owned())]);
+        let film = trial::film(&w.fake, n, 60);
+        let before = asked(&w.fake);
+        w.play(BaseItemDto { image_tags: Some(tags), ..film });
+        w.t.until("the question for the picture", |_| asked(&w.fake) > before);
+        std::thread::sleep(Duration::from_millis(300));
+        w.after(100);
+        let about = panel.about();
+        assert_eq!(about["xesam:title"].downcast_ref::<&str>().unwrap(), format!("Film {n}"));
+        assert!(!about.contains_key("mpris:artUrl"), "{about:?}");
+        // And it is not asked for again and again.
+        let before = asked(&w.fake);
+        std::thread::sleep(Duration::from_millis(300));
+        w.after(1000);
+        assert_eq!((asked(&w.fake), panel.status()), (before, "Playing".into()));
+    }
 }
 
 /// What the screen saver hears next, while the window goes on.

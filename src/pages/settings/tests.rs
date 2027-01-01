@@ -1,5 +1,7 @@
 use essefin_engine::dictionaries::Dictionary;
 use essefin_engine::jellyfin::session::Session;
+use essefin_engine::preferences::Kind;
+use essefin_engine::runtime;
 use essefin_engine::settings::ColorStyle;
 use essefin_engine::settings::app::{AppSettings, PlayerControls};
 use essefin_engine::settings::desktop::DesktopSettings;
@@ -15,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{SettingsPage, Tab};
+use crate::look::pictures::Gallery;
 use crate::player::PlayerPage;
 use crate::trial::{self, Trial};
 
@@ -577,4 +580,40 @@ fn the_colour_is_chosen_by_seeing_it(cx: &mut TestAppContext) {
     p.click("pictureColours");
     assert_eq!((p.app.palette().0, p.app.picture_colours()), ("Teal", false));
     assert_eq!((dot(&mut p, 0).1, dot(&mut p, 2).1), (Some(false), Some(true)));
+}
+
+/// What they take is counted when the page opens, and both rows hold at once.
+#[gpui_kit::test]
+fn kept_pictures_have_a_limit_and_can_go(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    let store = p.t.cx.update(|_, cx| Gallery::store(cx));
+    let (client, url) = (p.session.client.clone(), format!("http://{}/Items/{:032x}/Images/Primary?tag=a", p.fake.addr, 1));
+    let load = |width| runtime::handle().block_on(store.file(client.clone(), url.clone(), width));
+    let kept = [100, 200].map(|width| load(width).expect("a file"));
+    let foreign = kept[0].with_file_name("holiday.jpg");
+    std::fs::write(&foreign, "mine").unwrap();
+    let says = |p: &mut Pages, what: &'static str| {
+        let page = p.t.page.clone();
+        p.t.until(what, |cx| page.read_with(cx, |page, _| {
+            let mut rows = page.shown.iter().flat_map(|page| &page.cards).flat_map(|card| &card.rows);
+            rows.any(|row| matches!(&row.kind, Kind::Actions { now, .. } if row.id == "clearPictures" && now.contains(what)))
+        }));
+    };
+    p.t.page.update(p.t.cx, |page, cx| page.opened(cx));
+    says(&mut p, "1 MB in use");
+    p.search("kept pictures");
+    p.click("clearPictures:clear");
+    says(&mut p, "1 MB freed");
+    assert_eq!((kept.each_ref().map(|file| file.exists()), foreign.exists()), ([false; 2], true));
+
+    assert_eq!(p.app.picture_store_mb(), 1024);
+    p.search("room for pictures");
+    p.click("pictureStore");
+    p.pick("Keep none");
+    assert_eq!(p.app.picture_store_mb(), 0);
+    assert_eq!(load(300), None);
+    p.click("pictureStore");
+    p.pick("2 GB");
+    assert_eq!(p.app.picture_store_mb(), 2048);
+    assert!(load(300).is_some());
 }

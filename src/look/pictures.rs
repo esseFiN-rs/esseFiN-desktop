@@ -59,9 +59,16 @@ pub struct Gallery {
 impl Global for Gallery {}
 
 impl Gallery {
-    /// Those fetched are kept in this folder too.
-    pub fn open(folder: &Path, cx: &mut App) {
-        cx.set_global(Self { loader: Pictures::new(folder.to_owned()), ledger: Ledger::new(BUDGET), held: HashMap::new(), settings: None });
+    /// Those fetched are kept in this folder too, up to so many megabytes.
+    pub fn open(folder: &Path, megabytes: u64, cx: &mut App) {
+        let loader = Pictures::new(folder.to_owned());
+        loader.set_limit(megabytes);
+        cx.set_global(Self { loader, ledger: Ledger::new(BUDGET), held: HashMap::new(), settings: None });
+    }
+
+    /// Where they are fetched and kept.
+    pub fn store(cx: &App) -> Pictures {
+        cx.global::<Self>().loader.clone()
     }
 
     /// Pictures come as this user wants them to.
@@ -277,6 +284,24 @@ mod tests {
         session.settings.set_enable_blurhash(false);
         session.settings.set_enable_fast_fadein(false);
         assert_eq!(manner(t.cx), (false, Duration::from_millis(400)));
+    }
+
+    /// The program starts with what was chosen.
+    #[gpui_kit::test]
+    fn the_folder_holds_what_was_chosen_from_the_start(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (client, url) = (trial::session(&fake).client.clone(), format!("http://{}/Items/{:032x}/Images/Primary?tag=a", fake.addr, 1));
+        let t = trial::page(cx, |_, _| gpui_kit::Empty);
+        let folder = t.pictures();
+        for (megabytes, kept) in [(0, false), (256, true)] {
+            let store = t.cx.update(|_, cx| {
+                Gallery::open(&folder, megabytes, cx);
+                Gallery::store(cx)
+            });
+            let (client, url) = (client.clone(), url.clone());
+            let file = essefin_engine::runtime::handle().block_on(store.file(client, url, 100));
+            assert_eq!((file.is_some(), folder.exists()), (kept, kept), "{megabytes} MB");
+        }
     }
 
     #[test]

@@ -229,7 +229,7 @@ fn set_up(settings: &AppSettings, cx: &mut TestAppContext) -> Folder {
     cx.update(|cx| {
         gpui_kit::init(cx);
         shell::bind_keys(cx);
-        Gallery::open(&pictures.0, cx);
+        Gallery::open(&pictures.0, settings.picture_store_mb(), cx);
         material::set_source(settings.palette().1, settings.color_style(), settings.theme(), None, cx);
     });
     pictures
@@ -322,6 +322,11 @@ fn start(storage: Storage, tokens: Arc<dyn TokenStore>, dictionaries: Dictionari
 }
 
 impl<V> Trial<'_, V> {
+    /// Where its pictures are kept.
+    pub fn pictures(&self) -> PathBuf {
+        self._pictures.0.clone()
+    }
+
     /// The program ends. (Its window's own context is let go by then, and cannot be the one to ask.)
     pub fn quit(self) {
         TestAppContext::clone(self.cx).quit();
