@@ -68,6 +68,7 @@ pub fn osd(state: &PlayerState, position: &Position, here: &Here) -> Osd {
         }),
         paused: state.paused,
         buffering: state.buffering,
+        loading: state.loading.is_some(),
         dim: state.dim as f32,
         can_seek: p.can_seek,
         at: long.then(|| part(position.at)),

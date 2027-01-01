@@ -30,7 +30,7 @@ fn open<'a>(fake: Fake, scope: Scope, text: &'static str, cx: &'a mut TestAppCon
             into.borrow_mut().push(match said {
                 Said::Open(route) => format!("open {}", route.to_path()),
                 Said::Became(route) => format!("became {}", route.to_path()),
-                Said::Play(start) => format!("play {}", start.items[start.index].name.clone().unwrap_or_default()),
+                Said::Play(start, _) => format!("play {}", start.items[start.index].name.clone().unwrap_or_default()),
                 _ => return,
             });
         })

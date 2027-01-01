@@ -27,7 +27,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::super::item_rows::text;
-use super::super::{Around, Said, context, dealt, load_problem_text};
+use super::super::{Around, Said, clicked, context, dealt, load_problem_text};
 use super::{DetailsPage, EntryDown, EntryUp};
 use crate::look::cards::{Dress, Spot, Touched, progress_on_picture};
 use crate::look::grid::{self, Grid};
@@ -36,6 +36,7 @@ use crate::look::material::Palette;
 use crate::look::pictures::{Source, picture};
 use crate::look::rows::{keys_of, mark_button};
 use crate::look::shelves::{self, Shelf, row_title};
+use crate::look::wait::{self, Clicked};
 use crate::look::walk;
 use crate::notes::{self, Note};
 use crate::words::{TEXTS, tr};
@@ -196,16 +197,18 @@ impl DetailsPage {
     pub(super) fn touched_list(&mut self, at: Spot, how: Touched, cx: &mut Context<Self>) {
         let Some(section) = self.lists.get(at.row).map(|list| list.section.clone()) else { return };
         if let Look::Scenes(_) = section.look {
-            if matches!(how, Touched::Open(_) | Touched::Play) {
-                self.state.scene(at.n).into_iter().for_each(|start| cx.emit(Said::Play(Box::new(start))));
+            let card = self.lists[at.row].shelf().and_then(|shelf| shelf.cards.get(at.n));
+            if matches!(how, Touched::Open(_) | Touched::Play) && let (Some(start), Some(card)) = (self.state.scene(at.n), card) {
+                // (Of its own: all scenes are of one item.)
+                cx.emit(Said::Play(Box::new(start), Clicked::Item(card.id.clone())));
             }
             return;
         }
+        let Some(item) = section.row.items.get(at.n) else { return };
         let plays = matches!(how, Touched::Open(_)) || how == Touched::Play && section.row.click == CardAction::PlayAllFromHere;
         if let Some(start) = plays.then(|| section.play_from(at.n)).flatten() {
-            return cx.emit(Said::Play(Box::new(start)));
+            return cx.emit(Said::Play(Box::new(start), clicked(item)));
         }
-        let Some(item) = section.row.items.get(at.n) else { return };
         let around = Around { click: section.row.click, context: None, options: Options::in_section(&section, at.n), select: None };
         if let Some(said) = dealt(&self.session, item, how, around) {
             cx.emit(said);
@@ -263,6 +266,7 @@ impl DetailsPage {
         });
         let at = Spot { row: n, n: i };
         let episodes = section.look == Look::Episodes;
+        let waits = !episodes && wait::is_on(&clicked(item), cx);
         let height = match section.look {
             Look::Episodes => EPISODE,
             Look::Schedule => PROGRAM,
@@ -306,6 +310,9 @@ impl DetailsPage {
             let wide = if section.look == Look::Guide { 80. } else { 32. };
             (!line.before.is_empty()).then(|| div().flex_none().w(px(wide)).text_sm().text_color(p.on_surface_variant).text_right().child(line.before.clone()).into_any_element())
         };
+        // An episode has the sign on its picture. Here it lies over the last button, which shows
+        // only under the pointer.
+        let sign = waits.then(|| div().absolute().top_0().bottom_0().right(px(8.)).w(px(32.)).child(wait::sign(28., 14., p)));
         div()
             .on_children_prepainted(move |bounds, _, _| {
                 if let Some(first) = bounds.first() {
@@ -344,6 +351,7 @@ impl DetailsPage {
             .child(self.words(&line, episodes, p))
             .when(!line.after.is_empty(), |d| d.child(div().flex_none().text_sm().text_color(p.on_surface_variant).child(line.after.clone())))
             .child(marks)
+            .children(sign)
             // (Scrolled to when Tab gets to it.)
             .a11y_disabled(false)
             .into_any_element()
@@ -383,6 +391,7 @@ impl DetailsPage {
             .child(div().absolute().inset_0().child(picture(source, line.picture_hash.clone()).corners(px(12.))))
             .children(done.map(|done| div().absolute().left_2().right_2().bottom_2().child(progress_on_picture(done, p))))
             .children(play)
+            .children(wait::is_on(&clicked(item), cx).then(|| wait::sign(40., 18., p)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.touched_list(at, Touched::Play, cx);

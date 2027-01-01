@@ -37,6 +37,7 @@ use crate::look::lists::problem;
 use crate::look::material::{Material as _, Palette};
 use crate::look::pictures::{Gallery, Source};
 use crate::look::shelves::{Shelf, Shelves};
+use crate::look::wait::{self, Clicked};
 use crate::look::walk::{self, Part, Walk};
 use crate::look::widgets::{back_button, scroll_page};
 use crate::notes::{self, Note};
@@ -65,6 +66,8 @@ pub fn bind_keys(cx: &mut App) {
 
 /// From the panel's edge to what is on the page.
 const SIDE: f32 = 32.;
+/// The button beside the large one.
+const FROM_BEGINNING: &str = "from-beginning";
 /// The time in "Ends at" goes on.
 const MINUTE: Duration = Duration::from_secs(60);
 /// The dialog that finds subtitles.
@@ -114,7 +117,6 @@ pub struct DetailsPage {
     _sources: Task<()>,
     _colour: Task<()>,
     _logo: Task<()>,
-    _asking: Task<()>,
 }
 
 /// The name as a picture. Whoever draws it himself lets go of it himself.
@@ -168,7 +170,6 @@ impl DetailsPage {
             _sources: Task::ready(()),
             _colour: Task::ready(()),
             _logo: Task::ready(()),
-            _asking: Task::ready(()),
         }
     }
 
@@ -332,25 +333,27 @@ impl DetailsPage {
     // ------------------------------------------------------------ what is done
 
     /// Waits for what plays, and hands it on.
-    fn begin(&mut self, start: impl Future<Output = Result<Start, NoStart>> + Send + 'static, window: &mut Window, cx: &mut Context<Self>) {
-        let start = runtime::handle().spawn(start);
-        self._asking = cx.spawn_in(window, async move |this, cx| {
+    fn begin(&self, button: &'static str, start: impl Future<Output = Result<Start, NoStart>> + Send + 'static, window: &mut Window, cx: &mut Context<Self>) {
+        let (start, clicked) = (runtime::handle().spawn(start), Clicked::Button(cx.entity_id(), button));
+        let by = clicked.clone();
+        let asking = cx.spawn_in(window, async move |this, cx| {
             let Ok(start) = start.await else { return };
             _ = this.update_in(cx, |_, window, cx| match start {
-                Ok(start) => cx.emit(Said::Play(Box::new(start))),
+                Ok(start) => cx.emit(Said::Play(Box::new(start), by)),
                 Err(key) => notes::show(Note::error(tr(key)), window, cx),
             });
         });
+        wait::asks(clicked, asking, cx);
     }
 
-    fn play(&mut self, from_beginning: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn play(&self, button: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let details = self.details.clone();
-        self.begin(async move { details.start(from_beginning).await }, window, cx);
+        self.begin(button, async move { details.start(button == FROM_BEGINNING).await }, window, cx);
     }
 
-    fn mix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn mix(&self, window: &mut Window, cx: &mut Context<Self>) {
         let details = self.details.clone();
-        self.begin(async move { details.mix().await }, window, cx);
+        self.begin("mix", async move { details.mix().await }, window, cx);
     }
 
     fn mark(&self, mark: Mark) {

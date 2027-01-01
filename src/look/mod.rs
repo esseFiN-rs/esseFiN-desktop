@@ -19,5 +19,6 @@ pub mod pictures;
 pub mod rows;
 pub mod scroll;
 pub mod shelves;
+pub mod wait;
 pub mod walk;
 pub mod widgets;

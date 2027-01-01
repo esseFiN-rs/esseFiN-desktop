@@ -27,6 +27,8 @@ pub struct Osd {
     pub paused: bool,
     /// It waits for data.
     pub buffering: bool,
+    /// The next title was asked for, and takes its time already.
+    pub loading: bool,
     /// How much black lies over the video, 0 to 1.
     pub dim: f32,
     pub can_seek: bool,

@@ -9,9 +9,10 @@ use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _,
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{LibraryPage, text};
+use super::{LibraryPage, SHUFFLE, text};
 use crate::look::lists::{Choices, OnPick, filter_chip};
 use crate::look::material::Palette;
+use crate::look::wait::{self, Clicked};
 use crate::look::walk;
 use crate::look::widgets::{headline_text, icon_button};
 use crate::words::tr;
@@ -33,9 +34,17 @@ impl LibraryPage {
         // It did not come: there is nothing to put in order, only the button to try again.
         let came = s.problem.is_none() || !self.is_bare();
         let button = |id, icon, tip: &str| icon_button(id, icon, tr(tip));
-        let play = has.play_all.then(|| button("play-all", Lucide::Play, "HeaderPlayAll").disabled(none).on_click(cx.listener(|this, _, window, cx| this.play_all(false, window, cx))));
+        let page = cx.entity_id();
+        let waits = |id| wait::is_on(&Clicked::Button(page, id), cx);
+        let (plays, shuffles) = (waits("play-all"), waits(SHUFFLE));
+        let play = has.play_all.then(|| {
+            button("play-all", Lucide::Play, "HeaderPlayAll").disabled(none).loading(plays).on_click(cx.listener(|this, _, window, cx| this.play_all("play-all", window, cx)))
+        });
         let shuffle = has.shuffle.then(|| {
-            button("shuffle-all", Lucide::Shuffle, "Shuffle").disabled(s.total.unwrap_or(0) < 2).on_click(cx.listener(|this, _, window, cx| this.play_all(true, window, cx)))
+            button(SHUFFLE, Lucide::Shuffle, "Shuffle")
+                .disabled(s.total.unwrap_or(0) < 2)
+                .loading(shuffles)
+                .on_click(cx.listener(|this, _, window, cx| this.play_all(SHUFFLE, window, cx)))
         });
         let queue = has.queue.then(|| button("queue-all", Lucide::ListPlus, "AddToPlayQueue").disabled(none).on_click(cx.listener(|this, _, window, cx| this.queue_all(window, cx))));
         let reset = has.reset.then(|| {

@@ -10,6 +10,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
 
 use super::LibraryPage;
+use crate::look::wait::{self, Clicked};
 use crate::pages::Said;
 use crate::trial::{self, Trial};
 
@@ -64,7 +65,7 @@ fn said(page: &Entity<LibraryPage>, cx: &mut VisualTestContext) -> std::rc::Rc<s
         cx.subscribe(page, move |_, said: &Said, _| {
             into.borrow_mut().push(match said {
                 Said::Open(route) => route.to_path(),
-                Said::Play(start) => format!("play {} from {}", start.items.len(), start.index),
+                Said::Play(start, _) => format!("play {} from {}", start.items.len(), start.index),
                 Said::Queue(items) => format!("queue {}", items.len()),
                 Said::Mix(id) => format!("mix {id}"),
                 Said::Menu(asked) => format!("menu {}", asked.item.name.clone().unwrap_or_default()),
@@ -448,6 +449,35 @@ fn a_row_that_became_too_long_has_arrows(cx: &mut TestAppContext) {
     assert!(!there(t.cx, ("on", 0usize)));
 }
 
+/// The server is asked for all of them first. The sign is in the place of the icon, and what was
+/// clicked last is what plays.
+#[gpui_kit::test]
+fn playing_all_says_that_it_takes_long(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 40, cx);
+    let page = t.page.clone();
+    let heard = said(&page, t.cx);
+    fake.rule(Rule { path: "/Items?limit=300".into(), delay: Duration::from_millis(400), ..Default::default() });
+    let buttons = ["play-all", "shuffle-all"];
+    let waits = |cx: &mut VisualTestContext| buttons.map(|id| cx.update(|_, cx| wait::is_on(&Clicked::Button(page.entity_id(), id), cx)));
+    let places = |cx: &mut VisualTestContext| ["play-all", "shuffle-all", "look"].map(|id| cx.update(|window, _| window.find(id).bounds()));
+    let before = places(t.cx);
+    for (id, now) in [("play-all", [true, false]), ("shuffle-all", [false, true])] {
+        t.cx.update(|window, cx| window.click(id, cx));
+        t.cx.executor().advance_clock(Duration::from_millis(250));
+        t.cx.run_until_parked();
+        assert_eq!(waits(t.cx), [false; 2], "{id}");
+        t.cx.executor().advance_clock(Duration::from_millis(100));
+        t.cx.run_until_parked();
+        assert_eq!((waits(t.cx), places(t.cx)), (now, before), "{id}");
+    }
+    t.until("the films", |_| heard.borrow().iter().any(|said| said.starts_with("play")));
+    assert_eq!(waits(t.cx), [false; 2]);
+    std::thread::sleep(Duration::from_millis(500));
+    t.cx.run_until_parked();
+    assert_eq!(heard.borrow().iter().filter(|said| said.starts_with("play")).count(), 1, "{:?}", heard.borrow());
+}
+
 // --------------------------------------------------------------- selecting
 
 #[gpui_kit::test]
@@ -497,6 +527,27 @@ fn the_bar_leaves_room_for_the_last_films(cx: &mut TestAppContext) {
         page.update(t.cx, |page, _| page.library.stop_selecting());
         t.until("no bar", |cx| !there(cx, "selection"));
         assert_eq!(offset(&t), before, "{look}");
+    }
+}
+
+/// There may be thousands of them, and the list has them too.
+#[gpui_kit::test]
+fn the_heights_are_not_copied_for_every_picture(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 60, cx);
+    let page = t.page.clone();
+    for selects in [false, true] {
+        if selects {
+            page.update(t.cx, |page, _| page.library.select(0));
+            t.until("the bar", |cx| there(cx, "selection"));
+        }
+        let heights = |t: &Trial<LibraryPage>| page.read_with(t.cx, |page, _| page.frame.sizes.as_ptr());
+        let before = heights(&t);
+        for _ in 0..3 {
+            page.update(t.cx, |_, cx| cx.notify());
+            t.cx.run_until_parked();
+        }
+        assert_eq!(heights(&t), before, "{selects}");
     }
 }
 

@@ -34,6 +34,7 @@ use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::rows::keys_of;
 use crate::look::shelves::{self, Shelf, Shelves, picture_width, row_title};
+use crate::look::wait::{self, Clicked};
 use crate::look::walk::{Part, Walk};
 use crate::look::widgets::{empty_state, headline, scroll_page};
 use crate::pages::{Around, Said, backdrop, dealt};
@@ -272,6 +273,7 @@ impl HomePage {
         let open = route_for_item(&b.top.item, None);
         // What was not watched yet begins at its beginning.
         let start = Start::resume(b.top.item.clone());
+        let play = Clicked::Button(cx.entity_id(), "banner-play");
         let corner = px(24.);
         div()
             .relative()
@@ -337,7 +339,8 @@ impl HomePage {
                                             .primary()
                                             .icon(Icon::new(Lucide::Play))
                                             .label(b.play.clone())
-                                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Said::Play(Box::new(start.clone()))))),
+                                            .loading(wait::is_on(&play, cx))
+                                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Said::Play(Box::new(start.clone()), play.clone())))),
                                     )
                                     .child(pill("banner-details").outline().label(tr("ButtonDetails")).on_click(opens(&open, cx))),
                             ),

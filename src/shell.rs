@@ -33,6 +33,7 @@ use crate::look::mark::mark;
 use crate::look::material::{self, DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
+use crate::look::wait::{self, Clicked};
 use crate::look::walk;
 use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header, progress};
 use crate::notes::{self, Note};
@@ -130,6 +131,16 @@ pub fn finish_at_the_end(sign_in: SignIn, cx: &mut App) {
         }
         system::updates::start_again(cx);
         async {}
+    })
+    .detach();
+}
+
+/// The system wants the program to end, or somebody does in its terminal. It ends as it does by
+/// itself, and the server still hears where a video stopped.
+pub fn end_when(asked: impl Future<Output = ()> + 'static, end: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        asked.await;
+        cx.update(end);
     })
     .detach();
 }
@@ -591,8 +602,12 @@ impl Shell {
     fn said(&mut self, said: &Said, window: &mut Window, cx: &mut Context<Self>) {
         match said {
             Said::Open(route) => self.open(route.as_ref().clone(), window, cx),
-            Said::Play(start) => self.play(start.as_ref().clone(), window, cx),
+            Said::Play(start, clicked) => {
+                wait::plays(clicked, start.items.get(start.index).and_then(|item| item.id.as_deref()), cx);
+                self.play(start.as_ref().clone(), window, cx);
+            }
             Said::Mix(id) => {
+                wait::plays(&Clicked::Item(id.clone()), Some(id), cx);
                 if let Some(player) = &self.player {
                     player.read(cx).engine().play_mix(id.clone());
                 }
@@ -1384,7 +1399,7 @@ mod tests {
     use essefin_engine::jellyfin::sign_in::{QuickConnect, SignInState};
     use essefin_engine::jellyfin::tokens::{MemoryTokens, TokenStore as _};
     use essefin_engine::settings::storage::Storage;
-    use fake_server::{Answer, Rule, SERVER_ID};
+    use fake_server::{Answer, Fake, Rule, SERVER_ID};
     use gpui_kit::{Focusable as _, Role, TestAppContext};
     use gpui_kit::test::TestWindowExt as _;
 
@@ -1545,7 +1560,7 @@ mod tests {
         t.until("home", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::SignedIn(..))));
         shell.read_with(t.cx, |shell, _| shell.sign_in.sign_out());
         assert!(tokens.get(SERVER_ID).is_some());
-        t.cx.quit();
+        t.quit();
         assert_eq!(tokens.get(SERVER_ID), None);
     }
 
@@ -1653,19 +1668,110 @@ mod tests {
         t.until("home once more", |cx| shell.read_with(cx, |shell, _| *shell.places.now() == crate::places::HOME));
     }
 
+    /// The server took its time over what was clicked first. Something else plays by then, and goes on.
+    #[gpui_kit::test]
+    fn what_was_clicked_last_plays(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(40);
+        trial::begun(&fake, trial::film(&fake, 1, 60), 10);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        let there = |cx: &mut gpui_kit::VisualTestContext, id: &'static str| cx.update(|window, _| window.try_find(id).is_some());
+        t.until("the large button", |cx| there(cx, "banner-play"));
+        let films = Route::Library { kind: LibraryKind::Movies, parent_id: Some(format!("{:032x}", 15)), collection_type: None, tab: Some(0) };
+        shell.update_in(t.cx, |shell, window, cx| shell.go(films, window, cx));
+        t.until("the films", |cx| cx.update(|window, _| window.try_find(("card", 0usize)).is_some()));
+        fake.rule(Rule { path: "/Items?limit=300".into(), delay: Duration::from_millis(900), ..Default::default() });
+        t.cx.update(|window, cx| window.click("play-all", cx));
+        t.until("the question what to play", |_| fake.seen().iter().any(|r| r.path == "/Items" && r.query.contains("limit=300")));
+        t.cx.simulate_keystrokes("alt-left");
+        t.until("home", |cx| there(cx, "banner-play"));
+        t.cx.update(|window, cx| window.click("banner-play", cx));
+        let playing = |cx: &gpui_kit::VisualTestContext| {
+            let player = shell.read_with(cx, |shell, cx| shell.player.as_ref().unwrap().read(cx).engine());
+            let state = player.watch().borrow().clone();
+            state.playing.and_then(|playing| playing.item.name.clone())
+        };
+        t.until("the film", |cx| playing(cx).as_deref() == Some("Film 1"));
+        let end = std::time::Instant::now() + Duration::from_millis(1300);
+        t.until("the late answer", |cx| {
+            assert_eq!(playing(cx).as_deref(), Some("Film 1"));
+            std::time::Instant::now() > end
+        });
+    }
+
+    /// The server is asked which episode of a series comes next. A quick answer would only flicker.
+    #[gpui_kit::test]
+    fn a_card_says_that_its_start_takes_long(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("the libraries", |cx| shell.read_with(cx, |shell, cx| shell.libraries(cx).len() > 1));
+        shell.update_in(t.cx, |shell, window, cx| {
+            let shows = shell.libraries(cx)[1].route.clone();
+            shell.go(shows, window, cx);
+        });
+        let card = |n: usize| ("card", n);
+        t.until("the shows", |cx| cx.update(|window, _| window.try_find(card(1)).is_some()));
+        let places = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, _| [0, 1].map(|n| window.find(card(n)).bounds()));
+        let signs = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| [0, 1].map(|n| window.try_find(card(n)).is_some() && window.within(card(n)).try_find("waits").is_some()))
+        };
+        let before = places(t.cx);
+        fake.rule(Rule { path: "/Shows/".into(), delay: Duration::from_millis(900), ..Default::default() });
+        t.cx.update(|window, cx| window.hover(card(0), cx));
+        t.cx.update(|window, cx| window.within(card(0)).click("play-card", cx));
+        let clicked = std::time::Instant::now();
+        t.cx.run_until_parked();
+        assert_eq!(signs(t.cx), [false; 2]);
+        t.until("the sign", |cx| signs(cx) == [true, false]);
+        assert!(clicked.elapsed() >= Duration::from_millis(290));
+        assert_eq!(places(t.cx), before);
+        t.until("the player", |cx| shell.read_with(cx, |shell, cx| shell.watching(cx).is_some()));
+        t.cx.simulate_keystrokes("escape");
+        t.until("the shows again", |cx| cx.update(|window, _| window.try_find(card(0)).is_some()));
+        assert_eq!(signs(t.cx), [false; 2]);
+    }
+
+    fn heard(fake: &Fake, path: &str) -> bool {
+        fake.seen().iter().any(|r| r.path == path)
+    }
+
+    /// The program, with a film in it.
+    fn watching<'a>(fake: &Fake, cx: &'a mut TestAppContext) -> Trial<'a, Shell> {
+        trial::begun(fake, trial::film(fake, 1, 60), 10);
+        let (storage, tokens) = trial::again(fake);
+        let mut t = trial::open(storage, tokens, cx);
+        t.until("the large button", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
+        t.cx.update(|window, cx| window.click("banner-play", cx));
+        t.until("the film", |_| heard(fake, "/Sessions/Playing"));
+        t
+    }
+
     /// The program ends over a film: the server keeps the place all the same.
     #[gpui_kit::test]
     fn the_end_of_the_program_says_where_the_film_was(cx: &mut TestAppContext) {
         let fake = trial::server();
-        trial::begun(&fake, trial::film(&fake, 1, 60), 10);
-        let (storage, tokens) = trial::again(&fake);
-        let mut t = trial::open(storage, tokens, cx);
-        t.until("the large button", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
-        t.cx.update(|window, cx| window.click("banner-play", cx));
-        let heard = |path: &str| fake.seen().iter().any(|r| r.path == path);
-        t.until("the film", |_| heard("/Sessions/Playing"));
-        t.cx.quit();
-        assert!(heard("/Sessions/Playing/Stopped"));
+        watching(&fake, cx).quit();
+        assert!(heard(&fake, "/Sessions/Playing/Stopped"));
+    }
+
+    /// So it does when the system wants it to end: somebody logs out.
+    #[gpui_kit::test]
+    fn told_to_end_it_says_where_the_film_was(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let t = watching(&fake, cx);
+        t.cx.update(|_, cx| {
+            let asked = cx.background_executor().timer(Duration::from_secs(5));
+            super::end_when(asked, |cx| cx.shutdown(), cx);
+        });
+        t.cx.run_until_parked();
+        assert!(!heard(&fake, "/Sessions/Playing/Stopped"));
+        t.cx.executor().advance_clock(Duration::from_secs(5));
+        t.cx.run_until_parked();
+        assert!(heard(&fake, "/Sessions/Playing/Stopped"));
     }
 
     /// It says how far it is, and waits: something may be playing.
@@ -1701,7 +1807,7 @@ mod tests {
         t.cx.run_until_parked();
         assert_ne!(std::fs::read(&exe).unwrap(), old);
         assert!(!started.exists(), "this one ends first");
-        t.cx.quit();
+        t.quit();
         let end = std::time::Instant::now() + Duration::from_secs(5);
         while !started.exists() {
             assert!(std::time::Instant::now() < end, "waited for the new version");

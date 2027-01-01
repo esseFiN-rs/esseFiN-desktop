@@ -30,13 +30,15 @@ use gpui_kit::*;
 use crate::look::cards::Touched;
 use crate::look::material::Palette;
 use crate::look::pictures::Source;
+use crate::look::wait::Clicked;
 use crate::words::{TEXTS, tr};
 use item_menu::{Asked, Select};
 
 /// What a page asks of the window around it.
 pub enum Said {
     Open(Box<Route>),
-    Play(Box<Start>),
+    /// What was clicked for it goes with it.
+    Play(Box<Start>, Clicked),
     /// After what plays.
     Queue(Vec<BaseItemDto>),
     /// A mix that begins with this item.
@@ -84,10 +86,15 @@ pub struct Around {
     pub select: Option<Select>,
 }
 
+/// What is clicked where this item stands: its card, its row or a line of its menu.
+pub fn clicked(item: &BaseItemDto) -> Clicked {
+    Clicked::Item(item.id.clone().unwrap_or_default())
+}
+
 /// What comes of a touch on a card. The list it stands in, from this one on, is the page's own
 /// business: none here for [`CardAction::PlayAllFromHere`].
 pub fn dealt(session: &Session, item: &BaseItemDto, how: Touched, around: Around) -> Option<Said> {
-    let play = || Said::Play(Box::new(Start::resume(item.clone())));
+    let play = || Said::Play(Box::new(Start::resume(item.clone())), clicked(item));
     match how {
         Touched::Open(_) => match item_action(around.click, item) {
             CardAction::Link => Some(Said::Open(Box::new(route_for_item(item, around.context.as_deref())))),

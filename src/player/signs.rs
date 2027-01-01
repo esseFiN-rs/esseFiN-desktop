@@ -126,6 +126,7 @@ impl Signs {
         self.waits = if osd.buffering && osd.cover.is_none() { self.waits.or(Some(now)) } else { None };
         // Rings turn.
         osd.cover.is_some()
+            || osd.loading
             || self.waits.is_some()
             || [&self.covers, &self.told, &self.flash.shown, &self.skip.shown].iter().any(|g| g.moves(now))
     }
@@ -258,7 +259,9 @@ impl Controls {
         if dim > 0. {
             all.push(div().absolute().size_full().bg(black().opacity(dim)).into_any_element());
         }
-        if signs.waits.is_some_and(|since| now.saturating_duration_since(since) >= WAIT) {
+        // (Before it says that a title is loading, the engine waited itself.)
+        let loads = self.osd.loading && self.osd.cover.is_none();
+        if loads || signs.waits.is_some_and(|since| now.saturating_duration_since(since) >= WAIT) {
             all.push(centred(disc("buffering", 80., 0.5, st).child(ring(52., now, still, st)), self.free.middle, self.free.sheet, fit).into_any_element());
         }
         if let Some(((icon, text), shown)) = signs.flash.at(now) {
@@ -408,8 +411,14 @@ mod tests {
         assert!(s.place("buffering").is_none());
         s.after(100);
         assert_eq!(s.place("buffering").unwrap(), middle(80., 80.));
+        s.show(osd());
+        s.after(10);
+        assert!(s.place("buffering").is_none());
+        // The engine says so only when a title takes long: no second wait.
+        s.show(Osd { loading: true, ..osd() });
+        assert_eq!(s.place("buffering").unwrap(), middle(80., 80.));
         // The cover has a ring of its own.
-        s.show(Osd { buffering: true, ..covered("") });
+        s.show(Osd { buffering: true, loading: true, ..covered("") });
         assert!(s.place("buffering").is_none());
         s.show(osd());
         assert!(s.place("buffering").is_none());

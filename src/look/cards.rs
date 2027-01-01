@@ -17,6 +17,7 @@ use super::icons::icon_for;
 use super::material::Palette;
 use super::pictures::{Source, picture};
 use super::rows::keys_of;
+use super::wait::{self, Clicked};
 use super::walk::{Part, Walk};
 use crate::words::tr;
 
@@ -272,7 +273,8 @@ impl Card<'_> {
                                 .child(buttons);
                             d.child(over)
                         }
-                    }),
+                    })
+                    .when(wait::is_on(&Clicked::Item(model.id.clone()), cx), |d| d.child(wait::sign(48., 22., p))),
             )
             .child(
                 v_flex()

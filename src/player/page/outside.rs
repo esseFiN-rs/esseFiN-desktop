@@ -129,7 +129,10 @@ impl PlayerPage {
             Command::Play => p.set_paused(false),
             Command::Pause => p.set_paused(true),
             Command::PlayPause => p.play_pause(false),
-            Command::Stop => p.stop(),
+            Command::Stop => {
+                crate::look::wait::stops(cx);
+                p.stop();
+            }
             Command::Next => p.next_track(),
             Command::Previous => p.previous_track(),
             Command::Forward => p.skip(1),

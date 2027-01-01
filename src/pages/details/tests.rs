@@ -7,10 +7,11 @@ use essefin_engine::jellyfin::route::{DetailsTarget, Route};
 use fake_server::{Answer, Fake, Rule};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ElementId, Modifiers, TestAppContext, VisualTestContext, point, px, size};
+use gpui_kit::{Bounds, ElementId, Modifiers, Pixels, TestAppContext, VisualTestContext, Window, point, px, size};
 use serde_json::{Value, json};
 
 use super::DetailsPage;
+use crate::look::wait::{self, Clicked};
 use crate::pages::Said;
 use crate::trial::{self, Trial};
 
@@ -47,7 +48,7 @@ fn open(fake: Fake, n: u32, cx: &mut TestAppContext) -> Stage<'_> {
                 Said::Open(route) => format!("open {}", route.to_path()),
                 Said::Became(route) => format!("became {}", route.to_path()),
                 Said::Instead(route) => format!("instead {}", route.to_path()),
-                Said::Play(start) => format!(
+                Said::Play(start, _) => format!(
                     "play {} of {} at {:?} audio {:?} subtitle {:?}",
                     start.items.get(start.index).and_then(|i| i.name.clone()).unwrap_or_default(),
                     start.items.len(),
@@ -517,6 +518,61 @@ fn scenes_start_where_they_are(cx: &mut TestAppContext) {
         window.click_at(("Scenes0", 1usize), point(px(60.), high - px(16.)), cx);
     });
     s.hears("at Some(90)");
+    // Should that take long, this scene says so: not the other, nor the button far above it.
+    starts_slowly(&mut s);
+    let (_, before) = signs(s.t.cx, "Scenes0", 2);
+    s.click(("Scenes0", 1usize));
+    assert_eq!(signs(s.t.cx, "Scenes0", 2), (vec![false, true], before));
+    assert!(!s.t.cx.update(|_, cx| wait::is_on(&Clicked::Item(id(100)), cx)));
+}
+
+/// Nothing plays yet: the engine waits for the server with whatever is clicked.
+fn starts_slowly(s: &mut Stage) {
+    let page = s.t.page.clone();
+    s.t.cx.update(|_, cx| {
+        let told = cx.subscribe(&page, |_, said: &Said, cx| {
+            if let Said::Play(start, clicked) = said {
+                let id = start.items[start.index].id.clone();
+                wait::plays(clicked, id.as_deref(), cx);
+                wait::loads(id.as_deref(), cx);
+            }
+        });
+        told.detach();
+    });
+}
+
+/// Whether each of these has the sign, and where they and the names in them are.
+fn signs(cx: &mut VisualTestContext, list: &'static str, many: usize) -> (Vec<bool>, Vec<Bounds<Pixels>>) {
+    let all = |window: &mut Window| (0..many).map(|n| (window.within((list, n)).try_find("waits").is_some(), window.find((list, n)).bounds())).unzip();
+    cx.update(|window, _| all(window))
+}
+
+/// The lines of a playlist have no picture, and its films can take as long as others.
+#[gpui_kit::test]
+fn a_line_says_that_its_start_takes_long(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.more(24);
+    answers(&fake, &format!("/Playlists/{}/Users", id(PLAYLIST)), json!({ "UserId": "u", "CanEdit": true }));
+    for handles in [true, false] {
+        if !handles {
+            answers(&fake, &format!("/Playlists/{}/Users", id(PLAYLIST)), json!({ "UserId": "u", "CanEdit": false }));
+        }
+        let mut s = open(fake.clone(), PLAYLIST, cx);
+        s.show(("List0", 2usize));
+        let grip = |cx: &mut VisualTestContext| cx.update(|window, _| window.within(("List0", 1usize)).try_find("grip").is_some());
+        s.t.until("the handles", |cx| grip(cx) == handles);
+        starts_slowly(&mut s);
+        let (none, before) = signs(s.t.cx, "List0", 3);
+        assert_eq!(none, [false; 3]);
+        s.click(("List0", 1usize));
+        assert_eq!(signs(s.t.cx, "List0", 3), (vec![false, true, false], before), "{handles}");
+        // Over the button that shows only under the pointer: it covers no number and no time.
+        let centers = s.t.cx.update(|window, _| ["waits", "row-more"].map(|id| window.within(("List0", 1usize)).find(id).bounds().center()));
+        assert_eq!(centers[0], centers[1]);
+        s.t.cx.update(|_, cx| wait::loads(None, cx));
+        s.t.cx.run_until_parked();
+        assert_eq!(signs(s.t.cx, "List0", 3).0, [false; 3]);
+    }
 }
 
 #[gpui_kit::test]

@@ -58,6 +58,7 @@ use picture::Tries;
 use small::Small;
 use crate::look::material::{self, on_video};
 use crate::look::pictures::{Gallery, Source};
+use crate::look::wait;
 use crate::notes::Note;
 use crate::system::Bus;
 use crate::system::screens::Place;
@@ -412,6 +413,7 @@ impl PlayerPage {
         if let Some(why) = self.state.missing.as_ref().filter(|_| before.missing.is_none()) {
             log::error!("nothing can be played: {why}");
         }
+        wait::loads(self.state.loading.as_deref(), cx);
         self.tell_outside(window, cx);
         self.show(cx);
         cx.notify();
@@ -661,8 +663,14 @@ impl PlayerPage {
             return self.player.open_delay_bar(false);
         }
         if !self.close_info(cx) {
-            self.player.leave();
+            self.leave(cx);
         }
+    }
+
+    /// The user is done with it, and with what was to play next.
+    fn leave(&self, cx: &mut App) {
+        wait::stops(cx);
+        self.player.leave();
     }
 
     fn fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -678,7 +686,7 @@ impl PlayerPage {
         let p = &self.player;
         match ask {
             Ask::PlayPause => p.play_pause(false),
-            Ask::Stop => p.leave(),
+            Ask::Stop => self.leave(cx),
             Ask::SeekTo(at) => p.seek_part(f64::from(*at)),
             Ask::Skip(side) => p.skip(if *side == Side::Back { -1 } else { 1 }),
             Ask::Previous => p.previous_track(),
