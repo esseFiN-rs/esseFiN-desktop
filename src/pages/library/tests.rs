@@ -530,6 +530,27 @@ fn the_bar_leaves_room_for_the_last_films(cx: &mut TestAppContext) {
     }
 }
 
+/// There may be thousands of them, and the list has them too.
+#[gpui_kit::test]
+fn the_heights_are_not_copied_for_every_picture(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 60, cx);
+    let page = t.page.clone();
+    for selects in [false, true] {
+        if selects {
+            page.update(t.cx, |page, _| page.library.select(0));
+            t.until("the bar", |cx| there(cx, "selection"));
+        }
+        let heights = |t: &Trial<LibraryPage>| page.read_with(t.cx, |page, _| page.frame.sizes.as_ptr());
+        let before = heights(&t);
+        for _ in 0..3 {
+            page.update(t.cx, |_, cx| cx.notify());
+            t.cx.run_until_parked();
+        }
+        assert_eq!(heights(&t), before, "{selects}");
+    }
+}
+
 #[gpui_kit::test]
 fn deleting_asks_first_and_escape_keeps_them(cx: &mut TestAppContext) {
     let fake = trial::server();

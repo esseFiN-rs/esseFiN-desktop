@@ -235,7 +235,8 @@ impl LibraryPage {
         // (The bar of a selection lies over the last row, which can be scrolled out from under it.)
         let foot = px(if self.state.selection.active() { BAR + FOOT } else { FOOT });
         if self.frame.of == of && !self.frame.sizes.is_empty() {
-            if let Some(last) = Rc::make_mut(&mut self.frame.sizes).last_mut().filter(|_| self.frame.foot != foot) {
+            // (The list has them too: they are copied, and not for every picture.)
+            if self.frame.foot != foot && let Some(last) = Rc::make_mut(&mut self.frame.sizes).last_mut() {
                 last.height += foot - std::mem::replace(&mut self.frame.foot, foot);
             }
             return;
