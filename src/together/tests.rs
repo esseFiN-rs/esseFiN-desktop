@@ -1,5 +1,9 @@
 //! The button in the title bar, in the whole window, with somebody else at the same server.
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::preferences::Kind;
 use essefin_engine::runtime;
@@ -9,6 +13,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{KeyUpEvent, Keystroke, Role, TestAppContext};
 use serde_json::Value;
 
+use crate::look::wait::{self, Clicked};
 use crate::shell::Shell;
 use crate::trial::{self, Trial};
 
@@ -195,4 +200,64 @@ fn the_mouse_opens_it_for_the_keys_too(cx: &mut TestAppContext) {
     assert!(there(&mut t, "together-panel") && focused(&mut t, "group-create"));
     key(&mut t, "escape");
     assert!(!there(&mut t, "together-panel"));
+}
+
+/// A page still asked what to play when somebody joins: that does not break into the film of the group.
+#[gpui_kit::test]
+fn who_joins_takes_back_what_was_clicked(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let ben = trial::another(&fake, "ben");
+    runtime::handle().block_on(ben.together().create("Evening".into())).unwrap();
+    let mut t = open(&fake, cx);
+    click(&mut t, "together");
+    t.until("the group", |cx| cx.update(|window, _| window.try_find(("group-join", 0usize)).is_some()));
+    let answered = Rc::<Cell<bool>>::default();
+    let done = answered.clone();
+    t.cx.update(|window, cx| {
+        let question = cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            done.set(true);
+        });
+        wait::asks(Clicked::Item("another".into()), question, cx);
+        window.click(("group-join", 0usize), cx);
+    });
+    until(&mut t, "that it is in", "group-here");
+    t.cx.executor().advance_clock(Duration::from_millis(1100));
+    t.cx.run_until_parked();
+    assert!(!answered.get());
+}
+
+/// The panel goes when the film comes, and the player has the keys from then on.
+#[gpui_kit::test]
+fn the_film_takes_the_keys_from_the_panel(cx: &mut TestAppContext) {
+    for by_key in [false, true] {
+        let fake = trial::server();
+        let ben = trial::another(&fake, "ben");
+        runtime::handle().block_on(ben.together().create("Evening".into())).unwrap();
+        let mut t = open(&fake, cx);
+        if by_key {
+            until(&mut t, "the cards", "banner-play");
+            tab_to(&mut t, "together");
+            key(&mut t, "enter");
+        } else {
+            click(&mut t, "together");
+        }
+        t.until("the group", |cx| cx.update(|window, _| window.try_find(("group-join", 0usize)).is_some()));
+        t.cx.update(|window, cx| window.click(("group-join", 0usize), cx));
+        until(&mut t, "that it is in", "group-here");
+        let film = trial::film_by_id(&fake, 1, 60);
+        ben.play(Start::from(film).items, PlayOptions::default());
+        let player = t.page.read_with(t.cx, |shell, cx| shell.player().unwrap().read(cx).engine());
+        let now = || player.watch().borrow().clone();
+        t.until("the film", |_| now().open && now().cover.is_none() && !now().paused);
+        t.cx.run_until_parked();
+        key(&mut t, "space");
+        t.until("the pause", |_| now().paused);
+        key(&mut t, "escape");
+        t.until("the end here", |_| !now().open);
+        t.cx.run_until_parked();
+        key(&mut t, "down");
+        key(&mut t, "f1");
+        assert!(there(&mut t, "shortcuts"), "{by_key}: the keys are somewhere");
+    }
 }

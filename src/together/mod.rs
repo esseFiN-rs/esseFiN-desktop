@@ -161,8 +161,10 @@ impl Together {
         self.asks(async move { player.together().create(name.into()).await }, cx);
     }
 
+    /// What was clicked before was for this one alone, and does not break into what the group plays.
     fn join(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+        wait::stops(cx);
         let player = self.player.clone();
         self.asks(async move { player.together().join(id).await }, cx);
     }

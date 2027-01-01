@@ -8,7 +8,7 @@ use futures_channel::oneshot::Sender;
 use gpui_kit::test::TestWindowExt as _;
 use essefin_engine::settings::app::PlayerRightClick;
 use essefin_engine::video::player::{PlayerEvent, PlayerState};
-use gpui_kit::{ElementId, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, WindowId, point, px, size};
+use gpui_kit::{ElementId, KeyUpEvent, Keystroke, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, WindowId, point, px, size};
 
 use super::tests::{Watching, right_click, watch};
 use crate::player::Ask;
@@ -238,4 +238,40 @@ fn a_message_keeps_the_mouse_and_leaves_the_keys(cx: &mut TestAppContext) {
     assert_eq!(w.notes(), 0);
     w.t.cx.simulate_keystrokes("escape");
     w.closes();
+}
+
+/// Who closes a message with the keys, or whose message goes by itself, still has the player.
+#[gpui_kit::test]
+fn a_message_gives_the_keys_back(cx: &mut TestAppContext) {
+    for closes in [Some("enter"), Some("escape"), None] {
+        let mut w = watch(cx);
+        w.film(1);
+        let page = w.t.page.clone();
+        page.update_in(w.t.cx, |p, window, cx| p.heard(PlayerEvent::Say("Ben joined".into()), window, cx));
+        w.after(300);
+        let on_it = |cx: &mut VisualTestContext| cx.update(|window, _| window.try_find("close-note").is_some_and(|it| it.focused() == Some(true)));
+        for _ in 0..40 {
+            if on_it(w.t.cx) {
+                break;
+            }
+            w.t.cx.simulate_keystrokes("tab");
+            w.t.cx.run_until_parked();
+        }
+        assert!(on_it(w.t.cx), "Tab gets to it");
+        if let Some(key) = closes {
+            w.t.cx.simulate_keystrokes(key);
+            w.t.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+            w.after(300);
+        } else {
+            w.after(11_000);
+        }
+        w.t.cx.update(|window, cx| window.render_frame(cx));
+        assert_eq!(w.notes(), 0);
+        // (Space would press the button that had them before.)
+        assert!(!w.state().volume.muted, "{closes:?}");
+        w.t.cx.simulate_keystrokes("m");
+        w.until("that it is mute", |s| s.volume.muted);
+        w.t.cx.simulate_keystrokes("escape");
+        w.closes();
+    }
 }

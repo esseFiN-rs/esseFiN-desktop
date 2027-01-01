@@ -131,6 +131,8 @@ struct Shown {
     left: Option<Duration>,
     began: Instant,
     over: Option<Task<()>>,
+    /// One of its buttons may have the keys.
+    focus: FocusHandle,
 }
 
 impl Shown {
@@ -187,6 +189,8 @@ struct Notes {
     stand: Stand,
     /// The one under the pointer: as long as somebody reads, none goes.
     hovered: Option<usize>,
+    /// What had the keys before one of them got them.
+    before: Option<WeakFocusHandle>,
 }
 
 /// The messages of each window.
@@ -243,7 +247,7 @@ impl Notes {
         } else {
             let id = self.next;
             self.next += 1;
-            self.all.push(Shown { id, note, came: now, goes: None, place: None, left, began: now, over: None });
+            self.all.push(Shown { id, note, came: now, goes: None, place: None, left, began: now, over: None, focus: cx.focus_handle() });
         }
         // The oldest makes room, but one that waits for an answer only for others that do: beside
         // three of them, one that goes by itself is a fourth for as long as it takes to read it.
@@ -343,6 +347,20 @@ impl Notes {
         window.defer(cx, move |window, cx| press(window, cx));
     }
 
+    /// Who was at a button of one that goes is back where they were: else the keys would be nowhere.
+    fn keep_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.all.iter().find(|s| s.focus.contains_focused(window, cx)) else {
+            self.before = window.focused(cx).map(|focus| focus.downgrade());
+            return;
+        };
+        if at.goes.is_some() {
+            match self.before.as_ref().and_then(|before| before.upgrade()) {
+                Some(before) => window.focus(&before, cx),
+                None => window.blur(cx),
+            }
+        }
+    }
+
     fn draw(&self, s: &Shown, cx: &mut Context<Self>) -> AnyElement {
         let p = if self.stand == Stand::Page { cx.m3() } else { material::dark(cx) };
         let (id, seen) = (s.id, s.seen(cx.background_executor().now(), cx));
@@ -379,6 +397,15 @@ impl Notes {
             .shadow(vec![BoxShadow { color: black().opacity(0.3), offset: point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false }])
             .opacity(seen)
             .occlude()
+            .track_focus(&s.focus)
+            // (A click on it leaves the keys where they are.)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
+                    this.go(id, cx);
+                    cx.stop_propagation();
+                }
+            }))
             // (Only a pointer that moves holds it: one that rests, maybe hidden over a video, may
             // just be where a new message comes.)
             .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover(id, true, cx)))
@@ -402,7 +429,8 @@ impl Notes {
 }
 
 impl Render for Notes {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_keys(window, cx);
         // The one that goes lies under the others.
         let mut order: Vec<&Shown> = self.all.iter().collect();
         order.sort_by_key(|s| s.goes.is_none());
