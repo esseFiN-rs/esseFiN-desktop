@@ -27,6 +27,8 @@ pub struct Row {
     /// The row that opens it. Empty: it is there from the start.
     pub parent: String,
     pub opens: bool,
+    /// Somebody may choose it again and again: the menu stays open after it.
+    pub stays: bool,
 }
 
 pub struct Menu {
@@ -37,11 +39,22 @@ pub struct Menu {
     lit: Option<usize>,
     rest: Rest,
     scroll: Scroll,
+    /// The list stays this high, whatever its rows are by now.
+    high: Option<Pixels>,
 }
 
 impl Menu {
     pub fn new(title: SharedString, rows: Vec<Row>) -> Self {
-        Self { title, rows, level: String::new(), lit: None, rest: Rest::default(), scroll: Scroll::default() }
+        Self { title, rows, level: String::new(), lit: None, rest: Rest::default(), scroll: Scroll::default(), high: None }
+    }
+
+    /// The rows as they are after a choice that left it open. It stays as high as it was: with a row
+    /// more, another one would come under the pointer.
+    fn renew(&mut self, rows: Vec<Row>) {
+        let lit = self.lit.map(|n| std::mem::take(&mut self.rows[n].id));
+        self.rows = rows;
+        self.lit = lit.and_then(|id| self.rows.iter().position(|r| r.id == id));
+        self.high.get_or_insert(self.scroll.at.bounds().size.height);
     }
 
     fn shown(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
@@ -98,7 +111,7 @@ impl Menu {
     }
 
     fn go(&mut self, level: String, at: Option<Point<Pixels>>) {
-        (self.level, self.rest, self.scroll) = (level, Rest(at), Scroll::default());
+        (self.level, self.rest, self.scroll, self.high) = (level, Rest(at), Scroll::default(), None);
     }
 
     /// The pointer moved over this row, or over none.
@@ -179,10 +192,21 @@ impl Controls {
 
     fn chosen(&mut self, id: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = id {
-            self.close_menu(window, cx);
+            if !self.menu().is_some_and(|menu| menu.rows.iter().any(|r| r.stays && r.id == *id)) {
+                self.close_menu(window, cx);
+            }
             cx.emit(Ask::Choose(id));
         }
         cx.notify();
+    }
+
+    /// What the rows of the gear's menu are by now, if it is still open.
+    pub fn renew_menu(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
+        let gear = self.over_all.as_ref().is_some_and(|over| over.from == "settings");
+        if let Some(menu) = self.menu().filter(|_| gear) {
+            menu.renew(rows);
+            cx.notify();
+        }
     }
 
     /// It, and how wide it is.
@@ -222,6 +246,7 @@ impl Controls {
             .flex()
             .flex_col()
             .min_h_0()
+            .when_some(menu.high, |d, high| d.h(high))
             .child(div().id("list").flex().flex_col().min_h_0().overflow_y_scroll().lock_scroll_axis().track_scroll(&menu.scroll.at).children(rows))
             .child(menu.scroll.bar(st).absolute().top_0().bottom_0().right(px(1.)));
         let panel = surface("menu", Role::Menu, menu.title.clone(), &over.focus, st)
@@ -400,6 +425,56 @@ mod tests {
         s.keys("escape");
         assert!(!s.has_menu());
         assert_eq!(s.asked(), []);
+    }
+
+    /// How far something was moved, by steps or to one of the usual values.
+    fn steps(now: i32) -> Vec<Row> {
+        let choice = |value: String, chosen| Row { id: format!("moved/{value}"), name: value, chosen, parent: "moved".into(), ..Default::default() };
+        let mut values: Vec<i32> = (-4..=4).map(|n| n * 100).chain([now]).collect();
+        values.sort_unstable();
+        values.dedup();
+        let mut rows = vec![Row { id: "moved".into(), name: "Moved".into(), aside: now.to_string(), opens: true, ..Default::default() }];
+        rows.extend(["less", "more"].map(|step| Row { stays: true, ..choice(step.into(), false) }));
+        rows.extend(values.into_iter().map(|v| choice(v.to_string(), v == now)));
+        rows
+    }
+
+    /// A step can be made again and again: the same row stays under the pointer, whatever comes to
+    /// stand under it.
+    #[gpui_kit::test]
+    fn a_step_leaves_the_menu_open(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 1280., 720.);
+        s.menu();
+        s.tell(|c, cx| c.renew_menu(steps(0), cx));
+        s.press("moved");
+        let before = (s.place("menu"), s.place("moved/more"));
+        let at = s.press("moved/more");
+        for now in [10, 20, 0, 30] {
+            assert_eq!((s.asked(), s.has_menu()), (vec![Ask::Choose("moved/more".into())], true), "{now}");
+            s.tell(|c, cx| c.renew_menu(steps(now), cx));
+            assert_eq!((s.place("menu"), s.place("moved/more")), before, "{now}");
+            s.t.cx.simulate_click(at, Modifiers::default());
+        }
+        s.asked();
+        // By key the same, and the light stays where it is.
+        s.keys("up up down");
+        for now in [40, 50] {
+            s.keys("enter");
+            assert_eq!(s.asked(), [Ask::Choose("moved/more".into())]);
+            s.tell(|c, cx| c.renew_menu(steps(now), cx));
+            assert_eq!(s.lit(&["moved/less", "moved/more"].map(String::from)).as_deref(), Some("moved/more"));
+        }
+        // The list can still be scrolled to its end, and another value closes it.
+        s.keys("down down down down down down down down down down down down");
+        let (menu, last) = (s.place("menu").unwrap(), s.place("moved/400").unwrap());
+        assert!(last.bottom() <= menu.bottom(), "{last:?} {menu:?}");
+        s.keys("left");
+        assert!(s.place("menu").unwrap().size.height < menu.size.height);
+        s.keys("enter enter");
+        assert_eq!((s.asked(), s.has_menu()), (vec![Ask::Choose("moved/50".into())], false));
+        // It is closed by now.
+        s.tell(|c, cx| c.renew_menu(steps(60), cx));
+        assert!(!s.has_menu());
     }
 
     /// The list changes under a pointer that rests: a second click there chooses nothing by accident.

@@ -176,8 +176,9 @@ fn takes(file: &Path) -> bool {
 }
 
 pub fn row(r: essefin_engine::video::player::Row) -> Row {
+    let stays = r.stays_open();
     let essefin_engine::video::player::Row { id, name, aside, icon, chosen, disabled, parent, opens } = r;
-    Row { id, name, aside, icon, chosen, disabled, parent, opens }
+    Row { id, name, aside, icon, chosen, disabled, parent, opens, stays }
 }
 
 /// Whether to ask for this sheet: not anew with every step of the pointer over it.
@@ -443,6 +444,19 @@ impl PlayerPage {
         rows.splice(at..at, std::iter::once(own).chain(looks));
     }
 
+    /// Asks for the rows of the gear's menu as they are now.
+    fn gear_rows(&self, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Controls, Vec<Row>, &mut Window, &mut Context<Controls>) + 'static) {
+        let player = self.player.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut rows: Vec<Row> = player.menu(Menu::Settings).await.into_iter().map(row).collect();
+            _ = this.update_in(cx, |this, window, cx| {
+                this.look_rows(&mut rows);
+                this.controls.update(cx, |c, cx| then(c, rows, window, cx));
+            });
+        })
+        .detach();
+    }
+
     fn enter_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.drawn {
             self.bring_picture(window, cx);
@@ -650,15 +664,8 @@ impl PlayerPage {
                 self.controls.update(cx, |c, cx| c.open_tracks(right, window, cx));
             }
             Ask::Settings(right) => {
-                let (right, player) = (*right, p.clone());
-                cx.spawn_in(window, async move |this, cx| {
-                    let mut rows: Vec<Row> = player.menu(Menu::Settings).await.into_iter().map(row).collect();
-                    _ = this.update_in(cx, |this, window, cx| {
-                        this.look_rows(&mut rows);
-                        this.controls.update(cx, |c, cx| c.open_menu(tr("Settings"), rows, "settings", right, window, cx));
-                    });
-                })
-                .detach();
+                let right = *right;
+                self.gear_rows(window, cx, move |c, rows, window, cx| c.open_menu(tr("Settings"), rows, "settings", right, window, cx));
             }
             Ask::Choose(id) => match (id.strip_prefix(PANEL), LOOKS.iter().find(|(look, ..)| *look == id.as_ref())) {
                 (Some(id), _) => self.chosen(id, window, cx),
@@ -666,7 +673,12 @@ impl PlayerPage {
                     self.app.set_player_controls(*look);
                     self.dress(cx);
                 }
-                _ => p.choose(id.to_string()),
+                _ => {
+                    p.choose(id.to_string());
+                    if self.controls.read(cx).has_menu() {
+                        self.gear_rows(window, cx, |c, rows, _, cx| c.renew_menu(rows, cx));
+                    }
+                }
             },
             Ask::SkipSegment => p.skip_segment(),
             Ask::PlayNext => p.up_next_now(),

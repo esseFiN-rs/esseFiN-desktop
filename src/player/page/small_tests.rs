@@ -49,7 +49,7 @@ impl Watching<'_> {
         self.t.cx.update(|window, cx| page.update(cx, |p, cx| p.heard(event, window, cx)));
         self.t.cx.run_until_parked();
     }
-    fn note(&mut self) -> String {
+    pub fn note(&mut self) -> String {
         let (view, _) = self.small().unwrap();
         view.read_with(self.t.cx, |m, _| m.shown_note().unwrap_or_default().to_string())
     }

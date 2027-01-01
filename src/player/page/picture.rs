@@ -94,7 +94,7 @@ impl PlayerPage {
     /// The note stays: its button is the way back to the picture.
     fn no_picture(&mut self, why: &str, window: &mut Window, cx: &mut Context<Self>) {
         log::error!("the video cannot be shown: {why}");
-        let text = tr("PlaybackError.PLAYER_ERROR");
+        let text = tr("PlayerPictureLost");
         self.say_small(&text, cx);
         let page = cx.weak_entity();
         let note = Notification::error(text).id::<NoPicture>().action(move |_, _, cx| {

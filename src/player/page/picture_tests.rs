@@ -94,6 +94,19 @@ fn one_that_always_fails_is_tried_three_times(cx: &mut TestAppContext) {
     assert_eq!(w.notes(), 0);
 }
 
+/// The film did not fail: its sound goes on, and the note says so.
+#[gpui_kit::test]
+fn the_note_says_what_was_lost(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let made = draws(&mut w, 5);
+    w.film(1);
+    w.shrinks();
+    while made.count() < 4 {
+        w.after(100);
+    }
+    assert_eq!(w.note(), "The picture of this video was lost. The sound goes on.");
+}
+
 /// The button can be clicked until the note is gone altogether.
 #[gpui_kit::test]
 fn the_button_brings_one_picture(cx: &mut TestAppContext) {

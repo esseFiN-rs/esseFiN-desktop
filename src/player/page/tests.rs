@@ -13,7 +13,7 @@ use essefin_engine::video::player::PlayerState;
 use fake_server::{Answer, Fake, Rule};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px};
+use gpui_kit::{Entity, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent, SharedString, TestAppContext, point, px, size};
 use serde_json::json;
 
 use super::{AGAIN, PlayerPage, Said, asks, dropped};
@@ -317,6 +317,42 @@ fn the_gears_menu_changes_things(cx: &mut TestAppContext) {
     w.t.until("the menu", |cx| cx.update(|window, _| window.try_find("menu").is_some()));
     w.ask(Ask::Choose("speed/2".into()));
     w.until("the speed", |s| s.speed == 2.);
+}
+
+fn opens_the_gear(w: &mut Watching) {
+    w.t.cx.update(|window, cx| window.click("settings", cx));
+    w.t.until("the menu", |cx| cx.update(|window, _| window.try_find("menu").is_some()));
+}
+
+/// "A little later" again and again, by the pointer and by key: the menu stays, and says what holds.
+#[gpui_kit::test]
+fn the_sound_is_moved_step_by_step(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    opens_the_gear(&mut w);
+    w.t.wheel_to("menu", "audiodelay");
+    w.t.cx.update(|window, cx| window.click("audiodelay", cx));
+    w.t.cx.run_until_parked();
+    let later = |w: &mut Watching| w.t.cx.update(|window, _| window.find("audiodelay/later").bounds());
+    let (row, chosen) = (later(&mut w), |cx: &mut gpui_kit::VisualTestContext, ms: i32| cx.update(|window, _| window.try_find(SharedString::from(format!("audiodelay/{ms}"))).is_some()));
+    // (What came under the pointer waits until it moves.)
+    w.t.cx.simulate_mouse_move(row.center() + point(px(20.), px(0.)), None, Modifiers::default());
+    for ms in [10, 20, 30] {
+        w.t.cx.simulate_click(row.center(), Modifiers::default());
+        w.t.until("the step", |cx| chosen(cx, ms));
+        assert_eq!(later(&mut w), row, "{ms} ms");
+    }
+    for ms in [40, 50] {
+        w.t.cx.simulate_keystrokes("enter");
+        up(&mut w, "enter");
+        w.after(40);
+        w.t.until("the step", |cx| chosen(cx, ms) && !chosen(cx, ms - 10));
+    }
+    // The look of the controls is among the fresh rows, too.
+    assert!(w.controls().read_with(w.t.cx, |c, _| c.menu_ids()).iter().any(|id| id == "look/minimal"));
+    w.t.cx.update(|window, cx| window.click("audiodelay/-50", cx));
+    w.t.cx.run_until_parked();
+    assert!(!w.there("menu"));
 }
 
 #[gpui_kit::test]
