@@ -5,11 +5,13 @@ use std::sync::Arc;
 
 use essefin_engine::api::Client;
 use essefin_engine::api::models::BaseItemDto;
+use essefin_engine::jellyfin::cards::resolve_shape;
 use essefin_engine::jellyfin::library::drawn::open_row_cards;
 use essefin_engine::jellyfin::route::{Route, route_for_item};
 use essefin_engine::jellyfin::rows::ItemRow;
 use essefin_engine::jellyfin::search::{Scope, Search, SearchState};
 use essefin_engine::jellyfin::session::Session;
+use essefin_engine::settings::app::PictureSize;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::spinner::Spinner;
@@ -46,8 +48,8 @@ pub struct SearchPage {
     rows: ItemRows,
     /// The groups of which everything is shown, each in the place of its row.
     grids: Vec<Option<(Arc<Vec<BaseItemDto>>, Grid)>>,
-    /// How wide everything is, and how many pixels a point has.
-    frame: (f32, f32),
+    /// How wide everything is, how many pixels a point has, and how large the pictures are.
+    frame: (f32, f32, PictureSize),
     scroll: ScrollHandle,
     focus: FocusHandle,
     walk: Walk,
@@ -85,7 +87,7 @@ impl SearchPage {
             scope: name,
             rows: ItemRows::open(),
             grids: Vec::new(),
-            frame: (0., 0.),
+            frame: Default::default(),
             scroll: ScrollHandle::new(),
             walk: Walk::new(&focus),
             focus,
@@ -148,7 +150,7 @@ impl SearchPage {
     }
 
     fn make(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let frame = Self::measure(window);
+        let frame = self.measure(window);
         let mut old = std::mem::take(&mut self.grids);
         let rows: Vec<ItemRow> = self.state.groups.iter().map(|group| group.row.clone()).collect();
         self.rows.follow(Arc::new(rows), &self.session, frame.1);
@@ -159,8 +161,10 @@ impl SearchPage {
             let before = old.iter_mut().find(|grid| grid.as_ref().is_some_and(|(items, grid)| self.frame == frame && grid.id == group.row.id && Arc::ptr_eq(items, &group.row.items)));
             let grid = before.and_then(Option::take).or_else(|| {
                 whole.then(|| {
-                    let cards = drawn(240., frame.1, |draw| open_row_cards(&self.session, &group.row, draw));
-                    (group.row.items.clone(), Grid::new(group.row.id.clone(), cards, frame.0))
+                    let (shape, _) = resolve_shape(&group.row.items, &group.row.card);
+                    let wide = grid::picture_width(frame.0, shape.aspect().unwrap_or(1.) as f32, frame.2);
+                    let cards = drawn(wide, frame.1, |draw| open_row_cards(&self.session, &group.row, draw));
+                    (group.row.items.clone(), Grid::new(group.row.id.clone(), cards, frame.0, frame.2))
                 })
             });
             self.grids.push(grid.filter(|_| whole));
@@ -169,8 +173,8 @@ impl SearchPage {
         cx.notify();
     }
 
-    fn measure(window: &Window) -> (f32, f32) {
-        ((shell::room(window) - 2. * SIDE).max(200.), window.scale_factor())
+    fn measure(&self, window: &Window) -> (f32, f32, PictureSize) {
+        ((shell::room(window) - 2. * SIDE).max(200.), window.scale_factor(), self.session.settings.app().picture_size())
     }
 
     // ------------------------------------------------------------ drawing
@@ -360,7 +364,7 @@ impl Page for SearchPage {
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
-        if self.frame != Self::measure(window) {
+        if self.frame != self.measure(window) {
             self.walk.stay(window, cx);
             self.make(window, cx);
         }

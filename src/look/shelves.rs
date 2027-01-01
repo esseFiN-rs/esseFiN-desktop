@@ -6,6 +6,7 @@ use std::rc::Rc;
 use essefin_engine::api::Client;
 use essefin_engine::jellyfin::cards::CardModel;
 use essefin_engine::jellyfin::route::Route;
+use essefin_engine::settings::app::PictureSize;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Icon, VirtualListScrollHandle, h_flex, h_virtual_list, v_flex};
@@ -24,6 +25,8 @@ pub struct Shelf {
     pub link: Option<Route>,
     pub cards: Vec<CardModel>,
     pub picture: Size<f32>,
+    /// How large somebody wants the pictures.
+    pictures: PictureSize,
     pub sizes: Rc<Vec<Size<Pixels>>>,
     pub scroll: VirtualListScrollHandle,
     pub dress: Dress,
@@ -43,30 +46,31 @@ pub trait Shelves: Cards + Render {
 pub const PORTRAIT: f32 = 128.;
 
 /// The width of a card's picture in a row.
-pub fn picture_width(aspect: f32) -> f32 {
-    match aspect {
+pub fn picture_width(aspect: f32, pictures: PictureSize) -> f32 {
+    pictures.of(match aspect {
         a if a > 1.2 => 240.,
         a if a > 0.8 => 168.,
         _ => 152.,
-    }
+    })
 }
 
 impl Shelf {
     /// `old`: the rows that were here before. One with the same id is still scrolled as far.
-    pub fn new(id: impl Into<SharedString>, title: SharedString, link: Option<Route>, cards: Vec<CardModel>, old: &[Shelf]) -> Self {
+    pub fn new(id: impl Into<SharedString>, title: SharedString, link: Option<Route>, cards: Vec<CardModel>, pictures: PictureSize, old: &[Shelf]) -> Self {
         let id = id.into();
         let aspect = cards.first().map_or(1., |c| c.aspect);
-        let width = picture_width(aspect);
+        let width = picture_width(aspect, pictures);
         let picture = size(width, (width / aspect).round());
         let card = size_of(picture, lines_of(&cards));
         let scroll = old.iter().find(|o| o.id == id).map_or_else(VirtualListScrollHandle::new, |o| o.scroll.clone());
-        Self { id, title, link, sizes: Rc::new(vec![size(px(card.width), px(card.height)); cards.len()]), cards, picture, scroll, dress: Dress::Item, more: false }
+        Self { id, title, link, sizes: Rc::new(vec![size(px(card.width), px(card.height)); cards.len()]), cards, picture, pictures, scroll, dress: Dress::Item, more: false }
     }
 
     pub fn dressed(mut self, dress: Dress) -> Self {
         self.dress = dress;
         if dress == Dress::Person {
-            self.picture = size(PORTRAIT, PORTRAIT);
+            let wide = self.pictures.of(PORTRAIT);
+            self.picture = size(wide, wide);
             let card = size_of(self.picture, lines_of(&self.cards));
             self.sizes = Rc::new(vec![size(px(card.width), px(card.height)); self.cards.len()]);
         }
@@ -205,7 +209,22 @@ pub fn shelf<T: Shelves>(page: &T, n: usize, cx: &mut Context<T>) -> Option<AnyE
 mod tests {
     use core::prelude::v1::test;
 
-    use super::turned;
+    use essefin_engine::jellyfin::cards::CardModel;
+    use essefin_engine::settings::app::PictureSize::*;
+    use gpui_kit::{px, size};
+
+    use super::{Shelf, picture_width, turned};
+    use crate::look::cards::Dress;
+
+    #[test]
+    fn pictures_are_as_large_as_somebody_wants_them() {
+        let widths = |pictures| [16. / 9., 1., 2. / 3.].map(|aspect| picture_width(aspect, pictures));
+        assert_eq!(widths(Normal), [240., 168., 152.]);
+        assert_eq!([widths(Small), widths(Large), widths(VeryLarge)], [[192., 134., 122.], [300., 210., 190.], [360., 252., 228.]]);
+        let person = |pictures| Shelf::new("cast", "".into(), None, vec![CardModel { aspect: 1., ..Default::default() }], pictures, &[]).dressed(Dress::Person);
+        assert_eq!((person(Normal).picture, person(Large).picture), (size(128., 128.), size(160., 160.)));
+        assert_eq!(person(Large).sizes[0], size(px(176.), px(176.)));
+    }
 
     /// Ten cards of 100 px in a view of 350: three whole ones.
     #[test]

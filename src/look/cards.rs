@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use essefin_engine::api::Client;
 use essefin_engine::jellyfin::cards::CardModel;
+use essefin_engine::settings::app::PictureSize;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::menu::ShowContextMenu;
@@ -39,10 +40,13 @@ fn narrowest(aspect: f32) -> f32 {
 
 /// How the cards fill a list `room` wide: how many go in a row, and how wide each is. As many as
 /// fit; what would be left over at the right is shared among them, so that a row ends where the
-/// list does.
-pub fn grid(room: f32, aspect: f32) -> (usize, f32) {
+/// list does. `pictures`: how large somebody wants them.
+pub fn grid(room: f32, aspect: f32, pictures: PictureSize) -> (usize, f32) {
     let room = room.max(0.);
-    let columns = ((room + BETWEEN) / (narrowest(aspect) + BETWEEN)).floor().max(1.);
+    let fit = |narrowest: f32| ((room + BETWEEN) / (narrowest + BETWEEN)).floor().max(1.);
+    let usual = narrowest(aspect);
+    // (Large ones never stand alone where two of the usual size fit.)
+    let columns = fit(pictures.of(usual)).max(fit(usual).min(2.));
     (columns as usize, (room + BETWEEN) / columns - BETWEEN)
 }
 
@@ -383,32 +387,50 @@ mod tests {
 
     use essefin_engine::jellyfin::cards::CardModel;
 
+    use essefin_engine::settings::app::PictureSize::{self, *};
+
     use super::{BETWEEN, RIM, grid, lines_of, picture_of, size_of};
 
     /// What the list of a page is wide at sympHH's usual window, half a screen and a whole one.
     #[test]
     fn posters_stand_as_the_covers_of_symphh_do() {
-        assert_eq!(grid(1856., 2. / 3.), (9, 1864. / 9. - 8.));
-        assert_eq!(grid(1144., 2. / 3.), (6, 184.));
-        assert_eq!(grid(1144., 1.), (6, 184.));
+        assert_eq!(grid(1856., 2. / 3., Normal), (9, 1864. / 9. - 8.));
+        assert_eq!(grid(1144., 2. / 3., Normal), (6, 184.));
+        assert_eq!(grid(1144., 1., Normal), (6, 184.));
     }
 
     #[test]
     fn a_row_ends_where_the_list_does() {
-        for room in [300., 816., 951., 1144., 1240., 1856., 2496., 3800.] {
-            for aspect in [2. / 3., 1., 16. / 9., 1000. / 185.] {
-                let (columns, card) = grid(room, aspect);
-                let row = columns as f32 * (card + BETWEEN) - BETWEEN;
-                assert!((row - room).abs() < 0.01, "{room} {aspect}: {columns} of {card}");
+        for pictures in [Small, Normal, Large, VeryLarge] {
+            for room in [300., 816., 951., 1144., 1240., 1856., 2496., 3800.] {
+                for aspect in [2. / 3., 1., 16. / 9., 1000. / 185.] {
+                    let (columns, card) = grid(room, aspect, pictures);
+                    let row = columns as f32 * (card + BETWEEN) - BETWEEN;
+                    assert!((row - room).abs() < 0.01, "{room} {aspect}: {columns} of {card}");
+                }
             }
         }
+    }
+
+    /// The lists of windows 960, 1280 and 2560 wide, without the letters beside them and with them.
+    #[test]
+    fn larger_pictures_are_fewer() {
+        let columns = |aspect: f32, pictures: PictureSize| [812., 784., 1132., 1104., 2412., 2384.].map(|room| grid(room, aspect, pictures).0);
+        assert_eq!(columns(2. / 3., Small), [5, 5, 7, 7, 15, 15]);
+        assert_eq!(columns(2. / 3., Normal), [4, 4, 5, 5, 12, 12]);
+        assert_eq!(columns(2. / 3., Large), [3, 3, 4, 4, 10, 10]);
+        assert_eq!(columns(2. / 3., VeryLarge), [2, 2, 4, 3, 8, 8]);
+        assert_eq!(columns(16. / 9., VeryLarge), [2, 2, 2, 2, 5, 5]);
+        assert_eq!(columns(5.4, VeryLarge), [2, 2, 2, 2, 4, 4]);
+        // Where there was one before, there is one.
+        assert_eq!(grid(300., 16. / 9., VeryLarge), (1, 300.));
     }
 
     /// Lying pictures are wider, or they would be stamps.
     #[test]
     fn lying_pictures_get_more_room() {
         for room in [816., 1144., 1856.] {
-            let (posters, wide, banners) = (grid(room, 2. / 3.), grid(room, 16. / 9.), grid(room, 5.4));
+            let (posters, wide, banners) = (grid(room, 2. / 3., Normal), grid(room, 16. / 9., Normal), grid(room, 5.4, Normal));
             assert!(wide.1 >= 256. && wide.0 < posters.0, "{room}: {wide:?}");
             assert!(banners.1 >= 360. && banners.0 <= wide.0, "{room}: {banners:?}");
         }
@@ -416,9 +438,9 @@ mod tests {
 
     #[test]
     fn there_is_always_one_card() {
-        assert_eq!(grid(100., 2. / 3.), (1, 100.));
-        assert_eq!(grid(0., 16. / 9.).0, 1);
-        assert!(grid(-20., 1.).1 >= 0.);
+        assert_eq!(grid(100., 2. / 3., Normal), (1, 100.));
+        assert_eq!(grid(0., 16. / 9., Normal).0, 1);
+        assert!(grid(-20., 1., Normal).1 >= 0.);
     }
 
     #[test]

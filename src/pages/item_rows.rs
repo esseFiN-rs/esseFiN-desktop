@@ -10,6 +10,7 @@ use essefin_engine::jellyfin::library::drawn::{Draw, open_row_cards, row_cards};
 use essefin_engine::jellyfin::route::Route;
 use essefin_engine::jellyfin::rows::{ItemRow, Title};
 use essefin_engine::jellyfin::session::Session;
+use essefin_engine::settings::app::PictureSize;
 use gpui_kit::SharedString;
 
 use super::{Around, Said, dealt};
@@ -35,8 +36,9 @@ pub struct ItemRows {
     open: bool,
     /// What each shelf was made of, and how many of it were covered.
     made_of: Vec<(Arc<Vec<BaseItemDto>>, usize)>,
-    /// How dates were written then.
+    /// How dates were written then, and how large the pictures were.
     locale: String,
+    pictures: PictureSize,
 }
 
 impl ItemRows {
@@ -49,7 +51,8 @@ impl ItemRows {
     /// there keeps its place.
     pub fn follow(&mut self, rows: Arc<Vec<ItemRow>>, session: &Session, scale: f32) {
         let before = std::mem::replace(&mut self.locale, TEXTS.datetime_locale());
-        let same = before == self.locale;
+        let pictures = session.settings.app().picture_size();
+        let same = before == self.locale && pictures == std::mem::replace(&mut self.pictures, pictures);
         let mut old: Vec<_> = std::mem::take(&mut self.shelves).into_iter().zip(std::mem::take(&mut self.made_of)).collect();
         for row in rows.iter() {
             let covered = if self.open { 0 } else { row.items.iter().filter(|item| session.is_hidden(item)).count() };
@@ -58,15 +61,24 @@ impl ItemRows {
                 Some((shelf, (items, hidden))) if same && Arc::ptr_eq(&items, &row.items) && hidden == covered => shelf,
                 before => {
                     let (shape, _) = resolve_shape(&row.items, &row.card);
-                    let cards = drawn(picture_width(shape.aspect().unwrap_or(1.) as f32), scale, |draw| if self.open { open_row_cards(session, row, draw) } else { row_cards(session, row, draw) });
+                    let cards = drawn(picture_width(shape.aspect().unwrap_or(1.) as f32, pictures), scale, |draw| if self.open { open_row_cards(session, row, draw) } else { row_cards(session, row, draw) });
                     let before: Vec<Shelf> = before.into_iter().map(|(shelf, _)| shelf).collect();
-                    Shelf::new(row.id.clone(), text(&row.title), row.link.clone(), cards, &before)
+                    Shelf::new(row.id.clone(), text(&row.title), row.link.clone(), cards, pictures, &before)
                 }
             };
             self.shelves.push(shelf);
             self.made_of.push((row.items.clone(), covered));
         }
         self.rows = rows;
+    }
+
+    /// Somebody may want the pictures larger or smaller by now. True: so they are drawn anew.
+    pub fn resize(&mut self, session: &Session, scale: f32) -> bool {
+        let other = self.pictures != session.settings.app().picture_size();
+        if other {
+            self.follow(self.rows.clone(), session, scale);
+        }
+        other
     }
 
     pub fn touched(&self, session: &Session, at: Spot, how: Touched) -> Option<Said> {

@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use essefin_engine::jellyfin::cards::CardModel;
+use essefin_engine::settings::app::PictureSize;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -24,12 +25,22 @@ pub struct Grid {
     place: Rc<Cell<Point<Pixels>>>,
 }
 
+/// How many go in a line, and how large the picture of each is.
+fn measure(width: f32, aspect: f32, pictures: PictureSize) -> (usize, Size<f32>) {
+    let (columns, card) = cards::grid(width + 2. * RIM, aspect, pictures);
+    (columns, cards::picture_of(card, aspect))
+}
+
+/// How wide the pictures of a grid will be, to ask the server for them.
+pub fn picture_width(width: f32, aspect: f32, pictures: PictureSize) -> f32 {
+    measure(width, aspect, pictures).1.width
+}
+
 impl Grid {
     /// `width`: what there is from the first picture to the last one.
-    pub fn new(id: impl Into<SharedString>, cards: Vec<CardModel>, width: f32) -> Self {
+    pub fn new(id: impl Into<SharedString>, cards: Vec<CardModel>, width: f32, pictures: PictureSize) -> Self {
         let aspect = cards.first().map_or(1., |card| card.aspect);
-        let (columns, card) = cards::grid(width + 2. * RIM, aspect);
-        let picture = cards::picture_of(card, aspect);
+        let (columns, picture) = measure(width, aspect, pictures);
         let high = cards::size_of(picture, cards::lines_of(&cards)).height + BETWEEN;
         let heights = Rc::new(vec![px(high); cards.len().div_ceil(columns)]);
         Self { id: id.into(), cards, columns, picture, heights, place: Rc::default() }

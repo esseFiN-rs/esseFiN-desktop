@@ -102,8 +102,9 @@ impl Page for FavoritesPage {
 }
 
 impl Render for FavoritesPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
+        self.rows.resize(&self.session, window.scale_factor());
         let p = cx.m3();
         let bare = self.rows.shelves.is_empty();
         let problem = self.state.problem.filter(|_| !(bare && self.state.loading)).map(|what| {

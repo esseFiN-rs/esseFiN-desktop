@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use chrono::NaiveDate;
 use essefin_engine::api::models::BaseItemDto;
+use essefin_engine::jellyfin::cards::resolve_shape;
 use essefin_engine::jellyfin::details::lines::{Line, disc_title, episode_line, guide_line, playlist_line, schedule_line, track_line};
 use essefin_engine::jellyfin::details::rules::guide_days;
 use essefin_engine::jellyfin::details::sections::{Look, Part, Section, Within};
@@ -17,6 +18,7 @@ use essefin_engine::jellyfin::marks::{Mark, marked};
 use essefin_engine::jellyfin::rows::CardAction;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::runtime;
+use essefin_engine::settings::app::PictureSize;
 use essefin_engine::text::format::local_offset_now;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::A11yDisabledExt as _;
@@ -69,8 +71,9 @@ enum Drawn {
 pub struct List {
     pub section: Section,
     drawn: Drawn,
-    /// How many of it were covered, in which room it was made, and how dates were written.
-    of: (usize, u32, u32, String),
+    /// How many of it were covered, in which room and with what pictures it was made, and how
+    /// dates were written.
+    of: (usize, [u32; 2], PictureSize, String),
 }
 
 /// What is dragged: an entry of a playlist.
@@ -96,16 +99,16 @@ fn day(day: NaiveDate) -> SharedString {
 
 impl List {
     /// Those of `state`, in their order. What did not change stays as it is, with its place.
-    pub fn all(mut old: Vec<List>, state: &DetailsState, session: &Session, width: f32, scale: f32) -> Vec<List> {
+    pub fn all(mut old: Vec<List>, state: &DetailsState, session: &Session, frame: (f32, f32, PictureSize)) -> Vec<List> {
         let Some(item) = &state.item else { return Vec::new() };
         let one = |section: &Section| {
             let covered = section.row.items.iter().filter(|item| session.is_hidden(item)).count();
-            let of = (covered, width.to_bits(), scale.to_bits(), TEXTS.datetime_locale());
+            let of = (covered, [frame.0, frame.1].map(f32::to_bits), frame.2, TEXTS.datetime_locale());
             let before = old.iter().position(|list| list.section.row.id == section.row.id).map(|n| old.swap_remove(n));
             let same = |list: &List| list.of == of && list.section.look == section.look && Arc::ptr_eq(&list.section.row.items, &section.row.items);
             match before {
                 Some(list) if same(&list) => List { section: section.clone(), ..list },
-                before => List { drawn: Self::drawn(section, item, session, width, scale, before), section: section.clone(), of },
+                before => List { drawn: Self::drawn(section, item, session, frame, before), section: section.clone(), of },
             }
         };
         state.sections.iter().map(one).collect()
@@ -119,7 +122,7 @@ impl List {
         if let Drawn::Grid(grid) = &self.drawn { Some(grid) } else { None }
     }
 
-    fn drawn(section: &Section, item: &BaseItemDto, session: &Session, width: f32, scale: f32, before: Option<List>) -> Drawn {
+    fn drawn(section: &Section, item: &BaseItemDto, session: &Session, (width, scale, pictures): (f32, f32, PictureSize), before: Option<List>) -> Drawn {
         let cards = |wide: f32| context(session, |c| section.card_models(session, item, f64::from(wide), f64::from(scale), c));
         let items = &section.row.items;
         let plain = |height: f32| (0..items.len()).map(|n| (Row::Item(n), px(height))).collect::<Vec<_>>();
@@ -133,10 +136,14 @@ impl List {
                     _ => Dress::Item,
                 };
                 let title = text(&section.row.title);
-                let shelf = Shelf::new(section.row.id.clone(), title, section.row.link.clone(), cards(240.), old.as_slice()).dressed(dress);
+                let shelf = Shelf::new(section.row.id.clone(), title, section.row.link.clone(), cards(pictures.of(240.)), pictures, old.as_slice()).dressed(dress);
                 return Drawn::Shelf(Box::new(if known || section.start == 0 { shelf } else { shelf.from(section.start) }));
             }
-            Look::Grid => return Drawn::Grid(Grid::new(section.row.id.clone(), cards(240.), width)),
+            Look::Grid => {
+                let (shape, _) = resolve_shape(items, &section.row.card);
+                let wide = grid::picture_width(width, shape.aspect().unwrap_or(1.) as f32, pictures);
+                return Drawn::Grid(Grid::new(section.row.id.clone(), cards(wide), width, pictures));
+            }
             Look::Text(words) => return Drawn::Text(words.clone().into()),
             Look::Failed => return Drawn::Failed,
             Look::Episodes => plain(EPISODE),

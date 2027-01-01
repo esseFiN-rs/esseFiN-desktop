@@ -16,6 +16,7 @@ use essefin_engine::jellyfin::rows::CardAction;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::runtime;
+use essefin_engine::settings::app::PictureSize;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::{Icon, VirtualListScrollHandle, WindowExt as _, h_flex, v_flex, v_virtual_list};
@@ -85,7 +86,7 @@ pub struct LibraryPage {
 /// How large everything is, for one room at one scale, and one list.
 #[derive(Default)]
 struct Frame {
-    of: ([u32; 2], u64, u64, usize),
+    of: ([u32; 2], u64, u64, usize, PictureSize),
     columns: usize,
     picture: Size<f32>,
     /// Of the rows of the grid, the rows of the list, or the shelves.
@@ -230,8 +231,10 @@ impl LibraryPage {
     }
 
     fn measure(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.shelves.resize(&self.session, window.scale_factor());
+        let pictures = self.session.settings.app().picture_size();
         let (room, many) = (self.room(window), if self.state.view == View::Rows { self.shelves.shelves.len() } else { self.many() });
-        let of = ([room, window.scale_factor()].map(f32::to_bits), self.state.list, self.state.revision, many);
+        let of = ([room, window.scale_factor()].map(f32::to_bits), self.state.list, self.state.revision, many, pictures);
         // (The bar of a selection lies over the last row, which can be scrolled out from under it.)
         let foot = px(if self.state.selection.active() { BAR + FOOT } else { FOOT });
         if self.frame.of == of && !self.frame.sizes.is_empty() {
@@ -260,7 +263,7 @@ impl LibraryPage {
             _ => {
                 let aspect = self.state.look.shape.aspect().unwrap_or(1.) as f32;
                 let wide;
-                (columns, wide) = cards::grid(room, aspect);
+                (columns, wide) = cards::grid(room, aspect, pictures);
                 picture = cards::picture_of(wide, aspect);
                 let any = self.state.items.iter().next().map(|(n, _)| n);
                 let lines = any.and_then(|n| drawn(wide, 1., |draw| self.state.card(&self.session, n, draw))).map_or(2, |c| c.lines.len());
@@ -279,7 +282,7 @@ impl LibraryPage {
             last.height += foot;
         }
         let before = std::mem::replace(&mut self.frame, Frame { of, columns, picture, sizes: Rc::new(sizes), tops, card, foot });
-        if before.of.1 == of.1 && self.state.view == View::Items {
+        if before.of.1 == of.1 && (self.state.view == View::Items || before.of.4 != pictures) {
             self.keep_in_view(&before);
             // So is the card that has the keys, if somebody uses them. (How high the list is by then, is
             // known when it was drawn.)
@@ -292,7 +295,7 @@ impl LibraryPage {
         }
     }
 
-    /// The window is another one, or a list became a grid: what was at the top still is.
+    /// The window is another one, the pictures are larger, or a list became a grid: what was at the top still is.
     fn keep_in_view(&mut self, before: &Frame) {
         let now = -self.scroll.offset().y;
         if before.sizes.is_empty() || now <= px(0.) {

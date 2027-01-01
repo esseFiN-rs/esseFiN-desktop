@@ -4,6 +4,7 @@ use std::time::Duration;
 use essefin_engine::jellyfin::library::Library;
 use essefin_engine::jellyfin::route::{LibraryKind, Route};
 use essefin_engine::rules::problem::LoadProblem;
+use essefin_engine::settings::app::PictureSize;
 use fake_server::{Answer, Fake, Rule};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
@@ -419,6 +420,51 @@ fn what_is_looked_at_stays_in_view(cx: &mut TestAppContext) {
     t.until("its row", |cx| cx.update(|window, _| window.try_find(("row", 300usize)).is_some_and(|row| row.visible())));
     page.update(t.cx, |page, _| page.library.pick_look("mode:grid"));
     t.until("its card", |cx| shows(cx, 300));
+}
+
+/// Larger or smaller pictures: the same films are in view, and the server is asked for pictures that
+/// are as large as they are drawn.
+#[gpui_kit::test]
+fn pictures_of_another_size_stay_at_the_same_film(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 500, cx);
+    let page = t.page.clone();
+    page.update(t.cx, |page, cx| page.scroll_to(300, cx));
+    t.until("film 300", |cx| shows(cx, 300));
+    let usual = (columns(&t), page.read_with(t.cx, |page, _| page.frame.picture));
+    for (pictures, fewer) in [(PictureSize::VeryLarge, true), (PictureSize::Small, false), (PictureSize::Normal, false)] {
+        page.update(t.cx, |page, cx| {
+            page.session.settings.app().set_picture_size(pictures);
+            cx.notify();
+        });
+        t.until("film 300", |cx| shows(cx, 300));
+        let (now, picture) = (columns(&t), page.read_with(t.cx, |page, _| page.frame.picture));
+        match pictures {
+            PictureSize::Normal => assert_eq!((now, picture), usual),
+            _ => assert_eq!((now < usual.0, now > usual.0, picture.width > usual.1.width), (fewer, !fewer, fewer), "{pictures:?}"),
+        }
+        let url = page.read_with(t.cx, |page, _| super::drawn(picture.width, 2., |draw| page.state.card(&page.session, 300, draw)).unwrap().image_url.unwrap());
+        assert!(url.contains(&format!("={}&", (picture.width * 2.).round())) || url.contains(&format!("={}&", (picture.width * 2.).ceil())), "{url} for {picture:?}");
+    }
+}
+
+/// Rows of them too, also those that are there already.
+#[gpui_kit::test]
+fn rows_get_pictures_of_another_size(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = open(&fake, library(LibraryKind::Movies, 1, 1), cx);
+    let page = t.page.clone();
+    t.until("the rows", |cx| page.read_with(cx, |page, _| !page.shelves.shelves.is_empty() && !page.state.loading));
+    let first = page.read_with(t.cx, |page, _| page.shelves.shelves[0].id.clone());
+    let card = |t: &mut Trial<LibraryPage>| {
+        page.update(t.cx, |_, cx| cx.notify());
+        t.cx.run_until_parked();
+        t.cx.update(|window, _| window.find((first.clone(), 0usize)).bounds().size.width)
+    };
+    let before = card(&mut t);
+    page.read_with(t.cx, |page, _| page.session.settings.app().set_picture_size(PictureSize::Large));
+    let wide = (f32::from(before) - 2. * super::RIM) * 1.25 + 2. * super::RIM;
+    assert_eq!(card(&mut t), px(wide.round()));
 }
 
 #[gpui_kit::test]

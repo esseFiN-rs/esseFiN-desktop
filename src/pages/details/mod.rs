@@ -21,6 +21,7 @@ use essefin_engine::jellyfin::route::{DetailsTarget, Route};
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::{NoStart, Start};
 use essefin_engine::runtime;
+use essefin_engine::settings::app::PictureSize;
 use essefin_engine::video::player::{Finder, FinderState, Player, PlayerEvent};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -89,8 +90,8 @@ pub struct DetailsPage {
     state: DetailsState,
     head: Option<Head>,
     lists: Vec<List>,
-    /// How wide everything is, and how many pixels a point has.
-    frame: (f32, f32),
+    /// How wide everything is, how many pixels a point has, and how large the pictures are.
+    frame: (f32, f32, PictureSize),
     scroll: ScrollHandle,
     behind: Behind,
     logo: Logo,
@@ -151,7 +152,7 @@ impl DetailsPage {
             state: first,
             head: None,
             lists: Vec::new(),
-            frame: (0., 0.),
+            frame: Default::default(),
             scroll: ScrollHandle::new(),
             behind: Behind::default(),
             logo: Logo::default(),
@@ -258,8 +259,8 @@ impl DetailsPage {
 
     /// Everything that is drawn, from what is known and how much room there is.
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.frame = Self::measure(window);
-        let (width, scale) = self.frame;
+        self.frame = self.measure(window);
+        let (_, scale, _) = self.frame;
         let view = f32::from(window.viewport_size().width);
         let (state, session, memories) = (&self.state, &self.session, self.player.memories());
         self.head = context(session, |c| {
@@ -271,12 +272,12 @@ impl DetailsPage {
                 seasons: state.season_picker(c.tr_args),
             })
         });
-        self.lists = List::all(std::mem::take(&mut self.lists), state, session, width, scale);
+        self.lists = List::all(std::mem::take(&mut self.lists), state, session, self.frame);
         self.ask_pictures(window, cx);
     }
 
-    fn measure(window: &Window) -> (f32, f32) {
-        ((shell::room(window) - 2. * SIDE).max(200.), window.scale_factor())
+    fn measure(&self, window: &Window) -> (f32, f32, PictureSize) {
+        ((shell::room(window) - 2. * SIDE).max(200.), window.scale_factor(), self.session.settings.app().picture_size())
     }
 
     // ------------------------------------------------------------ what comes later
@@ -538,7 +539,7 @@ impl Page for DetailsPage {
 impl Render for DetailsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
-        if self.frame != Self::measure(window) {
+        if self.frame != self.measure(window) {
             self.walk.stay(window, cx);
             self.make(window, cx);
         }

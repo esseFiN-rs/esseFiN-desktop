@@ -19,6 +19,7 @@ use essefin_engine::jellyfin::rows::CardAction;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::rules::play::duration;
+use essefin_engine::settings::app::PictureSize;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -55,6 +56,8 @@ pub struct HomePage {
     state: HomeState,
     banner: Option<Banner>,
     rows: Vec<Row>,
+    /// How large the pictures of the rows are.
+    pictures: PictureSize,
     /// How wide the column of the page is.
     room: f32,
     scroll: ScrollHandle,
@@ -144,7 +147,7 @@ impl HomePage {
             }
         });
         let (state, scroll) = (HomeState { loading: true, spotlight_pending: true, ..Default::default() }, ScrollHandle::new());
-        Self { home, session, state, banner: None, rows: Vec::new(), room: 0., scroll, walk: Walk::new(keys), _following, _colour: Task::ready(()) }
+        Self { home, session, state, banner: None, rows: Vec::new(), pictures: PictureSize::default(), room: 0., scroll, walk: Walk::new(keys), _following, _colour: Task::ready(()) }
     }
 
     /// The user has signed out.
@@ -189,6 +192,7 @@ impl HomePage {
         }
         let old: Vec<Shelf> = std::mem::take(&mut self.rows).into_iter().map(|row| row.shelf).collect();
         let scale = window.scale_factor();
+        self.pictures = self.session.settings.app().picture_size();
         self.rows = state
             .rows
             .iter()
@@ -250,7 +254,7 @@ impl HomePage {
         // The libraries are in the rail already: here they need no more than a line.
         let tiles = row.style == RowStyle::Buttons || row.id == "smalllibrarytiles";
         let (shape, _) = cards::resolve_shape(&row.items, &row.card);
-        let width = picture_width(shape.aspect().unwrap_or(1.) as f32);
+        let width = picture_width(shape.aspect().unwrap_or(1.) as f32, self.pictures);
         let options = CardOptions { width: f64::from(width), scale_factor: f64::from(scale), ..row.card.clone() };
         let tr_args = |key: &str, args: &[&str]| TEXTS.tr_args(key, args);
         let now = Utc::now();
@@ -259,7 +263,7 @@ impl HomePage {
         // (With the picture of their series: a row without pictures would be a poor home.)
         let (_, cards) = cards::build_all(&self.session.client, &covered, &options, &locale, now, &tr_args);
         let args: Vec<&str> = row.title_args.iter().map(String::as_str).collect();
-        Row { at, shelf: Shelf::new(row.id.clone(), tr_with(row.title_key, &args), row.title_link.clone(), cards, old), tiles, place: Rc::default() }
+        Row { at, shelf: Shelf::new(row.id.clone(), tr_with(row.title_key, &args), row.title_link.clone(), cards, self.pictures, old), tiles, place: Rc::default() }
     }
 
     fn item(&self, at: Spot) -> Option<&BaseItemDto> {
@@ -432,13 +436,15 @@ fn opens(route: &Route, cx: &mut Context<HomePage>) -> impl Fn(&ClickEvent, &mut
 }
 
 /// Where the banner and the first rows will be.
-fn waiting(room: f32, p: Palette) -> impl Iterator<Item = Div> {
+fn waiting(room: f32, pictures: PictureSize, p: Palette) -> impl Iterator<Item = Div> {
+    let wide = picture_width(16. / 9., pictures);
+    let picture = size(wide, (wide * 9. / 16.).round());
     (0..2).map(move |_| {
         v_flex().gap_4().child(div().w(px(200.)).h(px(20.)).rounded_full().bg(p.surface_container_low)).child(
             h_flex()
                 .gap(px(BETWEEN + 2. * RIM))
                 .overflow_hidden()
-                .children((0..(room / 240.).ceil() as usize).map(|_| div().flex_none().w(px(240.)).h(px(135.)).rounded(px(16.)).bg(p.surface_container_low))),
+                .children((0..(room / picture.width).ceil() as usize).map(|_| div().flex_none().w(px(picture.width)).h(px(picture.height)).rounded(px(16.)).bg(p.surface_container_low))),
         )
     })
 }
@@ -494,6 +500,10 @@ impl Shelves for HomePage {
 impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
+        if self.pictures != self.session.settings.app().picture_size() {
+            self.walk.stay(window, cx);
+            self.follow(self.state.clone(), window, cx);
+        }
         let p = cx.m3();
         let bare = self.rows.is_empty() && self.banner.is_none();
         let problem = self.state.problem.filter(|_| !(bare && self.state.loading)).map(|what| {
@@ -528,7 +538,7 @@ impl Render for HomePage {
                 .child(head)
                 .children(banner)
                 .children(problem)
-                .children(self.rows_to_come().then(|| waiting(self.room, p)).into_iter().flatten())
+                .children(self.rows_to_come().then(|| waiting(self.room, self.pictures, p)).into_iter().flatten())
                 .children(rows.into_iter().flatten()),
         )
     }
@@ -745,6 +755,28 @@ mod tests {
         let there = down(&t);
         frames(&mut t, 40);
         assert_eq!((lit(&mut t), down(&t)), (Some(at), there));
+    }
+
+    /// Chosen in the settings, while the page is kept behind them.
+    #[gpui_kit::test]
+    fn the_rows_get_pictures_of_another_size(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(60);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let home = at_home(&mut t);
+        let shown = |t: &mut Trial<Shell>| {
+            home.update(t.cx, |_, cx| cx.notify());
+            t.cx.run_until_parked();
+            home.read_with(t.cx, |home, _| home.rows.iter().filter(|row| !row.tiles).map(|row| (row.shelf.picture.width, row.shelf.cards[0].image_url.clone())).collect::<Vec<_>>())
+        };
+        let before = shown(&mut t);
+        assert!(before.iter().all(|(wide, _)| [240., 168., 152.].contains(wide)) && before.len() > 1);
+        home.read_with(t.cx, |home, _| home.session.settings.app().set_picture_size(super::PictureSize::VeryLarge));
+        for (before, after) in before.iter().zip(shown(&mut t)) {
+            assert_eq!(after.0, before.0 * 1.5);
+            assert!(before.1.is_none() || after.1 != before.1, "the server is asked for a larger one: {after:?}");
+        }
     }
 
     /// In the middle of a wide window, or from side to side: then with the margins of a library.
