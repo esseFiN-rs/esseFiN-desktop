@@ -302,6 +302,11 @@ fn start(storage: Storage, tokens: Arc<dyn TokenStore>, dictionaries: Dictionari
 }
 
 impl<V> Trial<'_, V> {
+    /// The program ends. (Its window's own context is let go by then, and cannot be the one to ask.)
+    pub fn quit(self) {
+        TestAppContext::clone(self.cx).quit();
+    }
+
     /// Waits for something, five seconds at most.
     pub fn until(&mut self, what: &str, is_so: impl Fn(&mut VisualTestContext) -> bool) {
         let end = Instant::now() + PATIENCE;

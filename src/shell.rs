@@ -1553,7 +1553,7 @@ mod tests {
         t.until("home", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::SignedIn(..))));
         shell.read_with(t.cx, |shell, _| shell.sign_in.sign_out());
         assert!(tokens.get(SERVER_ID).is_some());
-        t.cx.quit();
+        t.quit();
         assert_eq!(tokens.get(SERVER_ID), None);
     }
 
@@ -1739,7 +1739,7 @@ mod tests {
         t.cx.update(|window, cx| window.click("banner-play", cx));
         let heard = |path: &str| fake.seen().iter().any(|r| r.path == path);
         t.until("the film", |_| heard("/Sessions/Playing"));
-        t.cx.quit();
+        t.quit();
         assert!(heard("/Sessions/Playing/Stopped"));
     }
 
@@ -1776,7 +1776,7 @@ mod tests {
         t.cx.run_until_parked();
         assert_ne!(std::fs::read(&exe).unwrap(), old);
         assert!(!started.exists(), "this one ends first");
-        t.cx.quit();
+        t.quit();
         let end = std::time::Instant::now() + Duration::from_secs(5);
         while !started.exists() {
             assert!(std::time::Instant::now() < end, "waited for the new version");
