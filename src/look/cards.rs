@@ -6,6 +6,7 @@ use std::rc::Rc;
 use essefin_engine::api::Client;
 use essefin_engine::jellyfin::cards::CardModel;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -268,6 +269,8 @@ impl Card<'_> {
                     .children(lines.map(|t| div().text_xs().line_height(px(16.)).text_color(p.on_surface_variant).truncate().child(t))),
             )
             .test_support()
+            // (Scrolled to when Tab gets to it.)
+            .a11y_disabled(false)
     }
 }
 

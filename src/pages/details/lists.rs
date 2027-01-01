@@ -19,6 +19,7 @@ use essefin_engine::jellyfin::session::Session;
 use essefin_engine::runtime;
 use essefin_engine::text::format::local_offset_now;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::button::{Button, ButtonRounded};
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::notification::Notification;
@@ -34,7 +35,7 @@ use crate::look::grid::{self, Grid};
 use crate::look::long::long;
 use crate::look::material::Palette;
 use crate::look::pictures::{Source, picture};
-use crate::look::rows::mark_button;
+use crate::look::rows::{keys_of, mark_button};
 use crate::look::shelves::{self, Shelf, row_title};
 use crate::words::{TEXTS, tr};
 
@@ -245,6 +246,7 @@ impl DetailsPage {
             _ => LINE,
         };
         let id = ElementId::from((SharedString::from(section.row.id.clone()), i));
+        let (keys, here) = keys_of(&id, window, cx);
         // Where it was drawn, for a menu that is opened by a key.
         let (place, moves) = (Rc::new(Cell::new(Point::default())), list.may_move());
         let drawn = place.clone();
@@ -259,13 +261,13 @@ impl DetailsPage {
             .gap_0p5()
             .when(can_mark_played(item), |d| {
                 let on = marked(item, Mark::Played);
-                d.child(mark_button("mark-played", Lucide::Check, tr(if on { "MarkUnplayed" } else { "MarkPlayed" }), on, p, touch(Touched::Played)))
+                d.child(mark_button("mark-played", Lucide::Check, tr(if on { "MarkUnplayed" } else { "MarkPlayed" }), on, here, p, touch(Touched::Played)))
             })
             .when(can_rate(item), |d| {
                 let on = marked(item, Mark::Favorite);
-                d.child(mark_button("mark-favorite", Lucide::Heart, tr(if on { "RemoveFromFavorites" } else { "AddToFavorites" }), on, p, touch(Touched::Favourite)))
+                d.child(mark_button("mark-favorite", Lucide::Heart, tr(if on { "RemoveFromFavorites" } else { "AddToFavorites" }), on, here, p, touch(Touched::Favourite)))
             })
-            .child(mark_button("row-more", Lucide::EllipsisVertical, tr("ButtonMore"), false, p, cx.listener(move |this, click: &ClickEvent, _, cx| {
+            .child(mark_button("row-more", Lucide::EllipsisVertical, tr("ButtonMore"), false, here, p, cx.listener(move |this, click: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.touched_list(at, Touched::Menu(click.position()), cx);
             })));
@@ -287,6 +289,7 @@ impl DetailsPage {
                 }
             })
             .id(id)
+            .test_support()
             .group("row")
             .aria_label(line.title.clone())
             .role(Role::ListItem)
@@ -299,8 +302,7 @@ impl DetailsPage {
             .gap_4()
             .rounded(px(12.))
             .cursor_pointer()
-            .focusable()
-            .tab_stop(true)
+            .track_focus(&keys)
             .border_2()
             .border_color(transparent_black())
             .focus_visible(|s| s.border_color(p.primary))
@@ -318,7 +320,8 @@ impl DetailsPage {
             .child(self.words(&line, episodes, p))
             .when(!line.after.is_empty(), |d| d.child(div().flex_none().text_sm().text_color(p.on_surface_variant).child(line.after.clone())))
             .child(marks)
-            .test_support()
+            // (Scrolled to when Tab gets to it.)
+            .a11y_disabled(false)
             .into_any_element()
     }
 

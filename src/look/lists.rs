@@ -44,6 +44,9 @@ pub fn scrolling(list: VirtualList, handle: &VirtualListScrollHandle, p: Palette
 pub fn filter_chip(id: impl Into<ElementId>, label: SharedString, selected: bool, p: Palette) -> Stateful<Div> {
     h_flex()
         .id(id)
+        .role(Role::Tab)
+        .aria_label(label.clone())
+        .aria_selected(selected)
         .flex_none()
         .h(px(32.))
         .px_3()
@@ -154,9 +157,11 @@ impl Choices {
     }
 
     fn line(&self, line: &Line, p: Palette) -> AnyElement {
-        let row = |id: ElementId| {
+        let row = |id: ElementId, name: SharedString| {
             h_flex()
                 .id(id)
+                .role(Role::MenuItem)
+                .aria_label(name)
                 .h(px(LINE))
                 .w_full()
                 .px_3()
@@ -182,7 +187,8 @@ impl Choices {
                 };
                 let (on_fold, id) = (on_fold.clone(), of.id);
                 let on = of.choices.iter().filter(|c| c.on).count();
-                row(("fold", group).into())
+                row(("fold", group).into(), title.clone())
+                    .aria_expanded(open)
                     .font_weight(FontWeight::MEDIUM)
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .when(on > 0, |d| d.child(div().px_2().rounded_full().bg(p.primary).text_xs().text_color(p.surface).child(on.to_string())))
@@ -203,7 +209,8 @@ impl Choices {
                 };
                 let (on_pick, id) = (self.on_pick.clone(), choice.id.clone());
                 let text = choice.text.text(&|key, args| TEXTS.tr_args(key, args));
-                row(SharedString::from(choice.id.clone()).into())
+                row(SharedString::from(choice.id.clone()).into(), text.clone().into())
+                    .aria_toggled(if choice.on { Toggled::True } else { Toggled::False })
                     .when(choice.on && of.kind == Kind::One, |d| d.bg(p.secondary_container))
                     .child(mark)
                     .child(div().flex_1().min_w_0().truncate().child(text))

@@ -1,6 +1,8 @@
 //! Home: what to go on with, then the rows of the user's home page.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -18,7 +20,9 @@ use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::rules::play::duration;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -330,8 +334,19 @@ impl HomePage {
         let tile = |(at, card): (usize, &CardModel), cx: &mut Context<Self>| {
             let source = card.image_url.clone().map(|url| Source { client: self.session.client.clone(), url, width: 0 });
             let name = card.lines.first().filter(|l| !l.is_empty()).unwrap_or(&card.fallback_text).clone();
+            let spot = Spot { row: n, n: at };
+            // Where it was drawn, for a menu that is opened by a key.
+            let place = Rc::new(Cell::new(Point::default()));
+            let drawn = place.clone();
             h_flex()
+                .on_children_prepainted(move |bounds, _, _| {
+                    if let Some(picture) = bounds.first() {
+                        drawn.set(picture.center());
+                    }
+                })
                 .id(("tile", at))
+                .role(Role::ListItem)
+                .aria_label(name.clone())
                 .flex_none()
                 .w(px(wide))
                 .h(px(TILE.height))
@@ -342,9 +357,19 @@ impl HomePage {
                 .bg(p.surface_container_low)
                 .cursor_pointer()
                 .hover(|s| s.bg(p.surface_container_high))
-                .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
-                    this.touched(Spot { row: n, n: at }, Touched::Open(click.modifiers()), window, cx);
-                }))
+                .focusable()
+                .tab_stop(true)
+                // (Around it: the picture fills its height, and a border would push it.)
+                .focus_visible(|s| s.shadow(vec![BoxShadow { color: p.primary, offset: Point::default(), blur_radius: px(0.), spread_radius: px(2.), inset: false }]))
+                .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| this.touched(spot, Touched::Open(click.modifiers()), window, cx)))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, press: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.touched(spot, Touched::Menu(press.position), window, cx);
+                    }),
+                )
+                .on_action(cx.listener(move |this, _: &ShowContextMenu, window, cx| this.touched(spot, Touched::Menu(place.get()), window, cx)))
                 .child(
                     div()
                         .relative()
@@ -360,6 +385,8 @@ impl HomePage {
                         .child(div().absolute().inset_0().child(picture(source, card.blurhash.clone()).corners(px(12.)))),
                 )
                 .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(name))
+                .test_support()
+                .a11y_disabled(false)
         };
         let tiles: Vec<_> = shelf.cards.iter().enumerate().map(|card| tile(card, cx)).collect();
         let mut rows = v_flex().gap(px(BETWEEN));

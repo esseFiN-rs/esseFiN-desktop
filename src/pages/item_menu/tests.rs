@@ -101,6 +101,34 @@ fn a_key_opens_the_menu(cx: &mut TestAppContext) {
     panic!("no card got the focus");
 }
 
+/// A library on Home has one as well, and it opens where the library is.
+#[gpui_kit::test]
+fn a_library_on_home_has_a_menu(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = home(&fake, cx);
+    let tile = ("tile", 1usize);
+    let at = t.cx.update(|window, _| window.find(tile).bounds());
+    t.cx.update(|window, cx| window.right_click(tile, cx));
+    t.until("the menu", |cx| there(cx, "popup-menu"));
+    t.cx.simulate_keystrokes("escape");
+    t.until("no menu", |cx| !there(cx, "popup-menu"));
+    for _ in 0..40 {
+        t.cx.simulate_keystrokes("tab shift-f10");
+        // (As long as a menu may take.)
+        std::thread::sleep(Duration::from_millis(170));
+        t.cx.run_until_parked();
+        let menu = t.cx.update(|window, _| window.try_find("popup-menu").map(|menu| menu.bounds()));
+        t.cx.simulate_keystrokes("escape");
+        if menu.is_some_and(|menu| at.contains(&menu.origin)) {
+            // Enter opens it, as a click does.
+            t.until("no menu", |cx| !there(cx, "popup-menu"));
+            t.cx.update(|window, cx| window.press("enter", cx));
+            return t.until("the library", |cx| cx.update(|window, _| window.try_find(("card", 0usize)).is_some()));
+        }
+    }
+    panic!("no menu at the library");
+}
+
 /// KUR-028: what was taken out of the row can be put back for six seconds.
 #[gpui_kit::test]
 fn removing_from_continue_watching_can_be_undone(cx: &mut TestAppContext) {

@@ -379,7 +379,7 @@ impl LibraryPage {
                     };
                     let title = model.header.clone().map(|title| group_title(title, p));
                     let row = Row { id: ("row", n).into(), at: Spot { row: 0, n }, model: &model, pick: self.pick(n), client: &self.session.client };
-                    line().child(v_flex().w(px(room)).children(title).child(row.draw(p, cx))).into_any_element()
+                    line().child(v_flex().w(px(room)).children(title).child(row.draw(p, window, cx))).into_any_element()
                 })
                 .collect();
         }

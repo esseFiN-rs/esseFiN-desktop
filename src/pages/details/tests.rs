@@ -346,6 +346,27 @@ fn the_episodes_of_a_season(cx: &mut TestAppContext) {
     s.t.until("the tick", |cx| seen(cx) != before);
 }
 
+/// Tab goes from a line to its marks, and only to those of the line it is on.
+#[gpui_kit::test]
+fn the_marks_of_a_line_are_reached_by_tab(cx: &mut TestAppContext) {
+    let mut s = long(cx, SEASON_1);
+    s.show(("List0", 0usize));
+    let on = |cx: &mut VisualTestContext, n: usize| cx.update(|window, _| window.try_find(("List0", n)).is_some_and(|line| line.focused() == Some(true)));
+    let marks = |cx: &mut VisualTestContext, n: usize| cx.update(|window, _| window.within(("List0", n)).find("row-more").visible());
+    for _ in 0..60 {
+        if on(s.t.cx, 0) {
+            break;
+        }
+        s.t.cx.simulate_keystrokes("tab");
+    }
+    assert!(marks(s.t.cx, 0) && !marks(s.t.cx, 1));
+    s.t.cx.simulate_keystrokes("tab tab tab");
+    assert!(on(s.t.cx, 0));
+    s.t.cx.simulate_keystrokes("tab");
+    assert!(!on(s.t.cx, 0) && on(s.t.cx, 1) && !marks(s.t.cx, 0) && marks(s.t.cx, 1));
+    assert_eq!(s.t.cx.update(|window, _| trial::nameless(window)), Vec::<String>::new());
+}
+
 #[gpui_kit::test]
 fn people_and_similar_films_open(cx: &mut TestAppContext) {
     let mut s = harbor(cx);

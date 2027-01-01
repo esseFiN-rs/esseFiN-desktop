@@ -315,6 +315,17 @@ impl<V> Trial<'_, V> {
     }
 }
 
+/// What can take the keys and has no name.
+pub fn nameless(window: &Window) -> Vec<String> {
+    use gpui_kit::test::ElementSnapshot;
+    let takes_keys = |it: &ElementSnapshot| !matches!(it.try_focused(), Ok(None));
+    let bare = |it: &ElementSnapshot| it.label().is_none_or(|name| name.trim().is_empty());
+    // (A field has its name from the kit, further inside than is seen here.)
+    let field = |it: &ElementSnapshot| matches!(it.path().last(), Some(gpui_kit::ElementId::NamedInteger(name, _)) if name == "input");
+    let all = gpui_kit::base::test_support::snapshots(window);
+    all.iter().filter(|it| takes_keys(it) && bare(it) && !field(it)).map(|it| format!("{:?}", it.path())).collect()
+}
+
 /// Which line of the open menu is called so.
 pub fn line(window: &mut Window, name: &str) -> Option<usize> {
     use gpui_kit::test::TestWindowExt as _;

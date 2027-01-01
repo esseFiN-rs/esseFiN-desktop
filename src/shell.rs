@@ -25,7 +25,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{FocusableExt as _, Icon, Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -1033,32 +1033,77 @@ impl Shell {
             })
     }
 
-    fn rail(&self, p: Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Tab reaches the rail once, at the place one is at, and the arrows go on from there.
+    fn rail(&self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut libraries = self.libraries(cx);
         let more = libraries.split_off(fitting(f32::from(window.viewport_size().height), libraries.len()));
         let home = Tab { name: tr("Home"), icon: Lucide::House, route: HOME };
         let favourites = Tab { name: tr("Favorites"), icon: Lucide::Heart, route: FAVOURITES };
-        let tabs: Vec<_> = [home]
+        let tabs: Vec<_> = [home].into_iter().chain(libraries).chain([favourites]).collect();
+        let now = self.places.now();
+        let mut keys: Vec<_> = (0..tabs.len() + usize::from(!more.is_empty()))
+            .map(|n| window.use_keyed_state(("tab-keys", n), cx, |_, cx| cx.focus_handle()).read(cx).clone())
+            .collect();
+        let focused = keys.iter().position(|keys| keys.is_focused(window));
+        let here = tabs.iter().position(|tab| tab.route == *now).or_else(|| more.iter().any(|tab| tab.route == *now).then_some(tabs.len()));
+        let stop = focused.or(here).unwrap_or(0);
+        keys = keys.into_iter().enumerate().map(|(n, keys)| keys.tab_stop(n == stop)).collect();
+        let ring = focused.filter(|_| window.last_input_was_keyboard());
+        let more = (!more.is_empty()).then(|| self.more(more, &keys[tabs.len()], ring == Some(tabs.len()), p, cx));
+        let tabs: Vec<_> = tabs
             .into_iter()
-            .chain(libraries)
-            .chain([favourites])
             .enumerate()
             .map(|(n, tab)| {
-                let selected = *self.places.now() == tab.route;
+                let selected = here == Some(n);
                 let route = tab.route;
-                rail_tab(("tab", n), tab.name, tab.icon, selected, p)
+                rail_tab(tab.name.clone(), tab.icon, selected, ring == Some(n), p)
+                    .id(("tab", n))
+                    .cursor_pointer()
+                    .role(Role::Tab)
+                    .aria_label(tab.name)
+                    .aria_selected(selected)
+                    .test_support()
+                    .track_focus(&keys[n])
+                    // A click leaves the keys where they are, as a letter typed there goes to a title.
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |this, _, window, cx| this.go(route.clone(), window, cx)))
             })
             .collect();
-        let more = (!more.is_empty()).then(|| self.more(more, p, cx));
-        v_flex().w(RAIL).h_full().flex_none().items_center().pt(px(RAIL_TOP)).gap(px(RAIL_GAP)).children(tabs).children(more)
+        v_flex()
+            .id("rail")
+            .role(Role::TabList)
+            .aria_label(tr("HeaderNavigation"))
+            .aria_orientation(Orientation::Vertical)
+            .w(RAIL)
+            .h_full()
+            .flex_none()
+            .items_center()
+            .pt(px(RAIL_TOP))
+            .gap(px(RAIL_GAP))
+            .on_key_down(move |press, window, cx| {
+                let Some(at) = keys.iter().position(|keys| keys.is_focused(window)) else { return };
+                let to = match press.keystroke.key.as_str() {
+                    _ if press.keystroke.modifiers.modified() => return,
+                    "up" => (at + keys.len() - 1) % keys.len(),
+                    "down" => (at + 1) % keys.len(),
+                    "home" => 0,
+                    "end" => keys.len() - 1,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                keys[to].focus(window, cx);
+            })
+            .children(tabs)
+            .children(more)
     }
 
     /// The libraries the rail has no room for.
-    fn more(&self, libraries: Vec<Tab>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn more(&self, libraries: Vec<Tab>, keys: &FocusHandle, ring: bool, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = libraries.iter().any(|l| l.route == *self.places.now());
         let this = cx.weak_entity();
-        Button::new("more").ghost().p_0().h(px(RAIL_TAB)).w(RAIL).child(rail_tab("more-tab", tr("MoreLibraries"), Lucide::Ellipsis, selected, p)).dropdown_menu_with_anchor(
+        let button = Button::new("more").ghost().p_0().h(px(RAIL_TAB)).w(RAIL).track_focus(keys).tab_stop(keys.tab_stop).focus_ring(false);
+        let button = button.accessibility_label(tr("MoreLibraries")).aria_selected(selected);
+        button.child(rail_tab(tr("MoreLibraries"), Lucide::Ellipsis, selected, ring, p)).dropdown_menu_with_anchor(
             // More is at the foot of the window: its menu goes up from there.
             Anchor::BottomLeft,
             move |menu, _, _| {
@@ -1177,16 +1222,15 @@ fn line(icon: Lucide, key: &'static str) -> PopupMenuItem {
     row.accessibility_label(name)
 }
 
-fn rail_tab(id: impl Into<ElementId>, label: SharedString, icon: Lucide, selected: bool, p: Palette) -> Stateful<Div> {
+/// `ring`: the keys are on it.
+fn rail_tab(label: SharedString, icon: Lucide, selected: bool, ring: bool, p: Palette) -> Div {
     let fg = if selected { p.on_secondary_container } else { p.on_surface_variant };
     v_flex()
-        .id(id)
         .flex_none()
         .w_full()
         .h(px(RAIL_TAB))
         .items_center()
         .gap_1()
-        .cursor_pointer()
         .child(
             div()
                 .w(px(56.))
@@ -1197,6 +1241,7 @@ fn rail_tab(id: impl Into<ElementId>, label: SharedString, icon: Lucide, selecte
                 .rounded_full()
                 .when(selected, |d| d.bg(p.secondary_container))
                 .when(!selected, |d| d.hover(|s| s.bg(p.hover())))
+                .when(ring, |d| d.border_2().border_color(p.primary))
                 .child(Icon::new(icon).with_size(px(22.)).text_color(fg)),
         )
         .child(
@@ -1324,7 +1369,7 @@ mod tests {
     use essefin_engine::jellyfin::tokens::{MemoryTokens, TokenStore as _};
     use essefin_engine::settings::storage::Storage;
     use fake_server::{Answer, Rule, SERVER_ID};
-    use gpui_kit::{Focusable as _, TestAppContext};
+    use gpui_kit::{Focusable as _, Role, TestAppContext};
     use gpui_kit::test::TestWindowExt as _;
 
     use super::{Shell, Stage, fitting};
@@ -1820,6 +1865,96 @@ mod tests {
         library.update(t.cx, |page, cx| page.scroll_to(n, cx));
         t.until("that film", |cx| shown(cx, n));
         library
+    }
+
+    /// The place of the rail that has the keys.
+    fn on_the_rail(cx: &mut gpui_kit::VisualTestContext) -> Option<usize> {
+        cx.update(|window, _| (0..12usize).find(|n| window.try_find(("tab", *n)).is_some_and(|tab| tab.focused() == Some(true))))
+    }
+
+    /// Tab stops in the rail once, where one is; the arrows go on from there.
+    #[gpui_kit::test]
+    fn the_rail_is_one_stop_for_tab(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("the libraries", |cx| cx.update(|window, _| window.try_find(("tab", 2usize)).is_some()) && !shell.read_with(cx, |shell, cx| shell.libraries(cx).is_empty()));
+        for _ in 0..20 {
+            if on_the_rail(t.cx).is_some() {
+                break;
+            }
+            t.cx.simulate_keystrokes("tab");
+        }
+        assert_eq!(on_the_rail(t.cx), Some(0));
+        t.cx.simulate_keystrokes("tab");
+        assert_eq!(on_the_rail(t.cx), None);
+        t.cx.simulate_keystrokes("shift-tab");
+        assert_eq!(on_the_rail(t.cx), Some(0));
+        t.cx.simulate_keystrokes("down down");
+        assert_eq!(on_the_rail(t.cx), Some(2));
+        // (Also from a place that is not where one is.)
+        t.cx.simulate_keystrokes("tab");
+        assert_eq!(on_the_rail(t.cx), None);
+        t.cx.simulate_keystrokes("shift-tab up");
+        let last = shell.read_with(t.cx, |shell, cx| shell.libraries(cx).len() + 1);
+        assert_eq!(on_the_rail(t.cx), Some(last), "round the end");
+        t.cx.simulate_keystrokes("home down");
+        t.cx.update(|window, _| {
+            let (home, library) = (window.find(("tab", 0usize)), window.find(("tab", 1usize)));
+            assert_eq!((home.label(), home.role(), home.selected()), (Some("Home"), Some(Role::Tab), Some(true)));
+            assert_eq!(library.selected(), Some(false));
+        });
+        t.cx.update(|window, cx| window.press("enter", cx));
+        let route = shell.read_with(t.cx, |shell, cx| shell.libraries(cx)[0].route.clone());
+        t.until("the library", |cx| shell.read_with(cx, |shell, _| *shell.places.now() == route));
+        assert_eq!(on_the_rail(t.cx), None, "the keys are the page's");
+    }
+
+    /// What the rail has no room for is one of its places.
+    #[gpui_kit::test]
+    fn the_arrows_get_to_more(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        t.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(330.)));
+        t.until("More", |cx| cx.update(|window, _| window.try_find("more").is_some()));
+        for _ in 0..20 {
+            if on_the_rail(t.cx).is_some() {
+                break;
+            }
+            t.cx.simulate_keystrokes("tab");
+        }
+        t.cx.simulate_keystrokes("end");
+        t.cx.update(|window, _| {
+            let more = window.find("more");
+            assert_eq!((more.label(), more.focused()), (Some("More"), Some(true)));
+        });
+        t.cx.update(|window, cx| window.press("enter", cx));
+        t.until("the menu", |cx| cx.update(|window, _| window.try_find("popup-menu").is_some()));
+    }
+
+    /// Who clicks on the place they are at can go on typing there.
+    #[gpui_kit::test]
+    fn a_click_on_the_rail_leaves_the_keys_to_the_page(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(500);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let _library = at_film(&mut t, 0);
+        let tab = t.cx.update(|window, _| (0..12usize).find(|n| window.try_find(("tab", *n)).is_some_and(|tab| tab.label() == Some("Many Films")))).unwrap();
+        t.cx.update(|window, cx| window.click(("tab", tab), cx));
+        t.cx.simulate_keystrokes("t");
+        assert!(t.cx.update(|window, _| window.try_find("typed").is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn what_takes_the_keys_has_a_name(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        t.until("home", |cx| cx.update(|window, _| window.try_find(("tile", 0usize)).is_some() && window.try_find(("tab", 2usize)).is_some()));
+        assert_eq!(t.cx.update(|window, _| trial::nameless(window)), Vec::<String>::new());
     }
 
     fn shown(cx: &mut gpui_kit::VisualTestContext, n: usize) -> bool {

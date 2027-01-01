@@ -7,6 +7,7 @@ use essefin_engine::api::Client;
 use essefin_engine::jellyfin::library::drawn::ListRow;
 use essefin_engine::jellyfin::mediainfo::Chip;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -36,11 +37,22 @@ pub fn group_title(text: String, p: Palette) -> Div {
     h_flex().h(px(GROUP)).px_3().items_end().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(text)
 }
 
+/// What a row takes the keys with, and whether they are on it or on one of its buttons: only then
+/// Tab goes to these.
+pub fn keys_of(row: &ElementId, window: &mut Window, cx: &mut App) -> (FocusHandle, bool) {
+    let keys = window.use_keyed_state((row.clone(), "keys"), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
+    let here = window.last_input_was_keyboard() && keys.contains_focused(window, cx);
+    (keys, here)
+}
+
 impl Row<'_> {
-    pub fn draw<T: Cards>(self, p: Palette, cx: &Context<T>) -> impl IntoElement + use<T> {
+    pub fn draw<T: Cards>(self, p: Palette, window: &mut Window, cx: &mut Context<T>) -> impl IntoElement + use<T> {
         let Row { id, at, model, pick, client } = self;
         let source = model.picture.clone().map(|url| Source { client: client.clone(), url, width: 0 });
+        let (keys, here) = keys_of(&id, window, cx);
+        let cx = &*cx;
         let mut lines = model.lines.iter().filter(|l| !l.is_empty()).cloned();
+        let name = lines.clone().collect::<Vec<_>>().join(", ");
         let title = lines.next().unwrap_or_default();
         let more = lines.collect::<Vec<_>>().join(" · ");
         let selected = pick == Pick::Is(true);
@@ -70,14 +82,14 @@ impl Row<'_> {
             .gap_0p5()
             .when(model.played_button, |d| {
                 let name = if model.played { "MarkUnplayed" } else { "MarkPlayed" };
-                d.child(mark_button("mark-played", Lucide::Check, tr(name), model.played, p, touch(Touched::Played)))
+                d.child(mark_button("mark-played", Lucide::Check, tr(name), model.played, here, p, touch(Touched::Played)))
             })
             .when(model.favorite_button, |d| {
                 let name = if model.favorite { "RemoveFromFavorites" } else { "AddToFavorites" };
-                d.child(mark_button("mark-favorite", Lucide::Heart, tr(name), model.favorite, p, touch(Touched::Favourite)))
+                d.child(mark_button("mark-favorite", Lucide::Heart, tr(name), model.favorite, here, p, touch(Touched::Favourite)))
             })
             .when(model.more_button, |d| {
-                d.child(mark_button("row-more", Lucide::EllipsisVertical, tr("ButtonMore"), false, p, cx.listener(move |this, click: &ClickEvent, window, cx| {
+                d.child(mark_button("row-more", Lucide::EllipsisVertical, tr("ButtonMore"), false, here, p, cx.listener(move |this, click: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     this.touched(at, Touched::Menu(click.position()), window, cx);
                 })))
@@ -89,6 +101,9 @@ impl Row<'_> {
                 }
             })
             .id(id)
+            .test_support()
+            .role(Role::ListItem)
+            .aria_label(name)
             .group("row")
             .flex()
             .flex_none()
@@ -99,8 +114,7 @@ impl Row<'_> {
             .gap_4()
             .rounded(px(12.))
             .cursor_pointer()
-            .focusable()
-            .tab_stop(true)
+            .track_focus(&keys)
             .border_2()
             .border_color(transparent_black())
             .focus_visible(|s| s.border_color(p.primary))
@@ -129,12 +143,14 @@ impl Row<'_> {
             })
             .child(chips(&model.info, p).flex_none().text_sm())
             .child(buttons)
-            .test_support()
+            // (Scrolled to when Tab gets to it.)
+            .a11y_disabled(false)
     }
 }
 
-/// A round button in a row. What is on is seen always, the others while the pointer is there.
-pub fn mark_button(id: &'static str, icon: Lucide, name: SharedString, on: bool, p: Palette, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
+/// A round button in a row. What is on is seen always, the others while the pointer is there or,
+/// with `here`, the keys.
+pub fn mark_button(id: &'static str, icon: Lucide, name: SharedString, on: bool, here: bool, p: Palette, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
     div()
         .id(id)
         .role(Role::Button)
@@ -144,7 +160,12 @@ pub fn mark_button(id: &'static str, icon: Lucide, name: SharedString, on: bool,
         .items_center()
         .justify_center()
         .rounded_full()
-        .when(!on, |d| d.invisible().group_hover("row", |s| s.visible()))
+        .focusable()
+        .tab_stop(here)
+        .border_2()
+        .border_color(transparent_black())
+        .focus_visible(|s| s.border_color(p.primary))
+        .when(!on && !here, |d| d.invisible().group_hover("row", |s| s.visible()))
         .hover(|s| s.bg(p.hover()))
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
         .child(Icon::new(icon).with_size(px(18.)).text_color(if on { p.primary } else { p.on_surface_variant }))

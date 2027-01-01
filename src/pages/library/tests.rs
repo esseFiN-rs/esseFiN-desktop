@@ -296,6 +296,77 @@ fn it_can_be_a_list(cx: &mut TestAppContext) {
     t.until("the route", |_| heard.borrow().iter().any(|s| s.contains("details")));
 }
 
+/// The buttons of a row come after it, for as long as the keys are there. With the mouse nothing
+/// is different.
+#[gpui_kit::test]
+fn tab_goes_through_the_buttons_of_a_row(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 300, cx);
+    t.page.update(t.cx, |page, _| page.library.pick_look("mode:list"));
+    t.until("rows", |cx| there(cx, ("row", 0usize)) && !shows(cx, 0));
+    let on = |cx: &mut VisualTestContext, n: usize| cx.update(|window, _| window.find(("row", n)).focused() == Some(true));
+    let marks = |cx: &mut VisualTestContext, n: usize| cx.update(|window, _| window.within(("row", n)).find("row-more").visible());
+    t.cx.update(|window, cx| window.hover(("row", 3usize), cx));
+    for _ in 0..40 {
+        if on(t.cx, 0) {
+            break;
+        }
+        assert!(!marks(t.cx, 0));
+        t.cx.simulate_keystrokes("tab");
+    }
+    let (name, role) = t.cx.update(|window, _| {
+        let row = window.find(("row", 0usize));
+        (row.label().unwrap_or_default().to_owned(), row.role())
+    });
+    assert_eq!(name, t.page.read_with(t.cx, |page, _| self::name(page, 0)));
+    assert_eq!(role, Some(gpui_kit::Role::ListItem));
+    assert!(marks(t.cx, 0) && !marks(t.cx, 1));
+    // Seen, a favourite, and the menu: Enter does what a click does.
+    t.cx.simulate_keystrokes("tab tab");
+    assert!(on(t.cx, 0) && marks(t.cx, 0));
+    let sent = || fake.seen().iter().filter(|r| r.method == "POST" && r.path.starts_with("/UserFavoriteItems/")).count();
+    t.cx.update(|window, cx| window.press("enter", cx));
+    t.until("the mark", |_| sent() == 1);
+    assert!(on(t.cx, 0));
+    t.cx.simulate_keystrokes("tab tab");
+    assert!(!on(t.cx, 0) && on(t.cx, 1) && !marks(t.cx, 0) && marks(t.cx, 1));
+    // Letters still go to a title.
+    t.cx.simulate_keystrokes("t");
+    assert!(there(t.cx, "typed"));
+    let heard = said(&t.page, t.cx);
+    t.cx.update(|window, cx| window.press("enter", cx));
+    t.until("the film", |_| heard.borrow().iter().any(|s| s.contains("details")));
+    t.cx.update(|window, cx| window.hover(("row", 3usize), cx));
+    assert!(!marks(t.cx, 1));
+}
+
+/// Tab brings what it gets to into view.
+#[gpui_kit::test]
+fn tab_scrolls_to_the_card(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let t = films(&fake, 300, cx);
+    assert!(!shows(t.cx, 60));
+    for _ in 0..90 {
+        t.cx.simulate_keystrokes("tab");
+    }
+    assert!(!shows(t.cx, 0));
+}
+
+#[gpui_kit::test]
+fn what_takes_the_keys_has_a_name(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 300, cx);
+    let nameless = |t: &mut Trial<LibraryPage>| t.cx.update(|window, _| trial::nameless(window));
+    assert_eq!(nameless(&mut t), Vec::<String>::new());
+    t.cx.update(|window, cx| window.click("look", cx));
+    t.until("the looks", |cx| there(cx, "look-menu"));
+    assert_eq!(nameless(&mut t), Vec::<String>::new());
+    t.cx.simulate_keystrokes("escape");
+    t.page.update(t.cx, |page, _| page.library.pick_look("mode:list"));
+    t.until("rows", |cx| there(cx, ("row", 0usize)) && !shows(cx, 0));
+    assert_eq!(nameless(&mut t), Vec::<String>::new());
+}
+
 /// Also when it lies further down: not just so far that it can be seen.
 #[gpui_kit::test]
 fn a_place_is_put_at_the_top(cx: &mut TestAppContext) {
