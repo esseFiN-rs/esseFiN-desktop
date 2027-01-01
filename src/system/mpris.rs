@@ -601,6 +601,8 @@ mod tests {
     fn a_jump_is_told_and_the_time_that_goes_on_is_not() {
         let mut panel = Panel::new();
         panel.mpris.show(film());
+        // (What is told is read only then: late, it would be that of the pause.)
+        panel.until("PlaybackStatus");
         for at in [0.2, 0.4, 2.3] {
             panel.mpris.at(at);
         }

@@ -1880,6 +1880,8 @@ mod tests {
         let mut t = trial::open(storage, tokens, cx);
         let shell = t.page.clone();
         t.until("the libraries", |cx| cx.update(|window, _| window.try_find(("tab", 2usize)).is_some()) && !shell.read_with(cx, |shell, cx| shell.libraries(cx).is_empty()));
+        // (What comes later would stand between the rail and where Tab went.)
+        t.until("home", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
         for _ in 0..20 {
             if on_the_rail(t.cx).is_some() {
                 break;
