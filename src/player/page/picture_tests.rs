@@ -107,7 +107,7 @@ fn the_note_says_what_was_lost(cx: &mut TestAppContext) {
     assert_eq!(w.note(), "The picture of this video was lost. The sound goes on.");
 }
 
-/// The button can be clicked until the note is gone altogether.
+/// The button can be clicked while the note goes, which is gone for all others by then.
 #[gpui_kit::test]
 fn the_button_brings_one_picture(cx: &mut TestAppContext) {
     let mut w = watch(cx);
@@ -120,7 +120,7 @@ fn the_button_brings_one_picture(cx: &mut TestAppContext) {
         w.t.cx.run_until_parked();
     };
     click(&mut w);
-    assert!(made.count() == 5 && w.notes() == 1);
+    assert!(made.count() == 5 && w.notes() == 0);
     click(&mut w);
     assert!(made.count() == 5 && w.picture());
     // Nor is there one after the film.
@@ -130,7 +130,7 @@ fn the_button_brings_one_picture(cx: &mut TestAppContext) {
     assert_eq!((made.count(), w.notes()), (3, 1));
     w.ask(Ask::Stop);
     w.closes();
-    assert_eq!(w.notes(), 1);
+    assert_eq!(w.notes(), 0);
     click(&mut w);
     assert!(made.count() == 3 && !w.picture());
 }

@@ -603,6 +603,20 @@ mpv and FFmpeg are under version 2 or later of that licence, and used here under
 version 3. The text of the licence is in the file LICENSE.
 
 ================================================================================
+Marks of those the About page thanks
+================================================================================
+
+Small pictures beside the names on the page About in the settings, 64 by 64. They
+belong to their owners, are used there only to say whom esseFiN has to thank, and are
+not covered by esseFiN's own licence. Each comes from the project itself:
+
+- GitHub, GPUI (Zed Industries), GPUI Kit (Longbridge), Jellyfin, Lindera, Lucide,
+  Rust and SudachiDict (Works Applications): the picture of its organisation on GitHub
+- Google Fonts, for Gabarito, Material Icons, Noto Sans and Rubik:
+  https://www.gstatic.com/images/branding/product/2x/google_fonts_64dp.png
+- mpv: its icon, as it installs it (https://github.com/mpv-player/mpv/tree/master/etc)
+
+================================================================================
 What esseFiN fetches only when you ask for it
 ================================================================================
 

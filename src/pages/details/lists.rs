@@ -22,8 +22,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::button::{Button, ButtonRounded};
 use gpui_kit::component::menu::ShowContextMenu;
-use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -38,6 +37,7 @@ use crate::look::pictures::{Source, picture};
 use crate::look::rows::{keys_of, mark_button};
 use crate::look::shelves::{self, Shelf, row_title};
 use crate::look::walk;
+use crate::notes::{self, Note};
 use crate::words::{TEXTS, tr};
 
 /// The picture of an episode in a list.
@@ -464,7 +464,7 @@ impl DetailsPage {
         window
             .spawn(cx, async move |cx| {
                 if let Ok(Err(why)) = done.await {
-                    _ = cx.update(|window, cx| window.push_notification(Notification::error(load_problem_text(why)), cx));
+                    _ = cx.update(|window, cx| notes::show(Note::error(load_problem_text(why)), window, cx));
                 }
             })
             .detach();

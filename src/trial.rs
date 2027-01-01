@@ -114,14 +114,23 @@ fn options() -> Options {
     Options { look_for_servers: false, quick_connect_every: Duration::from_millis(50), ..Options::default() }
 }
 
-fn device() -> DeviceInfo {
-    DeviceInfo { client: "esseFiN".into(), device: "test".into(), device_id: "t".into(), version: "0".into() }
+fn device(id: &str) -> DeviceInfo {
+    DeviceInfo { client: "esseFiN".into(), device: "test".into(), device_id: id.into(), version: "0".into() }
 }
 
 /// Somebody signed in, for a page on its own.
 pub fn session(fake: &Fake) -> Arc<Session> {
+    session_at(fake, "t")
+}
+
+/// Somebody else's player at the same server, for a group.
+pub fn another(fake: &Fake, device_id: &str) -> Player {
+    player(session_at(fake, device_id))
+}
+
+fn session_at(fake: &Fake, device_id: &str) -> Arc<Session> {
     let (storage, tokens) = again(fake);
-    let sign_in = SignIn::with(storage, tokens, device(), options());
+    let sign_in = SignIn::with(storage, tokens, device(device_id), options());
     sign_in.start();
     let end = Instant::now() + PATIENCE;
     loop {
@@ -164,6 +173,16 @@ pub fn film(fake: &Fake, n: u32, secs: usize) -> BaseItemDto {
         run_time_ticks: Some(secs as i64 * 10_000_000),
         ..Default::default()
     }
+}
+
+/// The same film, also for who asks for it by its id, as a group does.
+pub fn film_by_id(fake: &Fake, n: u32, secs: usize) -> BaseItemDto {
+    let film = BaseItemDto { user_data: Some(Default::default()), ..film(fake, n, secs) };
+    let answer = |path: String, json| fake.rule(Rule { path, answer: Answer::Json(json), ..Default::default() });
+    answer(format!("/Items/{n:032x}"), serde_json::to_value(&film).unwrap());
+    // (The later rule wins where both fit.)
+    source(fake, film.id.as_deref().unwrap(), secs);
+    film
 }
 
 /// The same as what is played of this item.
@@ -227,6 +246,7 @@ fn show<'a, V: Render>(_pictures: Folder, cx: &'a mut TestAppContext, build: imp
     let (_, cx) = cx.add_window_view(|window, cx| {
         let shown = cx.new(|cx| build(window, cx));
         page = Some(shown.clone());
+        let shown = crate::notes::over(shown, window, cx);
         gpui_kit::component::Root::new(shown, window, cx)
     });
     cx.simulate_resize(size(px(1280.), px(800.)));
@@ -296,13 +316,14 @@ pub fn first(storage: Storage, tokens: Arc<dyn TokenStore>, dictionaries: Dictio
 fn start(storage: Storage, tokens: Arc<dyn TokenStore>, dictionaries: Dictionaries, updates: Updates, cx: &mut TestAppContext) -> Trial<'_, Shell> {
     let settings = AppSettings::new(storage.clone());
     let _pictures = set_up(&settings, cx);
-    let sign_in = SignIn::with(storage, tokens, device(), options());
+    let sign_in = SignIn::with(storage, tokens, device("t"), options());
     cx.update(|cx| shell::finish_at_the_end(sign_in.clone(), cx));
     show(_pictures, cx, |window, cx| Shell::new(settings.clone(), dictionaries, updates, sign_in, desk(settings), window, cx))
 }
 
 impl<V> Trial<'_, V> {
     /// Waits for something, five seconds at most.
+    #[track_caller]
     pub fn until(&mut self, what: &str, is_so: impl Fn(&mut VisualTestContext) -> bool) {
         let end = Instant::now() + PATIENCE;
         loop {

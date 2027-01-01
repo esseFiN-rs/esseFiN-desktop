@@ -102,7 +102,7 @@ impl Controls {
             bar: Glide::new(Duration::from_millis(120)),
             volume: Glide::new(Duration::from_millis(200)),
             wave: Glide::new(Duration::from_millis(300)),
-            edges: ["tracks", "settings"].map(|id| (id, Rc::default())).into(),
+            edges: ["tracks", "settings", "together"].map(|id| (id, Rc::default())).into(),
             over_all: None,
             signs: Signs::default(),
             offers: Offers::default(),

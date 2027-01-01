@@ -209,7 +209,7 @@ fn a_copied_stream_holds_the_sign_in(cx: &mut TestAppContext) {
     let mut t = home(&fake, cx);
     open_with(&mut t, "Copy stream URL");
     t.cx.update(|window, cx| trial::choose(window, "Copy stream URL", cx));
-    t.until("the note", |cx| cx.update(|window, cx| window.notifications(cx).len() == 1));
+    t.until("the note", |cx| cx.update(|window, cx| crate::notes::shown(window, cx).len() == 1));
     let text = t.cx.update(|_, cx| cx.read_from_clipboard()).and_then(|it| it.text()).unwrap();
     assert!(text.contains(&id) && text.contains(TOKEN));
     // A link to the page of an item holds none.

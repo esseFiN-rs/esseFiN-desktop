@@ -6,14 +6,12 @@ use std::time::Duration;
 
 use essefin_engine::video::player::{Menu, Player};
 use essefin_engine::video::player::info::{InfoState, Program, Remedy, ScreenFacts, Tab, Window as Facts, WindowShape};
-use gpui_kit::component::{ActiveTheme as _, Theme, WindowExt as _};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
 use super::super::info::Press;
 use super::super::menu::Row;
 use super::{PlayerPage, row};
+use crate::notes::{self, Note, Stand};
 use crate::words::tr;
 
 /// What makes the window. (Its test looks into Cargo.lock.)
@@ -159,9 +157,9 @@ impl PlayerPage {
             _ = this.update_in(cx, |this, window, cx| {
                 let note = if let Some(report) = report {
                     cx.write_to_clipboard(ClipboardItem::new_string(report));
-                    Notification::success(tr("StatsCopied"))
+                    Note::success(tr("StatsCopied"))
                 } else {
-                    Notification::error(tr("StatsCopyFailed"))
+                    Note::error(tr("StatsCopyFailed"))
                 };
                 this.note(note, window, cx);
             });
@@ -201,59 +199,34 @@ impl PlayerPage {
     // ------------------------------------------------------------------ notes
 
     /// Something to be read for a moment.
-    pub fn note(&mut self, note: Notification, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn note(&mut self, note: Note, window: &mut Window, cx: &mut Context<Self>) {
         self.place_notes(window, cx);
-        let note = if self.open() { note.placement(Anchor::BottomLeft) } else { note };
-        window.push_notification(note, cx);
+        notes::show(note, window, cx);
     }
 
     /// A frame was saved in this file.
     pub(super) fn saved_note(&mut self, text: String, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let note = Notification::info(text).action(move |_, _, cx| {
-            let file = file.clone();
-            Button::new("show-in-folder").label(tr("DlShowInFolder")).on_click(cx.listener(move |note, _, window, cx| {
-                cx.reveal_path(&file);
-                note.dismiss(window, cx);
-            }))
-        });
-        // (As below.)
-        self.note(note.timeout(Some(SAVED)), window, cx);
+        let note = Note::info(text).lasts(SAVED).button("show-in-folder", tr("DlShowInFolder"), move |_, cx| cx.reveal_path(&file));
+        self.note(note, window, cx);
     }
 
     /// Something was done that can be undone for a while.
     pub(super) fn undo_note(&mut self, text: String, undo: String, for_time: Duration, takes_back: fn(&Player), window: &mut Window, cx: &mut Context<Self>) {
         let player = self.player.clone();
-        let note = Notification::info(text).action(move |_, _, cx| {
-            let player = player.clone();
-            Button::new("undo").label(undo.clone()).on_click(cx.listener(move |note, _, window, cx| {
-                takes_back(&player);
-                note.dismiss(window, cx);
-            }))
-        });
-        // (A note with a button would stay for ever.)
-        self.note(note.timeout(Some(for_time)), window, cx);
+        self.note(Note::info(text).lasts(for_time).button("undo", undo, move |_, _| takes_back(&player)), window, cx);
     }
 
-    /// Notes stand clear of the controls, and of two lines of subtitles. While one shows they only
-    /// move up: it does not jump with every line.
+    /// Over the video they stand clear of the controls, and of two lines of subtitles.
     pub(super) fn place_notes(&self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.open() {
-            return;
+            return notes::stand(Stand::Page, window, cx);
         }
         let c = self.controls.read(cx);
-        let (edge, (taken, high)) = (c.info_side(), c.clearance());
+        let (side, (taken, high)) = (c.info_side(), c.clearance());
         let lines = if self.state.tracks.subtitles_on() { (taken + high * 0.2).min(high * 0.6) } else { 0. };
         let need = taken.max(lines) as f32;
-        let mut bottom = px(if need > 0. { need + 12. } else { edge });
-        let shows = !window.notifications(cx).is_empty();
-        let now = &cx.theme().notification.margins;
-        if shows {
-            bottom = bottom.max(now.bottom);
-        }
-        if (now.left, now.bottom) != (px(edge), bottom) {
-            let margins = &mut Theme::global_mut(cx).notification.margins;
-            (margins.left, margins.bottom) = (px(edge), bottom);
-        }
+        let bottom = if need > 0. { need + 12. } else { side };
+        notes::stand(Stand::Video { side, bottom }, window, cx);
     }
 }
 

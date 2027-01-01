@@ -17,7 +17,6 @@ use essefin_engine::jellyfin::start::Start;
 use essefin_engine::runtime;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, VirtualListScrollHandle, WindowExt as _, h_flex, v_flex, v_virtual_list};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -33,6 +32,7 @@ use crate::look::rows::{GROUP, ROW, Row, group_title};
 use crate::look::shelves::{self, Shelf, Shelves};
 use crate::look::walk::{self, Part, TITLE, Walk};
 use crate::look::widgets::{back_button, empty_state, icon_button};
+use crate::notes::{self, Note};
 use crate::shell::{self, GoBack};
 use crate::words::{TEXTS, tr, tr_with};
 
@@ -180,7 +180,7 @@ impl LibraryPage {
 
     fn told(&mut self, event: LibraryEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            LibraryEvent::Say { text_key } => window.push_notification(Notification::error(tr(text_key)), cx),
+            LibraryEvent::Say { text_key } => notes::show(Note::error(tr(text_key)), window, cx),
             LibraryEvent::Ask { question, title_key, text_key, count } => {
                 let library = self.library.clone();
                 window.open_alert_dialog(cx, move |dialog, _, _| {
@@ -339,9 +339,9 @@ impl LibraryPage {
         self._asking = cx.spawn_in(window, async move |this, cx| {
             let Ok(answer) = asked.await else { return };
             _ = this.update_in(cx, |_, window, cx| match answer {
-                Ok(all) if all.items.is_empty() => window.push_notification(tr("MessageNoItemsAvailable"), cx),
+                Ok(all) if all.items.is_empty() => notes::show(Note::info(tr("MessageNoItemsAvailable")), window, cx),
                 Ok(all) => cx.emit(Said::Play(Box::new(Start { shuffle: all.shuffle, ..Start::list(all.items, 0) }))),
-                Err(problem) => window.push_notification(Notification::error(load_problem_text(problem)), cx),
+                Err(problem) => notes::show(Note::error(load_problem_text(problem)), window, cx),
             });
         });
     }
@@ -353,7 +353,7 @@ impl LibraryPage {
             let Ok(answer) = asked.await else { return };
             _ = this.update_in(cx, |_, window, cx| match answer {
                 Ok(all) => cx.emit(Said::Queue(all.items)),
-                Err(problem) => window.push_notification(Notification::error(load_problem_text(problem)), cx),
+                Err(problem) => notes::show(Note::error(load_problem_text(problem)), window, cx),
             });
         });
     }
@@ -365,7 +365,7 @@ impl LibraryPage {
             let Ok(answer) = asked.await else { return };
             _ = this.update_in(cx, |_, window, cx| match answer {
                 Ok(items) => cx.emit(Said::Play(Box::new(Start::list(items, 0)))),
-                Err(problem) => window.push_notification(Notification::error(load_problem_text(problem)), cx),
+                Err(problem) => notes::show(Note::error(load_problem_text(problem)), window, cx),
             });
         });
     }

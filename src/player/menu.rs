@@ -52,12 +52,17 @@ impl Menu {
 
     /// The rows as they are after a choice that left it open. It stays as high as it was: with a row
     /// more, another one would come under the pointer.
-    fn renew(&mut self, rows: Vec<Row>) {
-        let lit = self.lit.map(|n| std::mem::take(&mut self.rows[n].id));
-        self.rows = rows;
-        self.lit = lit.and_then(|id| self.rows.iter().position(|r| r.id == id));
+    fn renew_in_place(&mut self, rows: Vec<Row>) {
+        self.renew(self.title.clone(), rows);
         // (Not one that was never drawn: somebody went back before these rows were there.)
         self.high = self.high.or(Some(self.scroll.at.bounds().size.height).filter(|high| *high > px(0.)));
+    }
+
+    /// Other rows under the same pointer: what is lit stays so where it is still there.
+    pub(super) fn renew(&mut self, title: SharedString, rows: Vec<Row>) {
+        let lit = self.lit.and_then(|n| self.rows.get(n)).map(|r| r.id.clone());
+        self.lit = lit.and_then(|id| rows.iter().position(|r| r.id == id));
+        (self.title, self.rows) = (title, rows);
     }
 
     fn shown(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
@@ -206,10 +211,10 @@ impl Controls {
     }
 
     /// What the rows of the gear's menu are by now, if it is still open.
-    pub fn renew_menu(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
+    pub fn renew_gear(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
         let gear = self.over_all.as_ref().is_some_and(|over| over.from == "settings");
         if let Some(menu) = self.menu().filter(|_| gear) {
-            menu.renew(rows);
+            menu.renew_in_place(rows);
             cx.notify();
         }
     }
@@ -472,13 +477,13 @@ mod tests {
     fn a_step_leaves_the_menu_open(cx: &mut TestAppContext) {
         let mut s = open(cx, osd(), 1280., 720.);
         s.menu();
-        s.tell(|c, cx| c.renew_menu(steps(0), cx));
+        s.tell(|c, cx| c.renew_gear(steps(0), cx));
         s.press("moved");
         let before = (s.place("menu"), s.place("moved/more"));
         let at = s.press("moved/more");
         for now in [10, 20, 0, 30] {
             assert_eq!((s.asked(), s.has_menu()), (vec![Ask::Choose("moved/more".into())], true), "{now}");
-            s.tell(|c, cx| c.renew_menu(steps(now), cx));
+            s.tell(|c, cx| c.renew_gear(steps(now), cx));
             assert_eq!((s.place("menu"), s.place("moved/more")), before, "{now}");
             assert_eq!(s.name("menu-value"), now.to_string());
             s.t.cx.simulate_click(at, Modifiers::default());
@@ -489,7 +494,7 @@ mod tests {
         for now in [40, 50] {
             s.keys("enter");
             assert_eq!(s.asked(), [Ask::Choose("moved/more".into())]);
-            s.tell(|c, cx| c.renew_menu(steps(now), cx));
+            s.tell(|c, cx| c.renew_gear(steps(now), cx));
             assert_eq!(s.lit(&["moved/less", "moved/more"].map(String::from)).as_deref(), Some("moved/more"));
         }
         // The list can still be scrolled to its end, and another value closes it.
@@ -501,7 +506,7 @@ mod tests {
         s.keys("enter enter");
         assert_eq!((s.asked(), s.has_menu()), (vec![Ask::Choose("moved/50".into())], false));
         // It is closed by now.
-        s.tell(|c, cx| c.renew_menu(steps(60), cx));
+        s.tell(|c, cx| c.renew_gear(steps(60), cx));
         assert!(!s.has_menu());
     }
 
@@ -510,12 +515,12 @@ mod tests {
     fn rows_that_come_late_do_not_squash_the_list(cx: &mut TestAppContext) {
         let mut s = open(cx, osd(), 1280., 720.);
         s.menu();
-        s.tell(|c, cx| c.renew_menu(steps(0), cx));
+        s.tell(|c, cx| c.renew_gear(steps(0), cx));
         s.press("moved");
         s.press("moved/more");
         s.tell(|c, cx| {
             c.menu().unwrap().back(None);
-            c.renew_menu(steps(10), cx);
+            c.renew_gear(steps(10), cx);
         });
         let (menu, row) = (s.place("menu").unwrap(), s.place("moved").unwrap());
         assert!(row.top() >= menu.top() && row.bottom() <= menu.bottom(), "{row:?} in {menu:?}");

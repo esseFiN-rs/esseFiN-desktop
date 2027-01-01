@@ -3,14 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::notification::Notification;
-use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::super::video::{Fault, Then, Video, then};
 use super::PlayerPage;
+use crate::notes::{self, Note};
 use crate::words::tr;
 
 /// After a picture that stood this long it is counted from the beginning.
@@ -40,7 +37,7 @@ impl Tries {
 }
 
 /// The note that there is no picture.
-struct NoPicture;
+const NO_PICTURE: &str = "no picture";
 
 impl PlayerPage {
     /// Into the window the video is in.
@@ -97,15 +94,11 @@ impl PlayerPage {
         let text = tr("PlayerPictureLost");
         self.say_small(&text, cx);
         let page = cx.weak_entity();
-        let note = Notification::error(text).id::<NoPicture>().action(move |_, _, cx| {
-            let page = page.clone();
-            Button::new("picture-again").label(tr("Retry")).on_click(cx.listener(move |note, _, window, cx| {
-                note.dismiss(window, cx);
-                _ = page.update(cx, |page, cx| {
-                    page.tries = Tries::default();
-                    page.bring_picture(window, cx);
-                });
-            }))
+        let note = Note::error(text).key(NO_PICTURE).button("picture-again", tr("Retry"), move |window, cx| {
+            _ = page.update(cx, |page, cx| {
+                page.tries = Tries::default();
+                page.bring_picture(window, cx);
+            });
         });
         self.note(note, window, cx);
     }
@@ -114,7 +107,7 @@ impl PlayerPage {
     pub(super) fn forget_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self._picture = Task::ready(());
         self.tries = Tries::default();
-        window.remove_notification::<NoPicture>(cx);
+        notes::close(NO_PICTURE, window, cx);
     }
 }
 

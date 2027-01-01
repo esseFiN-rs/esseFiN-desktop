@@ -36,6 +36,9 @@ their own yet, only on a rented one without a graphics card.
   server, from your own files or from online providers.
 - **Furigana**: the readings above the kanji in Japanese subtitles, always or only
   under the pointer, taken from the subtitle itself or from the dictionary you choose.
+- **Watching together** (Jellyfin's SyncPlay): make or join a group on your server, and
+  play, pause and seek are for everybody in it. If the connection is lost, the app
+  goes back to the group by itself, or not, as you choose.
 - **Two looks for the player**: a Material one, and a minimal one with everything
   along the bottom edge. You choose in Settings, under Playback.
 - **Your own mpv**: `mpv.conf`, `input.conf`, scripts and shaders, with pages to
@@ -49,7 +52,7 @@ their own yet, only on a rented one without a graphics card.
   list them. The arrow keys go from card to card.
 
 Still to come: music, books and photos, looking up Japanese words while you watch,
-live TV, watching together, remote control, and the server's own settings.
+live TV, remote control, and the server's own settings.
 
 ## Install
 

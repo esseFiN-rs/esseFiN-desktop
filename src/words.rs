@@ -25,7 +25,7 @@ pub mod tests {
     #[test]
     fn every_text_the_app_asks_for_is_there() {
         let own = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut files = vec![own.join("src/shell.rs"), own.join("src/shortcuts.rs")];
+        let mut files = vec![own.join("src/shell.rs"), own.join("src/shortcuts.rs"), own.join("src/together/mod.rs")];
         find(&own.join("src/pages"), &mut files);
         find(&own.join("src/player"), &mut files);
         find(&own.join("src/look"), &mut files);
@@ -35,7 +35,7 @@ pub mod tests {
         for file in files {
             let code = std::fs::read_to_string(file).unwrap();
             // (These are names, and no texts.)
-            asked.extend(code.split('"').skip(1).step_by(2).filter(|s| looks_like_a_key(s) && !["OpenGL", "UserRound"].contains(s)).map(str::to_owned));
+            asked.extend(code.split('"').skip(1).step_by(2).filter(|s| looks_like_a_key(s) && !["OpenGL", "UserRound", "GitHub", "SudachiDict"].contains(s)).map(str::to_owned));
             asked.extend(code.split("tr(\"").skip(1).filter_map(|s| s.split_once('"')).map(|(key, _)| key.to_owned()));
         }
         assert!(asked.len() > 20, "only {asked:?}");

@@ -165,6 +165,7 @@ impl Controls {
             )
             .children(self.fetching(fit))
             .children(self.favourite(Tip::Below).filter(|_| !fit.tiny).map(|b| self.button(b, fit, cx)))
+            .children(self.together(Tip::Below).map(|b| self.button(b, fit, cx)))
     }
 
     pub(super) fn fetching(&self, fit: &Fit) -> Option<impl IntoElement + use<>> {
@@ -184,6 +185,11 @@ impl Controls {
             let (glyph, name) = if on { ("favorite", "Favorite") } else { ("favorite_border", "AddToFavorites") };
             Button { lit: on, ..Button::new("favourite", glyph, tr(name), ask(Ask::ToggleFavourite), tip) }
         })
+    }
+
+    /// Only while this player is in a group.
+    pub(super) fn together(&self, tip: Tip) -> Option<Button> {
+        self.osd.together.then(|| Button { lit: true, ..Button::new("together", "groups", tr("TogetherTitle"), Press::Menu(Ask::Together), tip) })
     }
 
     pub(super) fn seek_bar(&self, fit: &Fit, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

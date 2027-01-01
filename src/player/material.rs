@@ -95,6 +95,7 @@ impl Controls {
             .children(self.fetching(fit))
             // Under it are the video's own menus, so its name stands over it.
             .children(self.favourite(Tip::Above(0.)).map(|b| self.button(b, fit, cx)))
+            .children(self.together(Tip::Above(0.)).map(|b| self.button(b, fit, cx)))
     }
 
     /// The seek bar between the time and how long it is.

@@ -8,7 +8,7 @@ use essefin_engine::video::player::config::{ConfigAnswer, ConfigTab};
 use fake_server::Fake;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AppContext as _, Entity, Modifiers, SharedString, TestAppContext, px, size};
+use gpui_kit::{AppContext as _, Entity, KeyUpEvent, Keystroke, Modifiers, SharedString, TestAppContext, px, size};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -275,7 +275,7 @@ fn it_fits_a_narrow_window(cx: &mut TestAppContext) {
     p.wide(580., 3200.);
     let tabs = p.t.page.read_with(p.t.cx, |page, cx| page.tabs(cx));
     assert_eq!(tabs.iter().map(|(tab, _)| *tab).collect::<Vec<_>>(), [
-        Tab::Appearance, Tab::Home, Tab::Library, Tab::Playback, Tab::Quality, Tab::Video, Tab::Audio, Tab::Subtitles, Tab::Mpv
+        Tab::Appearance, Tab::Home, Tab::Library, Tab::Playback, Tab::Quality, Tab::Video, Tab::Audio, Tab::Subtitles, Tab::Mpv, Tab::About
     ]);
     for (n, (tab, name)) in tabs.iter().enumerate() {
         p.pill("settings-tab", n);
@@ -478,4 +478,75 @@ fn the_version_and_a_newer_one(cx: &mut TestAppContext) {
     t.cx.update(|window, cx| window.click("update:restart", cx));
     t.cx.run_until_parked();
     assert!(asked.get());
+}
+
+/// The last tab, also for somebody who is not signed in.
+#[gpui_kit::test]
+fn what_the_program_is_stands_on_the_last_page(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    let last = |p: &mut Pages| p.t.page.read_with(p.t.cx, |page, cx| page.tabs(cx).last().cloned()).unwrap();
+    assert_eq!(last(&mut p), (Tab::About, "About".into()));
+    p.t.cx.update(|window, cx| p.t.page.update(cx, |page, cx| page.follow(None, window, cx)));
+    p.t.cx.run_until_parked();
+    assert_eq!(last(&mut p), (Tab::About, "About".into()));
+
+    assert!(!p.there("about-source"));
+    p.tab(Tab::About);
+    let own = "https://github.com/esseFiN-rs/esseFiN-desktop";
+    for (button, page) in [("source", ""), ("releases", "/releases"), ("licence", "/blob/main/LICENSE"), ("notices", "/blob/main/licenses.txt")] {
+        p.click(format!("about-{button}"));
+        assert_eq!(p.t.cx.opened_url(), Some(format!("{own}{page}")), "{button}");
+    }
+}
+
+/// Side by side, and one below the other where there is less room.
+#[gpui_kit::test]
+fn each_credit_opens_its_page(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.tab(Tab::About);
+    for wide in [1280., 960., 420.] {
+        p.wide(wide, 3600.);
+        for (credit, page) in super::about::tests::links() {
+            let id = SharedString::from(format!("credit-{credit}"));
+            let bounds = p.t.cx.update(|window, _| window.find(id.clone()).bounds());
+            assert!(bounds.left() >= px(0.) && bounds.right() <= px(wide), "{credit} in {wide}: {bounds:?}");
+            p.t.cx.simulate_click(bounds.center(), Modifiers::default());
+            p.t.cx.run_until_parked();
+            assert_eq!(p.t.cx.opened_url().as_deref(), Some(page), "{credit} in {wide}");
+        }
+    }
+}
+
+/// Tab goes from each to the next and brings it into view, and Enter opens it. In the whole window:
+/// a page alone is as high as what is on it, and never scrolls.
+#[gpui_kit::test]
+fn the_credits_are_there_for_the_keyboard(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let (storage, tokens) = trial::again(&fake);
+    let mut t = trial::open(storage, tokens, cx);
+    t.cx.simulate_resize(size(px(960.), px(3600.)));
+    t.until("home", |cx| cx.update(|window, _| window.try_find("settings").is_some()));
+    t.cx.update(|window, cx| window.click("settings", cx));
+    t.cx.run_until_parked();
+    t.cx.update(|window, cx| window.click(("settings-tab", 9usize), cx));
+    t.cx.run_until_parked();
+    let links = super::about::tests::links();
+    let place = |t: &mut Trial<_>, credit: &str| t.cx.update(|window, _| window.find(SharedString::from(format!("credit-{credit}"))).bounds());
+    // Whoever is clicked has the keyboard from then on.
+    let first = place(&mut t, links[0].0).center();
+    t.cx.simulate_click(first, Modifiers::default());
+    let high = 600.;
+    t.cx.simulate_resize(size(px(960.), px(high)));
+    t.cx.run_until_parked();
+    for (credit, page) in &links[1..] {
+        // (One key after the other: the page does not follow when they come at once.)
+        t.cx.simulate_keystrokes("tab");
+        t.cx.simulate_keystrokes("enter");
+        // (It counts when it is let go.)
+        t.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").unwrap() });
+        t.cx.run_until_parked();
+        assert_eq!(t.cx.opened_url().as_deref(), Some(*page), "{credit}");
+        let bounds = place(&mut t, credit);
+        assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(high), "{credit} is out of sight: {bounds:?}");
+    }
 }

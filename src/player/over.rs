@@ -6,7 +6,7 @@ use gpui_kit::*;
 
 use super::controls::{Controls, TEXT};
 use super::fit::Fit;
-use super::menu::Menu;
+use super::menu::{Menu, Row};
 use super::style::Style;
 use super::tracks::Panel;
 
@@ -107,11 +107,33 @@ impl Controls {
         self.over_all.is_some()
     }
 
+    /// What the menu of this button says now, while it is open.
+    pub fn renew_menu(&mut self, from: &str, title: SharedString, rows: Vec<Row>, cx: &mut Context<Self>) {
+        if let Some(Over { from: of, what: What::Menu(menu), .. }) = &mut self.over_all
+            && *of == from
+        {
+            menu.renew(title, rows);
+            cx.notify();
+        }
+    }
+
+    pub fn menu_of(&self) -> Option<&'static str> {
+        self.over_all.as_ref().map(|over| over.from)
+    }
+
     /// The rows of the menu that is open.
     #[cfg(test)]
     pub fn menu_ids(&self) -> Vec<String> {
         match self.over_all.as_ref().map(|over| &over.what) {
             Some(What::Menu(menu)) => menu.rows.iter().map(|r| r.id.clone()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn menu_names(&self) -> Vec<String> {
+        match self.over_all.as_ref().map(|over| &over.what) {
+            Some(What::Menu(menu)) => menu.rows.iter().map(|r| r.name.clone()).collect(),
             _ => Vec::new(),
         }
     }
@@ -133,6 +155,8 @@ impl Controls {
         let side = if self.over_all.as_ref()?.from == "info" { fit.edge() } else { fit.gutter };
         let left = (right - width).min(fit.width - width - side).max(first.min(first - fit.gutter + side));
         let (foot, height) = room(fit);
+        // (The button of the group is at the top there, and its menu hangs from it.)
+        let hangs = (self.over_all.as_ref()?.from == "together" && !fit.has_head()).then(|| fit.button() + 14.);
         let panel = div().w(px(width)).flex().flex_col().child(panel);
         let beside = div()
             .id("beside")
@@ -141,11 +165,12 @@ impl Controls {
             .occlude()
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.close_menu(window, cx)));
-        Some(match at {
-            None => beside.child(panel.absolute().left(px(left)).bottom(px(foot)).max_h(px(height))),
+        Some(match (at, hangs) {
+            (None, Some(top)) => beside.child(panel.absolute().left(px(left)).top(px(top)).max_h(px((fit.height - top - 8.).max(0.)))),
+            (None, None) => beside.child(panel.absolute().left(px(left)).bottom(px(foot)).max_h(px(height))),
             // Down and to the right of the pointer, and where that has no room as far up and to the
             // left as it must.
-            Some(at) => beside
+            (Some(at), _) => beside
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| this.close_menu(window, cx)))
                 .child(anchored().position(at).snap_to_window_with_margin(px(8.)).child(panel.max_h(px(fit.height - 16.)))),
         })

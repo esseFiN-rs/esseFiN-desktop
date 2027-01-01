@@ -2,6 +2,9 @@
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod above;
+mod group;
+#[cfg(test)]
+mod group_tests;
 mod info;
 #[cfg(test)]
 mod info_tests;
@@ -33,10 +36,9 @@ use essefin_engine::jellyfin::start::Start;
 use essefin_engine::settings::app::{AppSettings, PlayerControls, PlayerRightClick, PlayerWheel};
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::info::{Output, OutputMode};
-use essefin_engine::video::player::{Around, Frame, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
+use essefin_engine::video::player::{Around, Frame, GroupState, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
 use essefin_engine::video::user_mpv::forward::Key;
 use essefin_engine::video::user_mpv::keys::{KeyMods, Mouse};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -56,6 +58,7 @@ use picture::Tries;
 use small::Small;
 use crate::look::material::{self, on_video};
 use crate::look::pictures::{Gallery, Source};
+use crate::notes::Note;
 use crate::system::Bus;
 use crate::system::screens::Place;
 use crate::window::always;
@@ -116,6 +119,8 @@ pub struct PlayerPage {
     colour: Option<u32>,
     behind: Option<String>,
     state: PlayerState,
+    /// The group this player is in, if any.
+    group: GroupState,
     position: Position,
     here: Here,
     /// Tells which screen the window is on.
@@ -149,7 +154,9 @@ pub struct PlayerPage {
     _moves: Task<()>,
     _click: Task<()>,
     _colour: Task<()>,
-    _following: [Task<()>; 5],
+    /// Until it says that the group waits.
+    _waits: Task<()>,
+    _following: [Task<()>; 6],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -230,8 +237,17 @@ impl PlayerPage {
             player.info().output(Output { requested: own, effective: own, ..Default::default() });
         }
         let (mut facts, mut found) = (player.info().watch(), player.finder().watch());
+        let mut group = player.together().watch();
         Self::tour(window, cx);
         let _following = [
+            cx.spawn(async move |this, cx| {
+                while group.changed().await.is_ok() {
+                    let now = group.borrow_and_update().clone();
+                    if this.update(cx, |this, cx| this.follow_group(now, cx)).is_err() {
+                        break;
+                    }
+                }
+            }),
             cx.spawn_in(window, async move |this, cx| {
                 loop {
                     let now = state.borrow_and_update().clone();
@@ -304,6 +320,7 @@ impl PlayerPage {
             colour: None,
             behind: None,
             state: PlayerState::default(),
+            group: GroupState::default(),
             position: Position::default(),
             here: Here { client: Some(client), locale: TEXTS.datetime_locale(), ..Default::default() },
             middle,
@@ -325,6 +342,7 @@ impl PlayerPage {
             outside: Outside::new(desk.bus, window, cx),
             _click: Task::ready(()),
             _colour: Task::ready(()),
+            _waits: Task::ready(()),
             _following,
             _subscriptions,
         }
@@ -383,6 +401,7 @@ impl PlayerPage {
             (self.coming, self.failed) = Default::default();
         }
         self.here.mini = self.offers_small();
+        self.follow_waiting(before.group, cx);
         if self.state.open && !before.open {
             self.enter_screen(window, cx);
         } else if before.open && !self.state.open {
@@ -550,15 +569,16 @@ impl PlayerPage {
                 let side = if back { Side::Back } else { Side::Forward };
                 self.controls.update(cx, |c, cx| c.skipped(side, secs, for_time, cx));
             }
-            PlayerEvent::Say(text) => self.note(Notification::info(text), window, cx),
+            PlayerEvent::Say(text) => self.note(Note::info(text), window, cx),
             PlayerEvent::FrameSaved { text, file } => self.saved_note(text, file, window, cx),
-            PlayerEvent::Failed(text) => self.note(Notification::error(text), window, cx),
+            PlayerEvent::Failed(text) => self.note(Note::error(text), window, cx),
             PlayerEvent::FrameCopied { text, frame } => {
-                self.note(Notification::info(text), window, cx);
+                self.note(Note::info(text), window, cx);
                 self.copy(frame, cx);
             }
             PlayerEvent::Forgotten { text, undo, for_time } => self.undo_note(text, undo, for_time, Player::remember_show_again, window, cx),
             PlayerEvent::SubtitlesMoved { text, undo, for_time } => self.undo_note(text, undo, for_time, Player::undo_match, window, cx),
+            PlayerEvent::GroupStarted { text } => self.started_note(text, window, cx),
             PlayerEvent::Closed { played, last } => cx.emit(Said::Closed { played, last: last.map(Box::new) }),
             PlayerEvent::Wants(what) => self.wanted(what, window, cx),
             // The pages hear of it from the server, and a details page from the engine.
@@ -609,7 +629,7 @@ impl PlayerPage {
                 self.controls.update(cx, |c, cx| if c.has_menu() { c.close_menu(window, cx) });
                 self.player.finder().toggle();
             }
-            Wants::LockTouch => self.note(tr("MessageNotBuiltYet").into(), window, cx),
+            Wants::LockTouch => self.note(Note::info(tr("MessageNotBuiltYet")), window, cx),
         }
     }
 
@@ -677,6 +697,7 @@ impl PlayerPage {
                 let right = *right;
                 self.gear_rows(window, cx, move |c, rows, window, cx| c.open_menu(tr("Settings"), rows, "settings", right, window, cx));
             }
+            Ask::Together(right) => self.open_group(*right, window, cx),
             Ask::Choose(id) => match (id.strip_prefix(PANEL), LOOKS.iter().find(|(look, ..)| *look == id.as_ref())) {
                 (Some(id), _) => self.chosen(id, window, cx),
                 (_, Some((_, look, _))) => {
@@ -686,7 +707,7 @@ impl PlayerPage {
                 _ => {
                     p.choose(id.to_string());
                     if self.controls.read(cx).has_menu() {
-                        self.gear_rows(window, cx, |c, rows, _, cx| c.renew_menu(rows, cx));
+                        self.gear_rows(window, cx, |c, rows, _, cx| c.renew_gear(rows, cx));
                     }
                 }
             },
@@ -695,6 +716,7 @@ impl PlayerPage {
             Ask::HideNext => p.hide_up_next(),
             Ask::StopAfter => p.stop_after_this(true),
             Ask::UndoStop => p.stop_after_this(false),
+            Ask::NoteChosen if self.here.waits => p.together().play_anyway(),
             Ask::NoteChosen => p.sleep_not_yet(),
             Ask::Answer(id, yes) => p.answer(*id, *yes),
             Ask::Reset => p.reset(),
@@ -736,6 +758,7 @@ impl PlayerPage {
             }
             ("find", ..) => self.wanted(Wants::FindSubtitles, window, cx),
             ("add", ..) => self.pick_subtitles(cx),
+            ("group", what, _) => self.group_chosen(what, cx),
             _ => log::warn!("nothing is called {id}"),
         }
     }

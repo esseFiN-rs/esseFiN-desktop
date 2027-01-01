@@ -13,7 +13,6 @@ use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::PlayerState;
 use essefin_engine::video::user_mpv::keys::Mouse;
 use fake_server::{Answer, Fake, Rule};
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, SharedString, TestAppContext, point, px, size};
 use serde_json::json;
@@ -57,6 +56,7 @@ impl Watching<'_> {
     pub fn state(&mut self) -> PlayerState {
         self.t.page.read_with(self.t.cx, |p, _| p.state.clone())
     }
+    #[track_caller]
     pub fn until(&mut self, what: &str, is_so: impl Fn(&PlayerState) -> bool) {
         let page = self.t.page.clone();
         self.t.until(what, |cx| page.read_with(cx, |p, _| is_so(&p.state)));
@@ -84,7 +84,7 @@ impl Watching<'_> {
     }
     /// How many notes show.
     pub fn notes(&mut self) -> usize {
-        self.t.cx.update(|window, cx| window.notifications(cx).len())
+        self.t.cx.update(|window, cx| crate::notes::shown(window, cx).len())
     }
     pub fn closes(&mut self) {
         self.until("the end", |s| !s.open);
