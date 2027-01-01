@@ -171,6 +171,35 @@ fn readable(colour: Rgb, dark: bool) -> material_colors::hct::Hct {
     material_colors::hct::Hct::from(c.get_hue(), c.get_chroma(), c.get_tone().clamp(darkest, lightest))
 }
 
+/// How far apart words and what they stand on are at least, as WCAG counts it.
+const READABLE: f32 = 4.5;
+
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let light = |c: Hsla| {
+        let c = Rgba::from(c);
+        let [r, g, b] = [c.r, c.g, c.b].map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    };
+    let (a, b) = (light(a), light(b));
+    a.max(b) / a.min(b)
+}
+
+/// `colour` for words on this ground: itself, or where that is hard to read the nearest shade of it
+/// that is not.
+pub fn readable_on(ground: Hsla, colour: Hsla) -> Hsla {
+    use material_colors::hct::Hct;
+    if contrast(ground, colour) >= READABLE {
+        return colour;
+    }
+    let (from, on) = (Hct::new(to_rgb(colour)), Hct::new(to_rgb(ground)).get_tone());
+    let step = if on < 50. { 1. } else { -1. };
+    let shade = |n: i32| -> Hsla {
+        let tone = (from.get_tone() + step * f64::from(n)).clamp(0., 100.);
+        rgb(hex(Rgb::from(Hct::from(from.get_hue(), from.get_chroma(), tone)))).into()
+    };
+    (1..100).map(shade).find(|shade| contrast(ground, *shade) >= READABLE).unwrap_or(colour)
+}
+
 /// How dark and how light a cover's colours may be drawn.
 fn tones(dark: bool) -> (f64, f64) {
     if dark { (56., 92.) } else { (28., 55.) }
@@ -595,20 +624,8 @@ pub fn art(hue: f32, size: Pixels, radius: Pixels) -> Div {
 mod palette_tests {
     use essefin_engine::settings::ColorStyle;
     use essefin_engine::settings::app::PALETTES;
-    use gpui_kit::{Hsla, Rgba};
 
-    use super::{Palette, schemes_for};
-
-    /// As WCAG counts it.
-    fn contrast(a: Hsla, b: Hsla) -> f32 {
-        let light = |c: Hsla| {
-            let c = Rgba::from(c);
-            let [r, g, b] = [c.r, c.g, c.b].map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
-            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
-        };
-        let (a, b) = (light(a), light(b));
-        a.max(b) / a.min(b)
-    }
+    use super::{Palette, READABLE, contrast, schemes_for};
 
     #[test]
     fn text_can_be_read_in_every_colour() {
@@ -625,7 +642,7 @@ mod palette_tests {
                     let words = [(p.on_primary, p.primary), (p.on_secondary_container, p.secondary_container), (p.primary, p.surface), (p.primary, p.surface_container_low), (p.primary, p.surface_container), (p.error, p.surface), (p.error, p.surface_container_high)];
                     for (n, (text, ground)) in on_grounds.chain(words).enumerate() {
                         let found = contrast(text, ground);
-                        assert!(found >= 4.5, "{name}, {style:?}, {theme}, {n}: {found}");
+                        assert!(found >= READABLE, "{name}, {style:?}, {theme}, {n}: {found}");
                     }
                 }
             }

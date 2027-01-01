@@ -12,7 +12,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::look::material::{self, Material as _};
+use crate::look::material::{self, Material as _, Palette};
 use crate::look::widgets::icon_button;
 use crate::shell::{SIDE, TITLE_BAR};
 use crate::words::tr;
@@ -179,6 +179,11 @@ impl Glide {
 fn eased(gone: Duration, whole: Duration) -> f32 {
     let t = (gone.as_secs_f32() / whole.as_secs_f32()).min(1.);
     1. - (1. - t).powi(3)
+}
+
+/// What the words on a button of theirs are drawn in.
+fn written(p: Palette) -> Hsla {
+    material::readable_on(p.surface_container_high, p.primary)
 }
 
 #[derive(Default)]
@@ -369,12 +374,13 @@ impl Notes {
             Kind::Success => (Lucide::CircleCheck, p.primary),
             Kind::Error => (Lucide::TriangleAlert, p.error),
         };
+        let written = written(p);
         let button = |(n, (id_, label, _)): (usize, &(SharedString, SharedString, Press))| {
             Button::new(id_.clone())
                 .ghost()
                 .small()
                 .rounded(ButtonRounded::Size(px(16.)))
-                .text_color(p.primary)
+                .text_color(written)
                 .label(label.clone())
                 .on_click(cx.listener(move |this, _, window, cx| this.press(id, n, window, cx)))
         };
@@ -548,6 +554,8 @@ mod tests {
     use core::prelude::v1::test;
     use std::cell::Cell;
 
+    use essefin_engine::settings::ColorStyle;
+    use essefin_engine::settings::app::PALETTES;
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Bounds, MouseButton, Pixels, Render, TestAppContext, point};
 
@@ -559,6 +567,27 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().size_full()
         }
+    }
+
+    /// The accent as it is, and where that is too faint on a message a shade of it.
+    #[test]
+    fn the_words_on_a_button_can_be_read_in_every_colour() {
+        use ColorStyle::*;
+        let mut shaded = Vec::new();
+        for (name, source) in PALETTES {
+            for style in [Mono, Tonal, Faithful, Vibrant, Expressive] {
+                for dark in [false, true] {
+                    let p = material::of(source, style, dark);
+                    let found = material::contrast(written(p), p.surface_container_high);
+                    assert!(found >= 4.5, "{name}, {style:?}, dark: {dark}: {found}");
+                    if written(p) != p.primary {
+                        assert!((written(p).h - p.primary.h).abs() < 0.06, "{name}, {style:?}: another colour");
+                        shaded.push((style, dark));
+                    }
+                }
+            }
+        }
+        assert!(!shaded.is_empty() && shaded.iter().all(|it| *it == (Faithful, true)), "{shaded:?}");
     }
 
     fn empty(cx: &mut TestAppContext) -> Trial<'_, Empty> {
