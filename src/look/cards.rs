@@ -29,6 +29,12 @@ pub const BETWEEN: f32 = 8.;
 /// Of a card's picture.
 pub const CORNER: Pixels = px(16.);
 
+/// The round button that plays, and its icon. Smaller on small lying pictures, or it would lie on the
+/// buttons under it.
+fn play_size(picture: Size<f32>) -> (f32, f32) {
+    if picture.width < 240. && picture.height < 120. { (32., 18.) } else { (48., 22.) }
+}
+
 /// How narrow a card gets at most, by the shape of its picture. sympHH's covers are 184.
 fn narrowest(aspect: f32) -> f32 {
     match aspect {
@@ -147,6 +153,7 @@ impl Card<'_> {
         walk.arrives(at, &keys, window, cx);
         let cx = &*cx;
         let person = dress == Dress::Person;
+        let (round, icon) = play_size(shape);
         let corner = if person { px(shape.width.min(shape.height) / 2.) } else { CORNER };
         let source = model.image_url.clone().map(|url| Source { client: client.clone(), url, width: 0 });
         let mut lines = model.lines.iter().filter(|l| !l.is_empty()).cloned();
@@ -252,7 +259,7 @@ impl Card<'_> {
                                 .when(model.can_play, |d| {
                                     let play = div()
                                         .id("play-card")
-                                        .size(px(48.))
+                                        .size(px(round))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -260,7 +267,7 @@ impl Card<'_> {
                                         .bg(p.primary)
                                         .hover(|s| s.opacity(0.9))
                                         .tooltip(says(tr("Play")))
-                                        .child(Icon::new(Lucide::Play).with_size(px(22.)).text_color(p.on_primary))
+                                        .child(Icon::new(Lucide::Play).with_size(px(icon)).text_color(p.on_primary))
                                         // (With Ctrl it is the card that is meant, to select it.)
                                         .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
                                             cx.stop_propagation();
@@ -278,7 +285,7 @@ impl Card<'_> {
                             d.child(over)
                         }
                     })
-                    .when(wait::is_on(&Clicked::Item(model.id.clone()), cx), |d| d.child(wait::sign(48., 22., p))),
+                    .when(wait::is_on(&Clicked::Item(model.id.clone()), cx), |d| d.child(wait::sign(round, icon, p))),
             )
             .child(
                 v_flex()
@@ -389,7 +396,8 @@ mod tests {
 
     use essefin_engine::settings::app::PictureSize::{self, *};
 
-    use super::{BETWEEN, RIM, grid, lines_of, picture_of, size_of};
+    use super::{BETWEEN, RIM, grid, lines_of, picture_of, play_size, size_of};
+    use crate::look::shelves::picture_width;
 
     /// What the list of a page is wide at sympHH's usual window, half a screen and a whole one.
     #[test]
@@ -424,6 +432,22 @@ mod tests {
         assert_eq!(columns(5.4, VeryLarge), [2, 2, 2, 2, 4, 4]);
         // Where there was one before, there is one.
         assert_eq!(grid(300., 16. / 9., VeryLarge), (1, 300.));
+    }
+
+    /// Three of 32 end 4 from the right, and 14 from below, over the bar of what was watched.
+    #[test]
+    fn the_round_button_covers_no_other() {
+        for pictures in [Small, Normal, Large, VeryLarge] {
+            for aspect in [2. / 3., 1., 16. / 9.] {
+                let wide = picture_width(aspect, pictures);
+                let picture = gpui_kit::size(wide, (wide / aspect).round());
+                let (x, y) = (picture.width / 2. - 84., picture.height / 2. - 30.);
+                // (From its middle to that of the nearest one, which has an icon of 18.)
+                let apart = x.max(0.).hypot(y);
+                assert!(apart >= play_size(picture).0 / 2. + 9., "{pictures:?} {aspect}: {apart}");
+            }
+        }
+        assert_eq!(play_size(gpui_kit::size(240., 135.)), (48., 22.));
     }
 
     /// Lying pictures are wider, or they would be stamps.
