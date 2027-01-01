@@ -30,7 +30,7 @@ use essefin_engine::dictionaries::Dictionaries;
 use essefin_engine::jellyfin::route::Route;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::Start;
-use essefin_engine::settings::app::{AppSettings, PlayerControls};
+use essefin_engine::settings::app::{AppSettings, PlayerControls, PlayerRightClick, PlayerWheel};
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::info::{Output, OutputMode};
 use essefin_engine::video::player::{Around, Frame, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
@@ -431,6 +431,16 @@ impl PlayerPage {
         if let Some(small) = &self.small {
             small.view.update(cx, |m, cx| m.dress(style, cx));
         }
+        self.keep_controls(cx);
+    }
+
+    /// How long the controls stay when nobody moves, in both windows.
+    fn keep_controls(&self, cx: &mut Context<Self>) {
+        let stay = Duration::from_secs(self.app.player_controls_stay_secs());
+        self.controls.update(cx, |c, _| c.go_after(stay));
+        if let Some(small) = &self.small {
+            small.view.update(cx, |m, _| m.go_after(stay));
+        }
     }
 
     /// What the gear's menu has beside the rows of the engine, before the keys.
@@ -698,7 +708,7 @@ impl PlayerPage {
             Ask::Mouse { button, double, keys } => self.mouse(*button, *double, keys, window, cx),
             Ask::Wheel { x, y, steps, keys } => {
                 if !p.wheel(*x, *y, mods(keys)) {
-                    (0..steps.abs()).for_each(|_| p.turn_volume(*steps > 0));
+                    (0..steps.abs()).for_each(|_| self.notch(*steps > 0));
                 }
             }
             Ask::Active => p.touched(),
@@ -743,6 +753,32 @@ impl PlayerPage {
 
     // ------------------------------------------------------------------ mouse and keys
 
+    /// The wheel over the video, one step up or down.
+    fn notch(&self, up: bool) {
+        match self.app.player_wheel() {
+            PlayerWheel::Volume => self.player.turn_volume(up),
+            PlayerWheel::Skip => self.player.skip(if up { 1 } else { -1 }),
+            PlayerWheel::Nothing => {}
+        }
+    }
+
+    /// On the picture: the controls and the cards keep theirs to themselves.
+    fn right_click(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.app.player_right_click() {
+            PlayerRightClick::PlayPause => self.player.play_pause(true),
+            // (While a title loads there is no gear either.)
+            PlayerRightClick::Menu if self.state.cover.is_none() => {
+                let at = window.mouse_position();
+                self.gear_rows(window, cx, move |c, rows, window, cx| {
+                    if !c.has_menu() {
+                        c.open_menu_at(tr("Settings"), rows, "settings", at, window, cx);
+                    }
+                });
+            }
+            PlayerRightClick::Menu | PlayerRightClick::Nothing => {}
+        }
+    }
+
     fn mouse(&mut self, button: MouseButton, double: bool, keys: &Modifiers, window: &mut Window, cx: &mut Context<Self>) {
         let its = match button {
             MouseButton::Left => Mouse::Left,
@@ -763,6 +799,7 @@ impl PlayerPage {
                     _ = this.update(cx, |this, _| this.player.play_pause(true));
                 });
             }
+            (Mouse::Right, _) => self.right_click(window, cx),
             (Mouse::Back, _) => self.back(false, window, cx),
             _ => {}
         }

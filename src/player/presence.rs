@@ -18,8 +18,8 @@ use super::shift;
 
 actions!(player, [NextControl, PreviousControl]);
 
-/// They go after this long without a movement or a key.
-const GO_AFTER: Duration = Duration::from_secs(3);
+/// They go after this long without a movement or a key, until the page says what the user wants.
+pub(super) const GO_AFTER: Duration = Duration::from_secs(3);
 /// How far the pointer moves to bring them, and to keep them.
 const COMES: f32 = 10.;
 const KEEPS: f32 = 2.;
@@ -81,6 +81,7 @@ pub(super) struct Presence {
     wheel: Steps,
     /// The pointer was hidden with them.
     alone: bool,
+    goes_after: Duration,
     _goes: Task<()>,
 }
 
@@ -101,7 +102,8 @@ impl Presence {
             down: false,
             wheel: Steps::default(),
             alone: false,
-            _goes: goes(cx),
+            goes_after: GO_AFTER,
+            _goes: goes(GO_AFTER, cx),
         }
     }
 
@@ -121,10 +123,10 @@ fn hide_pointer(window: &mut Window, cx: &mut App) {
 }
 
 /// They go when nobody was there for a while, and nothing holds them.
-fn goes(cx: &mut Context<Controls>) -> Task<()> {
+fn goes(after: Duration, cx: &mut Context<Controls>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         loop {
-            cx.background_executor().timer(GO_AFTER).await;
+            cx.background_executor().timer(after).await;
             let gone = this.update(cx, |this, cx| {
                 let held = this.has_menu() || this.osd.question.is_some() || this.presence.down || this.over_controls() || this.holds();
                 if !held {
@@ -147,11 +149,21 @@ impl Controls {
 
     /// Somebody is there: they show, and go again after a while.
     pub fn activity(&mut self, cx: &mut Context<Self>) {
-        self.presence._goes = goes(cx);
+        self.presence._goes = goes(self.presence.goes_after, cx);
         if !self.presence.awake {
             self.presence.awake = true;
             cx.notify();
         }
+    }
+
+    /// How long they stay from the next movement on.
+    pub fn go_after(&mut self, stay: Duration) {
+        self.presence.goes_after = stay;
+    }
+
+    #[cfg(test)]
+    pub fn stays_for(&self) -> Duration {
+        self.presence.goes_after
     }
 
     /// They go now.
@@ -472,6 +484,35 @@ mod tests {
         assert!(there(&mut s) && s.place("go-back").is_some());
     }
 
+    #[gpui_kit::test]
+    fn they_stay_as_long_as_the_user_wants(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 1280., 720.);
+        moved(&mut s, 640., 300.);
+        for (n, secs) in [2, 5, 10].into_iter().enumerate() {
+            s.tell(|c, _| c.go_after(Duration::from_secs(secs)));
+            moved(&mut s, 640., 320. + 20. * n as f32);
+            s.after(secs * 1000 - 100);
+            assert!(there(&mut s), "{secs}");
+            later(&mut s, 100);
+            assert!(!there(&mut s), "{secs}");
+        }
+        // Whatever is set: not while the pointer is on them, and not while a menu is open.
+        s.tell(|c, _| c.go_after(Duration::from_secs(2)));
+        moved(&mut s, 640., 300.);
+        s.after(210);
+        let row = s.at("time", 0.5);
+        s.to(row, false);
+        later(&mut s, 7000);
+        assert!(there(&mut s));
+        s.menu();
+        moved(&mut s, 640., 300.);
+        later(&mut s, 7000);
+        assert!(there(&mut s) && s.has_menu());
+        s.keys("escape");
+        later(&mut s, 2000);
+        assert!(!there(&mut s));
+    }
+
     /// The toolkit hides it for whoever types: it is given a key without a name.
     #[gpui_kit::test]
     fn the_pointer_goes_with_them(cx: &mut TestAppContext) {
@@ -687,6 +728,10 @@ mod tests {
         // Not where the controls are, also beside their buttons.
         s.t.cx.simulate_click(point(px(700.), px(690.)), Modifiers::default());
         s.t.cx.simulate_click(point(px(700.), px(20.)), Modifiers::default());
+        for (x, y) in [(29., 690.), (700., 690.), (640., 656.), (32., 32.), (700., 20.)] {
+            s.t.cx.simulate_mouse_down(point(px(x), px(y)), MouseButton::Right, Modifiers::default());
+            s.t.cx.simulate_mouse_up(point(px(x), px(y)), MouseButton::Right, Modifiers::default());
+        }
         assert_eq!(s.asked(), []);
     }
 

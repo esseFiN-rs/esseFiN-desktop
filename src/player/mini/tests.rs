@@ -114,6 +114,40 @@ fn the_controls_come_with_the_pointer_and_go(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_controls_stay_as_long_as_the_user_wants(cx: &mut TestAppContext) {
+    let mut s = open(cx, seen::osd());
+    for secs in [2, 10] {
+        s.t.page.update(s.t.cx, |m, _| m.go_after(Duration::from_secs(secs)));
+        s.stir();
+        s.after(secs * 1000 - 100);
+        assert!(s.there("mini-play"), "{secs}");
+        s.after(200);
+        s.after(200);
+        assert!(!s.there("mini-play"), "{secs}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_right_click_is_told_unless_it_is_on_a_button(cx: &mut TestAppContext) {
+    let mut s = open(cx, seen::osd());
+    s.stir();
+    s.after(200);
+    s.did();
+    let right = |s: &mut Small, at| {
+        s.t.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        s.t.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        s.after(300);
+        s.did()
+    };
+    let at = s.at(0.3, 0.7);
+    assert_eq!(right(&mut s, at), [Does::RightClick]);
+    for id in ["mini-play", "mini-full", "mini-close"] {
+        let at = s.t.cx.update(|window, _| window.find(id).bounds().center());
+        assert_eq!(right(&mut s, at), [], "{id}");
+    }
+}
+
+#[gpui_kit::test]
 fn its_buttons_do_what_they_say(cx: &mut TestAppContext) {
     let mut s = open(cx, seen::osd());
     s.stir();
@@ -190,7 +224,7 @@ fn a_corner_sizes_it(cx: &mut TestAppContext) {
     assert_eq!(s.place(), Rect { x: 912., y: 586., w: 352., h: 198. });
     assert_eq!(s.did(), []);
     wheel(&mut s, -3., false);
-    assert_eq!(s.did(), [Does::Ask(Ask::Louder(false))]);
+    assert_eq!(s.did(), [Does::Notch(false)]);
 }
 
 #[gpui_kit::test]

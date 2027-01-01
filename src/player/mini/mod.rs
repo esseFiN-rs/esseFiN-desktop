@@ -13,7 +13,7 @@ use gpui_kit::*;
 use super::button::{bubble, glyph, hung};
 use super::glide::Glide;
 use super::osd::{Ask, Osd};
-use super::presence::Steps;
+use super::presence::{GO_AFTER, Steps};
 use super::repeats::Repeats;
 use super::style::Style;
 use super::video::Spot;
@@ -22,8 +22,6 @@ use crate::words::tr;
 use place::{Area, Corner, LEAST};
 pub use place::{Rect, Saved};
 
-/// The controls go after this long without a movement.
-const GO_AFTER: Duration = Duration::from_secs(3);
 const FADE: Duration = Duration::from_millis(150);
 /// A click waits this long for a second one.
 const SECOND: Duration = Duration::from_millis(250);
@@ -39,6 +37,10 @@ const TIP: Duration = Duration::from_millis(500);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Does {
     Ask(Ask),
+    /// One notch of the wheel, up or down.
+    Notch(bool),
+    /// On the picture, not on a button.
+    RightClick,
     /// The same as this key in the large player, and whether it is held.
     Press(PlayerKey, bool),
     /// Back to full size.
@@ -90,6 +92,8 @@ pub struct Mini {
     region: Option<Rect>,
     held: Option<Held>,
     awake: bool,
+    /// How long the controls stay without a movement.
+    goes_after: Duration,
     shade: Glide,
     over: Option<&'static str>,
     tip: bool,
@@ -126,6 +130,7 @@ impl Mini {
             region: None,
             held: None,
             awake: false,
+            goes_after: GO_AFTER,
             shade: Glide::new(FADE),
             over: None,
             tip: false,
@@ -148,6 +153,11 @@ impl Mini {
     pub fn dress(&mut self, style: Style, cx: &mut Context<Self>) {
         self.style = style;
         cx.notify();
+    }
+
+    /// How long the controls stay from the next movement on.
+    pub fn go_after(&mut self, stay: Duration) {
+        self.goes_after = stay;
     }
 
     /// Where the picture comes.
@@ -194,6 +204,11 @@ impl Mini {
 
     pub fn stay(&self) -> Stay {
         self.stay
+    }
+
+    #[cfg(test)]
+    pub fn stays_for(&self) -> Duration {
+        self.goes_after
     }
 
     #[cfg(test)]
@@ -248,8 +263,9 @@ impl Mini {
 
     fn stir(&mut self, cx: &mut Context<Self>) {
         self.awake = true;
+        let stay = self.goes_after;
         self._goes = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(GO_AFTER).await;
+            cx.background_executor().timer(stay).await;
             _ = this.update(cx, |this, cx| {
                 this.awake = false;
                 cx.notify();
@@ -352,7 +368,7 @@ impl Mini {
         if e.modifiers.control {
             return self.size(steps, window, cx);
         }
-        (0..steps.abs()).for_each(|_| cx.emit(Does::Ask(Ask::Louder(steps > 0))));
+        (0..steps.abs()).for_each(|_| cx.emit(Does::Notch(steps > 0)));
     }
 
     /// So many steps larger.
@@ -418,7 +434,7 @@ impl Mini {
             .active(|d| d.bg(white().opacity(0.18)))
             .child(glyph(icon, sign, white()))
             .children(tip)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(move |this, over: &bool, _, cx| this.hover(id, *over, cx)))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(does.clone())))
     }
@@ -451,7 +467,7 @@ impl Mini {
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(move |this, over: &bool, _, cx| this.hover(id, *over, cx)))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(does.clone())))
             .child(text)
@@ -541,6 +557,11 @@ impl Mini {
             .size_full()
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| this.stir(cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e, window, cx| this.down(None, e, window, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
+                if this.osd.question.is_none() {
+                    cx.emit(Does::RightClick);
+                }
+            }))
             .on_scroll(cx.listener(Self::wheel))
             .children(self.shade(shown, cx))
             .children(note)

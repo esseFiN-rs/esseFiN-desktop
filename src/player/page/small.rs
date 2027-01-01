@@ -3,6 +3,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use essefin_engine::settings::app::PlayerRightClick;
 use essefin_engine::settings::desktop::SECTION_STATE;
 use essefin_engine::video::player::{Asks, Level};
 use gpui_kit::prelude::*;
@@ -205,6 +206,7 @@ impl PlayerPage {
         });
         let small = Small { view: view.clone(), window: into, there: false, display, muted: self.state.volume.muted, _heard };
         let before = self.small.replace(small);
+        self.keep_controls(cx);
         let Some(video) = &self.video else {
             return self.arrived(before, window, cx);
         };
@@ -286,6 +288,8 @@ impl PlayerPage {
         }
         let focus = self.controls.focus_handle(cx);
         window.focus(&focus, cx);
+        // It may have been changed in the settings meanwhile.
+        self.dress(cx);
         self.controls.update(cx, |c, cx| c.activity(cx));
         self.show(cx);
         self.tell_around(window, cx);
@@ -316,6 +320,13 @@ impl PlayerPage {
         match does {
             Does::Ask(ask) => self.asked(ask, window, cx),
             Does::Press(key, held) => self.player.press(*key, *held),
+            Does::Notch(up) => self.notch(*up),
+            // (It has no room for the menu.)
+            Does::RightClick => {
+                if self.app.player_right_click() == PlayerRightClick::PlayPause {
+                    self.player.play_pause(true);
+                }
+            }
             Does::Full => self.grow(true, window, cx),
             Does::Stop => {
                 if let Some(question) = &self.state.question {
@@ -327,7 +338,8 @@ impl PlayerPage {
             Does::Quit => window.dispatch_action(Box::new(Quit), cx),
             Does::Moved(_) => self.keep_place(cx),
             Does::Away(at, r) => self.carry_on(*at, *r, window, cx),
-            Does::Stirred => {}
+            // The settings may be open beside it.
+            Does::Stirred => self.keep_controls(cx),
         }
     }
 

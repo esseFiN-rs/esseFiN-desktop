@@ -6,17 +6,19 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use essefin_engine::settings::ColorStyle;
+use essefin_engine::settings::app::{PlayerRightClick, PlayerWheel};
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::PlayerState;
+use essefin_engine::video::user_mpv::keys::Mouse;
 use fake_server::{Answer, Fake, Rule};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent, SharedString, TestAppContext, point, px, size};
+use gpui_kit::{Entity, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, SharedString, TestAppContext, point, px, size};
 use serde_json::json;
 
-use super::{AGAIN, PlayerPage, Said, asks, dropped};
+use super::{AGAIN, PlayerPage, Said, asks, dropped, mods};
 use crate::player::repeats::Repeats;
 use crate::player::{Ask, Controls};
 use crate::trial::{self, Trial};
@@ -408,6 +410,152 @@ fn the_wheel_turns_the_volume(cx: &mut TestAppContext) {
     let down = ScrollDelta::Lines(point(0., -3.));
     w.t.cx.simulate_event(ScrollEvent { position: point(px(640.), px(300.)), delta: down, ..Default::default() });
     w.until("less", |s| s.volume.percent < before);
+}
+
+fn notch(w: &mut Watching, lines: f32) {
+    w.t.cx.simulate_event(ScrollEvent { position: point(px(640.), px(300.)), delta: ScrollDelta::Lines(point(0., lines)), ..Default::default() });
+    w.t.cx.run_until_parked();
+}
+
+/// Time for the player to do what it should not.
+fn in_a_while(w: &mut Watching) {
+    std::thread::sleep(Duration::from_millis(150));
+    w.t.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_wheel_can_skip_or_do_nothing(cx: &mut TestAppContext) {
+    let app = trial::settings();
+    app.set_player_wheel(PlayerWheel::Skip);
+    let mut w = watch_with(trial::desk(app.clone()), cx);
+    w.film(1);
+    let (page, loud) = (w.t.page.clone(), w.state().volume.percent);
+    let at = |cx: &gpui_kit::VisualTestContext| page.read_with(cx, |p, _| p.position.at);
+    // As far as the arrow keys go: ten seconds each.
+    for _ in 0..3 {
+        notch(&mut w, 3.);
+    }
+    w.t.until("the way on", |cx| at(cx) > 29.);
+    notch(&mut w, -3.);
+    w.t.until("the way back", |cx| (19. ..29.).contains(&at(cx)));
+    assert_eq!(w.state().volume.percent, loud);
+    app.set_player_wheel(PlayerWheel::Nothing);
+    let before = at(w.t.cx);
+    notch(&mut w, 3.);
+    notch(&mut w, -3.);
+    notch(&mut w, -3.);
+    in_a_while(&mut w);
+    assert!(w.state().volume.percent == loud && (before..before + 5.).contains(&at(w.t.cx)));
+}
+
+/// Pressed and let go with the right button.
+fn right_click(w: &mut Watching, x: f32, y: f32) {
+    let at = point(px(x), px(y));
+    w.t.cx.simulate_mouse_move(at, None, Modifiers::default());
+    w.t.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    w.t.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    w.t.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_right_click_does_what_the_user_wants(cx: &mut TestAppContext) {
+    let app = trial::settings();
+    let mut w = watch_with(trial::desk(app.clone()), cx);
+    w.film(1);
+    right_click(&mut w, 640., 300.);
+    in_a_while(&mut w);
+    assert!(!w.state().paused && !w.there("menu"));
+    app.set_player_right_click(PlayerRightClick::PlayPause);
+    right_click(&mut w, 640., 300.);
+    w.until("the pause", |s| s.paused);
+    // Not on the controls.
+    for id in ["play", "time", "seek"] {
+        let at = w.t.cx.update(|window, _| window.find(id).bounds().center());
+        right_click(&mut w, f32::from(at.x), f32::from(at.y));
+    }
+    in_a_while(&mut w);
+    assert!(w.state().paused);
+    right_click(&mut w, 640., 300.);
+    w.until("the film", |s| !s.paused);
+    assert!(!w.there("menu"));
+}
+
+/// The menu of the gear, at the pointer and wherever that is as a whole in the window.
+#[gpui_kit::test]
+fn a_right_click_opens_the_menu_at_the_pointer(cx: &mut TestAppContext) {
+    let app = trial::settings();
+    app.set_player_right_click(PlayerRightClick::Menu);
+    let mut w = watch_with(trial::desk(app), cx);
+    w.film(1);
+    for (wide, high) in [(960., 600.), (1280., 720.), (2560., 1440.)] {
+        w.t.cx.simulate_resize(size(px(wide), px(high)));
+        w.t.cx.run_until_parked();
+        for (x, y) in [(300., 100.), (wide - 5., 200.), (wide - 5., high * 0.6), (40., high * 0.6)] {
+            right_click(&mut w, x, y);
+            w.t.until("the menu", |cx| cx.update(|window, _| window.try_find("menu").is_some()));
+            let (menu, first) = w.t.cx.update(|window, _| (window.find("menu").bounds(), window.within("menu").find("speed").bounds()));
+            let case = format!("{x}, {y} in {wide} × {high}: {menu:?}");
+            // (It stands at whole dots of the screen.)
+            let same = |a: Pixels, b: f32| (a - px(b)).abs() < px(1.);
+            assert!(menu.left() >= px(7.) && menu.top() >= px(7.) && menu.right() < px(wide - 7.) && menu.bottom() < px(high - 7.), "{case}");
+            assert!(same(menu.left(), x) || same(menu.right(), wide - 8.), "{case}");
+            assert!(same(menu.top(), y) || same(menu.bottom(), high - 8.), "{case}");
+            assert!(first.size.height >= px(40.), "{case}");
+            // Another one beside it closes it, and does not open it anew.
+            let beside = if x > wide / 2. { 20. } else { wide - 20. };
+            right_click(&mut w, beside, high / 2.);
+            in_a_while(&mut w);
+            assert!(!w.there("menu"), "{case}");
+        }
+    }
+    // Its rows do what they do at the gear.
+    right_click(&mut w, 300., 100.);
+    w.t.until("the menu", |cx| cx.update(|window, _| window.try_find("menu").is_some()));
+    for id in ["speed", "speed/2"] {
+        w.t.cx.update(|window, cx| window.click(id, cx));
+        w.t.cx.run_until_parked();
+    }
+    w.until("the speed", |s| s.speed == 2.);
+    assert!(!w.there("menu") && !w.state().paused);
+}
+
+/// What the user bound in mpv comes before what the settings say.
+#[gpui_kit::test]
+fn bindings_of_mpv_come_first(cx: &mut TestAppContext) {
+    let app = trial::settings();
+    app.set_player_right_click(PlayerRightClick::PlayPause);
+    app.set_player_wheel(PlayerWheel::Skip);
+    let desk = trial::desk(app);
+    std::fs::write(desk.folder.join("mpv/input.conf"), "MBTN_RIGHT add speed 0.25\nWHEEL_DOWN add speed 0.25\n").unwrap();
+    let mut w = watch_with(desk, cx);
+    w.film(1);
+    // (It is not known at once what is mpv's.)
+    let page = w.t.page.clone();
+    w.t.until("the bindings", |cx| cx.update(|_, cx| page.read(cx).player.mouse(Mouse::Right, false, mods(&Modifiers::default()))));
+    w.until("the first step", |s| s.speed > 1.);
+    in_a_while(&mut w);
+    let (speed, paused, at) = (w.state().speed, w.state().paused, page.read_with(w.t.cx, |p, _| p.position.at));
+    right_click(&mut w, 640., 300.);
+    w.until("a step", |s| s.speed == speed + 0.25);
+    notch(&mut w, -3.);
+    w.until("another", |s| s.speed == speed + 0.5);
+    in_a_while(&mut w);
+    assert!(w.state().paused == paused && page.read_with(w.t.cx, |p, _| p.position.at) >= at);
+}
+
+#[gpui_kit::test]
+fn the_controls_stay_as_long_as_the_settings_say(cx: &mut TestAppContext) {
+    let app = trial::settings();
+    app.set_player_controls_stay_secs(5);
+    let mut w = watch_with(trial::desk(app), cx);
+    w.film(1);
+    let controls = w.controls();
+    let shown = |w: &mut Watching| controls.read_with(w.t.cx, |c, _| c.shown());
+    controls.update(w.t.cx, |c, cx| c.activity(cx));
+    w.after(4900);
+    assert!(shown(&mut w));
+    w.after(200);
+    assert!(!shown(&mut w));
 }
 
 /// Nothing is drawn anew for a time that nobody sees.

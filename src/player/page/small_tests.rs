@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use essefin_engine::jellyfin::start::Start;
+use essefin_engine::settings::app::{PlayerRightClick, PlayerWheel};
 use essefin_engine::settings::desktop::SECTION_STATE;
 use essefin_engine::video::player::{Asks, Level, PlayerEvent, Question};
 use gpui_kit::prelude::*;
@@ -10,7 +11,7 @@ use gpui_kit::{AnyWindowHandle, Bounds, Entity, TestAppContext, VisualTestContex
 use serde_json::json;
 
 use super::Said;
-use super::tests::{Watching, watch};
+use super::tests::{Watching, watch, watch_with};
 use crate::player::Ask;
 use crate::player::mini::{Does, Mini, Rect, Stay};
 use crate::trial;
@@ -176,6 +177,35 @@ fn what_happens_is_said_in_it(cx: &mut TestAppContext) {
     w.hears(PlayerEvent::Say("Saved".into()));
     w.after(2900);
     assert_eq!(w.note(), "Saved");
+}
+
+/// The settings can be open beside it: they hold at once, and in the large player after it.
+#[gpui_kit::test]
+fn the_mouse_does_there_what_the_settings_say(cx: &mut TestAppContext) {
+    let app = trial::settings();
+    let mut w = watch_with(trial::desk(app.clone()), cx);
+    w.film(1);
+    let view = w.shrinks();
+    let loud = w.state().volume.percent;
+    w.does(Does::RightClick);
+    w.does(Does::Notch(false));
+    w.until("less", |s| s.volume.percent < loud);
+    assert!(!w.state().paused);
+    app.set_player_right_click(PlayerRightClick::PlayPause);
+    app.set_player_wheel(PlayerWheel::Skip);
+    app.set_player_controls_stay_secs(10);
+    w.does(Does::RightClick);
+    w.until("the pause", |s| s.paused);
+    w.does(Does::Notch(true));
+    let page = w.t.page.clone();
+    w.t.until("the way on", |cx| page.read_with(cx, |p, _| p.position.at > 9.));
+    w.does(Does::Stirred);
+    let stay = Duration::from_secs(10);
+    assert_eq!(view.read_with(w.t.cx, |m, _| m.stays_for()), stay);
+    // Without a movement over it, too.
+    app.set_player_controls_stay_secs(5);
+    w.does(Does::Full);
+    assert_eq!(w.controls().read_with(w.t.cx, |c, _| c.stays_for()), stay / 2);
 }
 
 #[gpui_kit::test]

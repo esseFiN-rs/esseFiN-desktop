@@ -19,6 +19,8 @@ pub(super) struct Over {
     /// The button it belongs to, and where its right edge stands.
     pub from: &'static str,
     pub right: f32,
+    /// Where in the window a right click asked for it. None: its button did.
+    at: Option<Point<Pixels>>,
     pub focus: FocusHandle,
     /// What had the keys before.
     before: Option<FocusHandle>,
@@ -79,8 +81,15 @@ impl Controls {
     pub(super) fn open_over(&mut self, from: &'static str, right: f32, what: What, window: &mut Window, cx: &mut Context<Self>) {
         let (focus, before) = (cx.focus_handle(), window.focused(cx));
         window.focus(&focus, cx);
-        self.over_all = Some(Over { from, right, focus, before, what });
+        self.over_all = Some(Over { from, right, at: None, focus, before, what });
         self.no_tip(cx);
+    }
+
+    /// The menu that opens now stands at the pointer instead of over its button.
+    pub(super) fn put_menu(&mut self, at: Point<Pixels>) {
+        if let Some(over) = &mut self.over_all {
+            over.at = Some(at);
+        }
     }
 
     pub fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -113,7 +122,7 @@ impl Controls {
 
     /// What is open, and under it what a click beside it falls on.
     pub(super) fn over_layer(&mut self, fit: &Fit, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let right = self.over_all.as_ref()?.right;
+        let (right, at) = self.over_all.as_ref().map(|over| (over.right, over.at))?;
         let (panel, width) = match &self.over_all.as_ref()?.what {
             What::Menu(_) => self.menu_panel(fit, cx)?,
             What::Tracks(_) => self.tracks_panel(fit, window, cx)?,
@@ -124,15 +133,21 @@ impl Controls {
         let side = if self.over_all.as_ref()?.from == "info" { fit.edge() } else { fit.gutter };
         let left = (right - width).min(fit.width - width - side).max(first.min(first - fit.gutter + side));
         let (foot, height) = room(fit);
-        Some(
-            div()
-                .id("beside")
-                .absolute()
-                .size_full()
-                .occlude()
-                .on_scroll(|_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _, window, cx| this.close_menu(window, cx)))
-                .child(div().absolute().left(px(left)).bottom(px(foot)).w(px(width)).max_h(px(height)).flex().flex_col().child(panel)),
-        )
+        let panel = div().w(px(width)).flex().flex_col().child(panel);
+        let beside = div()
+            .id("beside")
+            .absolute()
+            .size_full()
+            .occlude()
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| this.close_menu(window, cx)));
+        Some(match at {
+            None => beside.child(panel.absolute().left(px(left)).bottom(px(foot)).max_h(px(height))),
+            // Down and to the right of the pointer, and where that has no room as far up and to the
+            // left as it must.
+            Some(at) => beside
+                .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| this.close_menu(window, cx)))
+                .child(anchored().position(at).snap_to_window_with_margin(px(8.)).child(panel.max_h(px(fit.height - 16.)))),
+        })
     }
 }

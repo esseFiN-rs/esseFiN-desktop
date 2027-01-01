@@ -216,6 +216,12 @@ impl Controls {
         self.open_over(from, right, What::Menu(Menu::new(title, rows)), window, cx);
     }
 
+    /// The same at this place in the window.
+    pub fn open_menu_at(&mut self, title: SharedString, rows: Vec<Row>, from: &'static str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_menu(title, rows, from, 0., window, cx);
+        self.put_menu(at);
+    }
+
     pub(super) fn edge(&self, id: &str) -> Rc<Cell<f32>> {
         self.edges.get(id).cloned().unwrap_or_default()
     }
