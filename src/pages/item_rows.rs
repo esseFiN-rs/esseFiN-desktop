@@ -35,6 +35,8 @@ pub struct ItemRows {
     open: bool,
     /// What each shelf was made of, and how many of it were covered.
     made_of: Vec<(Arc<Vec<BaseItemDto>>, usize)>,
+    /// How dates were written then.
+    locale: String,
 }
 
 impl ItemRows {
@@ -46,12 +48,14 @@ impl ItemRows {
     /// What did not change stays as it is: hundreds of genres take a while. A row that is still
     /// there keeps its place.
     pub fn follow(&mut self, rows: Arc<Vec<ItemRow>>, session: &Session, scale: f32) {
+        let before = std::mem::replace(&mut self.locale, TEXTS.datetime_locale());
+        let same = before == self.locale;
         let mut old: Vec<_> = std::mem::take(&mut self.shelves).into_iter().zip(std::mem::take(&mut self.made_of)).collect();
         for row in rows.iter() {
             let covered = if self.open { 0 } else { row.items.iter().filter(|item| session.is_hidden(item)).count() };
             let before = old.iter().position(|(shelf, _)| shelf.id == row.id).map(|n| old.swap_remove(n));
             let shelf = match before {
-                Some((shelf, (items, hidden))) if Arc::ptr_eq(&items, &row.items) && hidden == covered => shelf,
+                Some((shelf, (items, hidden))) if same && Arc::ptr_eq(&items, &row.items) && hidden == covered => shelf,
                 before => {
                     let (shape, _) = resolve_shape(&row.items, &row.card);
                     let cards = drawn(picture_width(shape.aspect().unwrap_or(1.) as f32), scale, |draw| if self.open { open_row_cards(session, row, draw) } else { row_cards(session, row, draw) });
@@ -116,5 +120,13 @@ mod tests {
         rows.follow(row(items), &session, 1.);
         assert!(said(&rows).contains("The End"), "{}", said(&rows));
         assert_eq!(rows.shelves[0].scroll.offset().x, gpui_kit::px(-5.), "it is still scrolled as far");
+        // Only what would say the same stays as it was drawn: dates may be written in another way.
+        rows.shelves[0].cards[0].lines = vec!["as it was".into()];
+        let again = rows.rows.clone();
+        rows.follow(again.clone(), &session, 1.);
+        assert_eq!(said(&rows), "as it was");
+        rows.locale = "de".into();
+        rows.follow(again, &session, 1.);
+        assert!(said(&rows).contains("The End"), "{}", said(&rows));
     }
 }

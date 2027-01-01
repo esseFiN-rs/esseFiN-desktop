@@ -69,8 +69,8 @@ enum Drawn {
 pub struct List {
     pub section: Section,
     drawn: Drawn,
-    /// How many of it were covered, and in which room it was made.
-    of: (usize, u32, u32),
+    /// How many of it were covered, in which room it was made, and how dates were written.
+    of: (usize, u32, u32, String),
 }
 
 /// What is dragged: an entry of a playlist.
@@ -100,7 +100,7 @@ impl List {
         let Some(item) = &state.item else { return Vec::new() };
         let one = |section: &Section| {
             let covered = section.row.items.iter().filter(|item| session.is_hidden(item)).count();
-            let of = (covered, width.to_bits(), scale.to_bits());
+            let of = (covered, width.to_bits(), scale.to_bits(), TEXTS.datetime_locale());
             let before = old.iter().position(|list| list.section.row.id == section.row.id).map(|n| old.swap_remove(n));
             let same = |list: &List| list.of == of && list.section.look == section.look && Arc::ptr_eq(&list.section.row.items, &section.row.items);
             match before {

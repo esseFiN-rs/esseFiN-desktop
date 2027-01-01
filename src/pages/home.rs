@@ -41,7 +41,7 @@ use crate::pages::{Around, Said, backdrop, dealt};
 use crate::shell;
 use crate::words::{TEXTS, tr, tr_with};
 
-/// No wider than sympHH's.
+/// No wider than sympHH's, unless somebody wants the whole width.
 const WIDEST: f32 = 1320.;
 const BANNER: f32 = 252.;
 /// The poster on it, as high as the banner's padding leaves.
@@ -119,9 +119,10 @@ fn tiles_in_a_row(room: f32) -> (usize, f32) {
     (many as usize, ((room + BETWEEN) / many - BETWEEN).floor())
 }
 
-/// How wide the column of the page is, with this much room for the page.
-fn column(room: f32) -> f32 {
-    (room - 64.).clamp(0., WIDEST)
+/// How wide the column of the page is, with this much room for the page. `wide`: as wide as there is
+/// room, as the pages of libraries are.
+fn column(room: f32, wide: bool) -> f32 {
+    (room - 64.).clamp(0., if wide { f32::INFINITY } else { WIDEST })
 }
 
 impl HomePage {
@@ -276,6 +277,8 @@ impl HomePage {
         let play = Clicked::Button(cx.entity_id(), "banner-play");
         let corner = px(24.);
         div()
+            .id("banner")
+            .test_support()
             .relative()
             .flex_none()
             .w_full()
@@ -429,13 +432,13 @@ fn opens(route: &Route, cx: &mut Context<HomePage>) -> impl Fn(&ClickEvent, &mut
 }
 
 /// Where the banner and the first rows will be.
-fn waiting(p: Palette) -> impl Iterator<Item = Div> {
+fn waiting(room: f32, p: Palette) -> impl Iterator<Item = Div> {
     (0..2).map(move |_| {
         v_flex().gap_4().child(div().w(px(200.)).h(px(20.)).rounded_full().bg(p.surface_container_low)).child(
             h_flex()
                 .gap(px(BETWEEN + 2. * RIM))
                 .overflow_hidden()
-                .children((0..8).map(|_| div().flex_none().w(px(240.)).h(px(135.)).rounded(px(16.)).bg(p.surface_container_low))),
+                .children((0..(room / 240.).ceil() as usize).map(|_| div().flex_none().w(px(240.)).h(px(135.)).rounded(px(16.)).bg(p.surface_container_low))),
         )
     })
 }
@@ -510,7 +513,7 @@ impl Render for HomePage {
             }
             None => None,
         };
-        self.room = column(shell::room(window));
+        self.room = column(shell::room(window), self.session.settings.app().wide_home());
         let rows: Vec<_> = (0..self.rows.len()).map(|n| if self.rows[n].tiles { Some(self.tiles(n, p, window, cx)) } else { shelves::shelf(self, n, cx) }).collect();
         let head = v_flex()
             .gap_1()
@@ -519,13 +522,13 @@ impl Render for HomePage {
         page.child(
             v_flex()
                 .w_full()
-                .max_w(px(WIDEST))
+                .max_w(px(self.room))
                 .mx_auto()
                 .gap_8()
                 .child(head)
                 .children(banner)
                 .children(problem)
-                .children(self.rows_to_come().then(|| waiting(p)).into_iter().flatten())
+                .children(self.rows_to_come().then(|| waiting(self.room, p)).into_iter().flatten())
                 .children(rows.into_iter().flatten()),
         )
     }
@@ -744,6 +747,32 @@ mod tests {
         assert_eq!((lit(&mut t), down(&t)), (Some(at), there));
     }
 
+    /// In the middle of a wide window, or from side to side: then with the margins of a library.
+    #[gpui_kit::test]
+    fn the_page_takes_the_whole_width_if_somebody_wants_it(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(60);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let home = at_home(&mut t);
+        let app = home.read_with(t.cx, |home, _| home.session.settings.app().clone());
+        let sides = |t: &mut Trial<Shell>, width: f32| {
+            t.cx.simulate_resize(size(px(width), px(900.)));
+            home.update(t.cx, |_, cx| cx.notify());
+            t.cx.run_until_parked();
+            let (page, banner) = (home.read_with(t.cx, |home, _| home.scroll.bounds()), t.cx.update(|window, _| window.find("banner").bounds()));
+            assert_eq!(banner.size.height, px(super::BANNER));
+            [banner.left() - page.left(), page.right() - banner.right()].map(f32::from)
+        };
+        let [left, right] = sides(&mut t, 2560.);
+        assert!(left == right && left > 500., "{left} {right}");
+        assert_eq!(sides(&mut t, 1280.), [32.; 2]);
+        app.set_wide_home(true);
+        for width in [960., 1280., 2560.] {
+            assert_eq!(sides(&mut t, width), [32.; 2], "{width}");
+        }
+    }
+
     /// Somebody looks at a film and comes back: they are still at its card.
     #[gpui_kit::test]
     fn back_from_a_film_the_arrows_go_on_at_its_card(cx: &mut TestAppContext) {
@@ -815,13 +844,14 @@ mod tests {
     #[test]
     fn a_full_row_of_tiles_ends_where_the_column_does() {
         for window in [960., 1200., 1384., 1920., 2560.] {
-            let room = column(window);
+            let room = column(window, false);
             let (many, wide) = tiles_in_a_row(room);
             let row = many as f32 * wide + (many - 1) as f32 * super::BETWEEN;
             assert!(row <= room && room - row < many as f32, "{window}: {many} of {wide} in {room}");
             assert!(wide >= super::TILE.width, "{window}: {wide}");
         }
-        assert_eq!(column(2560.), super::WIDEST);
+        assert_eq!(column(2560., false), super::WIDEST);
+        assert_eq!([column(2560., true), column(960., true), column(960., false)], [2496., 896., 896.]);
         // Narrower than one tile: one, and it is not wider than the column.
         assert_eq!(tiles_in_a_row(200.), (1, 200.));
     }
