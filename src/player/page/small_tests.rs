@@ -11,7 +11,7 @@ use gpui_kit::{AnyWindowHandle, Bounds, Entity, TestAppContext, VisualTestContex
 use serde_json::json;
 
 use super::Said;
-use super::tests::{Watching, watch, watch_with};
+use super::tests::{LATE, Watching, late_film, watch, watch_with};
 use crate::player::Ask;
 use crate::player::mini::{Does, Mini, Rect, Stay};
 use crate::trial;
@@ -244,4 +244,22 @@ fn an_ordinary_window_is_remembered_where_it_stands(cx: &mut TestAppContext) {
     w.does(Does::Full);
     let saved = w.saved();
     assert_eq!((&saved["x"], &saved["y"], &saved["w"]), (&json!(300.), &json!(200.), &json!(400.)));
+}
+
+/// A click is still on its way when the next one comes: it does not take the place of what plays there.
+#[gpui_kit::test]
+fn what_is_still_fetched_is_taken_back_beside_it(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let film = w.film(1);
+    w.shrinks();
+    late_film(&mut w, 2);
+    let page = w.t.page.clone();
+    page.read_with(w.t.cx, |p, _| p.engine().play_id(format!("{:032x}", 2), Default::default()));
+    w.until("the sign", |s| s.loading.is_some());
+    page.read_with(w.t.cx, |p, _| p.asks_anew());
+    w.until("no sign", |s| s.loading.is_none());
+    std::thread::sleep(LATE + Duration::from_millis(300));
+    w.after(50);
+    assert_eq!(w.state().playing.unwrap().item.id, film.id);
+    assert_eq!((w.windows(), w.on_screen(), w.state().paused), (2, false, false));
 }

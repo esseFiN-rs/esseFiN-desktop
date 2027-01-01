@@ -95,6 +95,16 @@ impl Watching<'_> {
     }
 }
 
+/// The server takes so long to say what this film is.
+pub const LATE: Duration = Duration::from_millis(700);
+
+pub fn late_film(w: &mut Watching, n: u32) {
+    let film = trial::film_by_id(&w.fake, n, 60);
+    let id = film.id.clone().unwrap();
+    w.fake.rule(Rule { path: format!("/Items/{id}"), answer: Answer::Json(serde_json::to_value(&film).unwrap()), delay: LATE, ..Default::default() });
+    trial::source(&w.fake, &id, 60);
+}
+
 #[gpui_kit::test]
 fn a_film_plays_and_escape_leaves_it(cx: &mut TestAppContext) {
     let mut w = watch(cx);

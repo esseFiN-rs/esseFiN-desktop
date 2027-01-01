@@ -365,12 +365,10 @@ impl PlayerPage {
         });
     }
 
-    /// Something else was clicked, and its page asks first what that is: what is still on its way here
-    /// does not open the player before it. (In a group it may be the film of the others.)
+    /// Something else was clicked, and its page asks first what that is: what was clicked before and is
+    /// still on its way here does not open the player before it. What plays goes on.
     pub fn asks_anew(&self) {
-        if !self.state.open && self.group.group.is_none() {
-            self.player.stop();
-        }
+        self.player.take_back();
     }
 
     /// What it is on the engine's side.

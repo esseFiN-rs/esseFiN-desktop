@@ -12,7 +12,7 @@ use fake_server::{Answer, Rule};
 use gpui_kit::{KeyUpEvent, Keystroke, Role, ScrollDelta, ScrollEvent, SharedString, TestAppContext, point, px};
 use gpui_kit::test::TestWindowExt as _;
 
-use super::tests::{Watching, right_click, watch};
+use super::tests::{LATE, Watching, late_film, right_click, watch};
 use crate::look::wait::{self, Clicked};
 use crate::player::Ask;
 use crate::trial;
@@ -232,4 +232,23 @@ fn who_leaves_or_returns_takes_back_what_was_clicked(cx: &mut TestAppContext) {
         w.after(1100);
         assert!(!answered.get(), "{what}");
     }
+}
+
+/// Nothing plays there yet, and what was clicked first does not come before what was clicked last.
+#[gpui_kit::test]
+fn what_is_still_fetched_is_taken_back_in_a_group(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let ben = with_ben(&mut w);
+    late_film(&mut w, 2);
+    let page = w.t.page.clone();
+    page.read_with(w.t.cx, |p, _| p.engine().play_id(format!("{:032x}", 2), PlayOptions::default()));
+    w.until("the sign", |s| s.loading.is_some());
+    page.read_with(w.t.cx, |p, _| p.asks_anew());
+    std::thread::sleep(LATE + Duration::from_millis(300));
+    w.after(50);
+    assert!(!w.state().open && w.state().loading.is_none());
+    // What the others play comes all the same.
+    starts(&mut w, &ben, 1);
+    page.read_with(w.t.cx, |p, _| p.asks_anew());
+    until_it_plays(&mut w, 1);
 }
