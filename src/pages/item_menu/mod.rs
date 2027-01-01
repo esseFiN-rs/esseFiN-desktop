@@ -212,7 +212,10 @@ impl ItemMenus {
             _ = this.update_in(cx, |this, window, cx| this.done(chosen, item, select, window, cx));
         });
         match action {
-            Action::Resume | Action::PlayFromBeginning | Action::PlayAllFromHere | Action::Shuffle | Action::InstantMix => wait::asks(on, done, cx),
+            Action::Resume | Action::PlayFromBeginning | Action::PlayAllFromHere | Action::Shuffle | Action::InstantMix => {
+                wait::asks(on, done, cx);
+                cx.emit(Said::Asks);
+            }
             _ => done.detach(),
         }
     }

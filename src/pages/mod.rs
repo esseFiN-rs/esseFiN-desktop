@@ -39,6 +39,8 @@ pub enum Said {
     Open(Box<Route>),
     /// What was clicked for it goes with it.
     Play(Box<Start>, Clicked),
+    /// Something was clicked to play, and the page asks the server first what that is.
+    Asks,
     /// After what plays.
     Queue(Vec<BaseItemDto>),
     /// A mix that begins with this item.

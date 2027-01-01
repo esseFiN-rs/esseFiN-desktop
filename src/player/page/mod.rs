@@ -365,6 +365,14 @@ impl PlayerPage {
         });
     }
 
+    /// Something else was clicked, and its page asks first what that is: what is still on its way here
+    /// does not open the player before it. (In a group it may be the film of the others.)
+    pub fn asks_anew(&self) {
+        if !self.state.open && self.group.group.is_none() {
+            self.player.stop();
+        }
+    }
+
     /// What it is on the engine's side.
     pub fn engine(&self) -> Player {
         self.player.clone()

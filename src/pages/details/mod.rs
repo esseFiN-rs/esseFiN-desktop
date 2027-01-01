@@ -344,6 +344,7 @@ impl DetailsPage {
             });
         });
         wait::asks(clicked, asking, cx);
+        cx.emit(Said::Asks);
     }
 
     fn play(&self, button: &'static str, window: &mut Window, cx: &mut Context<Self>) {

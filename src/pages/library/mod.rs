@@ -352,6 +352,7 @@ impl LibraryPage {
             });
         });
         wait::asks(clicked, asking, cx);
+        cx.emit(Said::Asks);
     }
 
     fn queue_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -378,6 +379,7 @@ impl LibraryPage {
             });
         });
         wait::asks(clicked(item), asking, cx);
+        cx.emit(Said::Asks);
     }
 
     /// A letter without a field to type it in goes to the first item that begins with it.

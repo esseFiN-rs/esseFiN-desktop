@@ -608,6 +608,11 @@ impl Shell {
                 wait::plays(clicked, start.items.get(start.index).and_then(|item| item.id.as_deref()), cx);
                 self.play(start.as_ref().clone(), window, cx);
             }
+            Said::Asks => {
+                if let Some(player) = &self.player {
+                    player.read(cx).asks_anew();
+                }
+            }
             Said::Mix(id) => {
                 wait::plays(&Clicked::Item(id.clone()), Some(id), cx);
                 if let Some(player) = &self.player {
@@ -1700,6 +1705,40 @@ mod tests {
         t.until("the late answer", |cx| {
             assert_eq!(playing(cx).as_deref(), Some("Film 1"));
             std::time::Instant::now() > end
+        });
+    }
+
+    /// The engine still waited for what was clicked first, and the page asks about the next: the first
+    /// one does not open the player before it.
+    #[gpui_kit::test]
+    fn what_was_clicked_first_does_not_come_in_between(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(40);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("the libraries", |cx| shell.read_with(cx, |shell, cx| shell.libraries(cx).len() > 1));
+        shell.update_in(t.cx, |shell, window, cx| {
+            let shows = shell.libraries(cx)[1].route.clone();
+            shell.go(shows, window, cx);
+        });
+        let card = ("card", 0usize);
+        t.until("the shows", |cx| cx.update(|window, _| window.try_find(card).is_some()));
+        fake.rule(Rule { path: "/Shows/".into(), delay: Duration::from_secs(2), ..Default::default() });
+        fake.rule(Rule { path: "/Items?limit=300".into(), delay: Duration::from_secs(4), ..Default::default() });
+        t.cx.update(|window, cx| window.hover(card, cx));
+        t.cx.update(|window, cx| window.within(card).click("play-card", cx));
+        t.until("the question which episode", |_| fake.seen().iter().any(|r| r.path.starts_with("/Shows/")));
+        let films = Route::Library { kind: LibraryKind::Movies, parent_id: Some(format!("{:032x}", 15)), collection_type: None, tab: Some(0) };
+        shell.update_in(t.cx, |shell, window, cx| shell.go(films, window, cx));
+        t.until("the films", |cx| cx.update(|window, _| window.try_find("play-all").is_some() && window.try_find(card).is_some()));
+        t.cx.update(|window, cx| window.click("play-all", cx));
+        let player = shell.read_with(t.cx, |shell, cx| shell.player.as_ref().unwrap().read(cx).engine());
+        t.until("the films play", |_| {
+            let now = player.watch().borrow().clone();
+            let Some(playing) = now.playing else { return false };
+            assert_eq!(playing.item.r#type, Some(essefin_engine::api::models::BaseItemKind::Movie));
+            true
         });
     }
 

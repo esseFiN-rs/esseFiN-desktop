@@ -65,6 +65,7 @@ fn said(page: &Entity<LibraryPage>, cx: &mut VisualTestContext) -> std::rc::Rc<s
         cx.subscribe(page, move |_, said: &Said, _| {
             into.borrow_mut().push(match said {
                 Said::Open(route) => route.to_path(),
+                Said::Asks => return,
                 Said::Play(start, _) => format!("play {} from {}", start.items.len(), start.index),
                 Said::Queue(items) => format!("queue {}", items.len()),
                 Said::Mix(id) => format!("mix {id}"),
