@@ -412,6 +412,15 @@ impl LibraryPage {
 
     // ------------------------------------------------------------ drawing
 
+    /// These items are looked at. The list also draws one row alone to measure it, for every picture:
+    /// told of that one, the library would give up what it asks for and begin anew. (What is looked at
+    /// has one row more, where there is one.)
+    fn need(&self, rows: &Range<usize>, items: Range<usize>) {
+        if rows.len() != 1 || rows.end == self.frame.sizes.len() {
+            self.library.need(items);
+        }
+    }
+
     fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (p, scale, room) = (cx.m3(), window.scale_factor(), self.room(window));
         let line = || div().w_full().pl(px(SIDE));
@@ -424,7 +433,7 @@ impl LibraryPage {
         }
         let many = self.many();
         if self.is_list() {
-            self.library.need(range.clone());
+            self.need(&range, range.clone());
             return range
                 .map(|n| {
                     let Some(model) = drawn(40., scale, |draw| self.state.row(&self.session, n, draw)) else {
@@ -437,7 +446,7 @@ impl LibraryPage {
                 .collect();
         }
         let (columns, picture) = (self.frame.columns, self.frame.picture);
-        self.library.need(range.start * columns..(range.end * columns).min(many));
+        self.need(&range, range.start * columns..(range.end * columns).min(many));
         range
             .map(|row| {
                 let cards = (row * columns..((row + 1) * columns).min(many)).map(|n| {

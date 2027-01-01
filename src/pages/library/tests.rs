@@ -531,6 +531,33 @@ fn the_bar_leaves_room_for_the_last_films(cx: &mut TestAppContext) {
     }
 }
 
+/// Far down in a large library the server is asked once for what is there, however often the page is
+/// drawn until it answers.
+#[gpui_kit::test]
+fn what_is_looked_at_is_asked_for_once(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 500, cx);
+    let page = t.page.clone();
+    for (look, film) in [("mode:grid", "card"), ("mode:list", "row")] {
+        page.update(t.cx, |page, _| page.library.pick_look(look));
+        t.until(look, |cx| cx.update(|window, _| window.try_find((film, 0usize)).is_some() || window.try_find((film, 250usize)).is_some()));
+        fake.clear();
+        fake.rule(Rule { path: "/Items".into(), delay: Duration::from_millis(400), ..Default::default() });
+        let n = if look == "mode:grid" { 250 } else { 450 };
+        page.update(t.cx, |page, cx| page.scroll_to(n, cx));
+        let redrawn = page.clone();
+        t.until("that film", |cx| {
+            redrawn.update(cx, |_, cx| cx.notify());
+            cx.update(|window, _| window.try_find((film, n)).is_some())
+        });
+        let mut asked: Vec<_> = fake.seen().iter().filter(|r| r.path == "/Items").map(|r| r.query.clone()).collect();
+        let all = asked.len();
+        asked.sort();
+        asked.dedup();
+        assert_eq!(asked.len(), all, "{look}");
+    }
+}
+
 /// There may be thousands of them, and the list has them too.
 #[gpui_kit::test]
 fn the_heights_are_not_copied_for_every_picture(cx: &mut TestAppContext) {
