@@ -13,6 +13,8 @@ use super::over::{Rest, What, surface};
 use super::scroll_bar::Scroll;
 
 const ROW: f32 = 40.;
+/// So many rows at once.
+const PAGE: usize = 6;
 
 /// A row, as the engine makes it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -54,7 +56,8 @@ impl Menu {
         let lit = self.lit.map(|n| std::mem::take(&mut self.rows[n].id));
         self.rows = rows;
         self.lit = lit.and_then(|id| self.rows.iter().position(|r| r.id == id));
-        self.high.get_or_insert(self.scroll.at.bounds().size.height);
+        // (Not one that was never drawn: somebody went back before these rows were there.)
+        self.high = self.high.or(Some(self.scroll.at.bounds().size.height).filter(|high| *high > px(0.)));
     }
 
     fn shown(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
@@ -152,13 +155,15 @@ impl Controls {
         let Some(menu) = self.menu() else { return };
         let lit = menu.lit;
         let opens = lit.is_some_and(|n| menu.rows[n].opens);
-        let chosen = match e.keystroke.key.as_str() {
-            "down" => {
-                menu.step(true);
-                None
-            }
-            "up" => {
-                menu.step(false);
+        let key = e.keystroke.key.as_str();
+        let chosen = match key {
+            "down" | "up" | "pagedown" | "pageup" | "end" | "home" => {
+                let far = match key {
+                    "pagedown" | "pageup" => PAGE,
+                    "end" | "home" => menu.rows.len(),
+                    _ => 1,
+                };
+                (0..far).for_each(|_| menu.step(matches!(key, "down" | "pagedown" | "end")));
                 None
             }
             "enter" | "space" => lit.and_then(|n| menu.choose(n, None)),
@@ -216,7 +221,11 @@ impl Controls {
         let What::Menu(menu) = &over.what else { return None };
         let width = menu.width(over.from == "settings").min(fit.width - 2. * fit.gutter);
         let back = (!menu.level.is_empty()).then(|| {
-            let name = menu.rows.iter().find(|r| r.id == menu.level).map(|r| r.name.clone()).unwrap_or_default();
+            let (name, aside) = menu.rows.iter().find(|r| r.id == menu.level).map(|r| (r.name.clone(), r.aside.clone())).unwrap_or_default();
+            // Where somebody goes step by step, the value may be a row that is out of view.
+            let value = menu.shown().any(|n| menu.rows[n].stays).then(|| {
+                div().id("menu-value").test_support().aria_label(aside.clone()).flex_none().text_size(px(13.)).text_color(st.dim).child(aside)
+            });
             h_flex()
                 .id("menu-back")
                 .test_support()
@@ -229,6 +238,7 @@ impl Controls {
                 .when(!menu.rest.rests(), |d| d.hover(|d| d.bg(st.hover)))
                 .child(glyph("arrow_back", 22., st.dim))
                 .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
+                .children(value)
                 .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.menu_pointer(None, e.position, cx)))
                 .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
                     if let Some(menu) = this.menu().filter(|m| !m.rest.rests()) {
@@ -416,6 +426,8 @@ mod tests {
         assert_eq!((s.lit_row().as_deref(), s.has_menu()), (Some("speed"), true));
         s.keys("down enter");
         assert_eq!(s.shown(), ["skip/heading", "skip/5", "skip/10*"]);
+        // (In the other lists the row that holds says it.)
+        assert!(s.place("menu-value").is_none());
         s.keys("backspace enter up space");
         assert_eq!(s.asked(), [Ask::Choose("skip/5".into())]);
         assert!(!s.has_menu());
@@ -425,6 +437,21 @@ mod tests {
         s.keys("escape");
         assert!(!s.has_menu());
         assert_eq!(s.asked(), []);
+    }
+
+    /// None of them gets through to the video, where End goes to its end.
+    #[gpui_kit::test]
+    fn a_long_menu_is_walked_by_page_and_to_its_ends(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 640., 360.);
+        s.menu();
+        s.keys("down enter");
+        for (key, row) in [("end", "speed/4"), ("home", "speed/0.5"), ("pagedown", "speed/2"), ("pagedown", "speed/4"), ("pageup", "speed/1.5")] {
+            s.keys(key);
+            assert_eq!(s.lit_row().as_deref(), Some(row), "{key}");
+            let (menu, row) = (s.place("menu").unwrap(), s.place(row).unwrap());
+            assert!(row.top() >= menu.top() && row.bottom() <= menu.bottom(), "{key}: {row:?} in {menu:?}");
+        }
+        assert_eq!((s.has_menu(), s.asked()), (true, vec![]));
     }
 
     /// How far something was moved, by steps or to one of the usual values.
@@ -453,6 +480,7 @@ mod tests {
             assert_eq!((s.asked(), s.has_menu()), (vec![Ask::Choose("moved/more".into())], true), "{now}");
             s.tell(|c, cx| c.renew_menu(steps(now), cx));
             assert_eq!((s.place("menu"), s.place("moved/more")), before, "{now}");
+            assert_eq!(s.name("menu-value"), now.to_string());
             s.t.cx.simulate_click(at, Modifiers::default());
         }
         s.asked();
@@ -475,6 +503,22 @@ mod tests {
         // It is closed by now.
         s.tell(|c, cx| c.renew_menu(steps(60), cx));
         assert!(!s.has_menu());
+    }
+
+    /// Somebody went back before the new rows were there: the list they went to was never drawn yet.
+    #[gpui_kit::test]
+    fn rows_that_come_late_do_not_squash_the_list(cx: &mut TestAppContext) {
+        let mut s = open(cx, osd(), 1280., 720.);
+        s.menu();
+        s.tell(|c, cx| c.renew_menu(steps(0), cx));
+        s.press("moved");
+        s.press("moved/more");
+        s.tell(|c, cx| {
+            c.menu().unwrap().back(None);
+            c.renew_menu(steps(10), cx);
+        });
+        let (menu, row) = (s.place("menu").unwrap(), s.place("moved").unwrap());
+        assert!(row.top() >= menu.top() && row.bottom() <= menu.bottom(), "{row:?} in {menu:?}");
     }
 
     /// The list changes under a pointer that rests: a second click there chooses nothing by accident.
