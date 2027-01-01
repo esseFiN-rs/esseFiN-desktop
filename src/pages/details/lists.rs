@@ -37,7 +37,7 @@ use crate::look::material::Palette;
 use crate::look::pictures::{Source, picture};
 use crate::look::rows::{keys_of, mark_button};
 use crate::look::shelves::{self, Shelf, row_title};
-use crate::look::wait;
+use crate::look::wait::{self, Clicked};
 use crate::look::walk;
 use crate::words::{TEXTS, tr};
 
@@ -197,8 +197,10 @@ impl DetailsPage {
     pub(super) fn touched_list(&mut self, at: Spot, how: Touched, cx: &mut Context<Self>) {
         let Some(section) = self.lists.get(at.row).map(|list| list.section.clone()) else { return };
         if let Look::Scenes(_) = section.look {
-            if matches!(how, Touched::Open(_) | Touched::Play) && let (Some(start), Some(item)) = (self.state.scene(at.n), &self.state.item) {
-                cx.emit(Said::Play(Box::new(start), clicked(item)));
+            let card = self.lists[at.row].shelf().and_then(|shelf| shelf.cards.get(at.n));
+            if matches!(how, Touched::Open(_) | Touched::Play) && let (Some(start), Some(card)) = (self.state.scene(at.n), card) {
+                // (Of its own: all scenes are of one item.)
+                cx.emit(Said::Play(Box::new(start), Clicked::Item(card.id.clone())));
             }
             return;
         }
@@ -264,6 +266,7 @@ impl DetailsPage {
         });
         let at = Spot { row: n, n: i };
         let episodes = section.look == Look::Episodes;
+        let waits = !episodes && wait::is_on(&clicked(item), cx);
         let height = match section.look {
             Look::Episodes => EPISODE,
             Look::Schedule => PROGRAM,
@@ -307,6 +310,9 @@ impl DetailsPage {
             let wide = if section.look == Look::Guide { 80. } else { 32. };
             (!line.before.is_empty()).then(|| div().flex_none().w(px(wide)).text_sm().text_color(p.on_surface_variant).text_right().child(line.before.clone()).into_any_element())
         };
+        // An episode has the sign on its picture. Here it lies over the last button, which shows
+        // only under the pointer.
+        let sign = waits.then(|| div().absolute().top_0().bottom_0().right(px(8.)).w(px(32.)).child(wait::sign(28., 14., p)));
         div()
             .on_children_prepainted(move |bounds, _, _| {
                 if let Some(first) = bounds.first() {
@@ -345,6 +351,7 @@ impl DetailsPage {
             .child(self.words(&line, episodes, p))
             .when(!line.after.is_empty(), |d| d.child(div().flex_none().text_sm().text_color(p.on_surface_variant).child(line.after.clone())))
             .child(marks)
+            .children(sign)
             // (Scrolled to when Tab gets to it.)
             .a11y_disabled(false)
             .into_any_element()
