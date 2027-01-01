@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use essefin_engine::api::Client;
+use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::item_menu::Options;
 use essefin_engine::jellyfin::library::jump::{JUMP_DELAY_MS, Jump};
 use essefin_engine::jellyfin::library::multiselect::BulkAction;
@@ -23,7 +24,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::item_rows::{ItemRows, drawn, text};
-use super::{Around, Page, Said, dealt, load_problem_text};
+use super::{Around, Page, Said, clicked, dealt, load_problem_text};
 use crate::look::behind::Behind;
 use crate::look::cards::{self, BETWEEN, Card, Cards, Dress, Pick, RIM, Spot, Touched};
 use crate::look::lists::{problem, scrolling};
@@ -31,6 +32,7 @@ use crate::look::material::{Material as _, Palette};
 use crate::look::pictures::Gallery;
 use crate::look::rows::{GROUP, ROW, Row, group_title};
 use crate::look::shelves::{self, Shelf, Shelves};
+use crate::look::wait::{self, Clicked};
 use crate::look::walk::{self, Part, TITLE, Walk};
 use crate::look::widgets::{back_button, empty_state, icon_button};
 use crate::shell::{self, GoBack};
@@ -49,6 +51,8 @@ const WAITING: usize = 60;
 const FOOT: f32 = 24.;
 /// So much of the list the bar of a selection covers.
 const BAR: f32 = 72.;
+/// The button that plays all in any order.
+const SHUFFLE: &str = "shuffle-all";
 
 pub struct LibraryPage {
     library: Library,
@@ -333,17 +337,20 @@ impl LibraryPage {
         }
     }
 
-    fn play_all(&mut self, shuffle: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn play_all(&self, button: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let library = self.library.clone();
-        let asked = runtime::handle().spawn(async move { library.to_play(shuffle).await });
-        self._asking = cx.spawn_in(window, async move |this, cx| {
+        let asked = runtime::handle().spawn(async move { library.to_play(button == SHUFFLE).await });
+        let clicked = Clicked::Button(cx.entity_id(), button);
+        let by = clicked.clone();
+        let asking = cx.spawn_in(window, async move |this, cx| {
             let Ok(answer) = asked.await else { return };
             _ = this.update_in(cx, |_, window, cx| match answer {
                 Ok(all) if all.items.is_empty() => window.push_notification(tr("MessageNoItemsAvailable"), cx),
-                Ok(all) => cx.emit(Said::Play(Box::new(Start { shuffle: all.shuffle, ..Start::list(all.items, 0) }))),
+                Ok(all) => cx.emit(Said::Play(Box::new(Start { shuffle: all.shuffle, ..Start::list(all.items, 0) }), by)),
                 Err(problem) => window.push_notification(Notification::error(load_problem_text(problem)), cx),
             });
         });
+        wait::asks(clicked, asking, cx);
     }
 
     fn queue_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -358,16 +365,18 @@ impl LibraryPage {
         });
     }
 
-    fn play_from(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn play_from(&self, n: usize, item: &BaseItemDto, window: &mut Window, cx: &mut Context<Self>) {
         let library = self.library.clone();
         let asked = runtime::handle().spawn(async move { library.from_here(n).await });
-        self._asking = cx.spawn_in(window, async move |this, cx| {
+        let by = clicked(item);
+        let asking = cx.spawn_in(window, async move |this, cx| {
             let Ok(answer) = asked.await else { return };
             _ = this.update_in(cx, |_, window, cx| match answer {
-                Ok(items) => cx.emit(Said::Play(Box::new(Start::list(items, 0)))),
+                Ok(items) => cx.emit(Said::Play(Box::new(Start::list(items, 0)), by)),
                 Err(problem) => window.push_notification(Notification::error(load_problem_text(problem)), cx),
             });
         });
+        wait::asks(clicked(item), asking, cx);
     }
 
     /// A letter without a field to type it in goes to the first item that begins with it.
@@ -544,7 +553,7 @@ impl Cards for LibraryPage {
             }
         }
         if matches!(how, Touched::Open(_)) && click == CardAction::PlayAllFromHere {
-            return self.play_from(at.n, window, cx);
+            return self.play_from(at.n, &item, window, cx);
         }
         // What is read of the list from here on.
         let from_here = || {

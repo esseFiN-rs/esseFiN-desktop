@@ -28,7 +28,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::super::item_rows::text;
-use super::super::{Around, Said, context, dealt, load_problem_text};
+use super::super::{Around, Said, clicked, context, dealt, load_problem_text};
 use super::{DetailsPage, EntryDown, EntryUp};
 use crate::look::cards::{Dress, Spot, Touched, progress_on_picture};
 use crate::look::grid::{self, Grid};
@@ -37,6 +37,7 @@ use crate::look::material::Palette;
 use crate::look::pictures::{Source, picture};
 use crate::look::rows::{keys_of, mark_button};
 use crate::look::shelves::{self, Shelf, row_title};
+use crate::look::wait;
 use crate::look::walk;
 use crate::words::{TEXTS, tr};
 
@@ -196,16 +197,16 @@ impl DetailsPage {
     pub(super) fn touched_list(&mut self, at: Spot, how: Touched, cx: &mut Context<Self>) {
         let Some(section) = self.lists.get(at.row).map(|list| list.section.clone()) else { return };
         if let Look::Scenes(_) = section.look {
-            if matches!(how, Touched::Open(_) | Touched::Play) {
-                self.state.scene(at.n).into_iter().for_each(|start| cx.emit(Said::Play(Box::new(start))));
+            if matches!(how, Touched::Open(_) | Touched::Play) && let (Some(start), Some(item)) = (self.state.scene(at.n), &self.state.item) {
+                cx.emit(Said::Play(Box::new(start), clicked(item)));
             }
             return;
         }
+        let Some(item) = section.row.items.get(at.n) else { return };
         let plays = matches!(how, Touched::Open(_)) || how == Touched::Play && section.row.click == CardAction::PlayAllFromHere;
         if let Some(start) = plays.then(|| section.play_from(at.n)).flatten() {
-            return cx.emit(Said::Play(Box::new(start)));
+            return cx.emit(Said::Play(Box::new(start), clicked(item)));
         }
-        let Some(item) = section.row.items.get(at.n) else { return };
         let around = Around { click: section.row.click, context: None, options: Options::in_section(&section, at.n), select: None };
         if let Some(said) = dealt(&self.session, item, how, around) {
             cx.emit(said);
@@ -383,6 +384,7 @@ impl DetailsPage {
             .child(div().absolute().inset_0().child(picture(source, line.picture_hash.clone()).corners(px(12.))))
             .children(done.map(|done| div().absolute().left_2().right_2().bottom_2().child(progress_on_picture(done, p))))
             .children(play)
+            .children(wait::is_on(&clicked(item), cx).then(|| wait::sign(40., 18., p)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.touched_list(at, Touched::Play, cx);

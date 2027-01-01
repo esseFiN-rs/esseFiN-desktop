@@ -47,7 +47,7 @@ fn open(fake: Fake, n: u32, cx: &mut TestAppContext) -> Stage<'_> {
                 Said::Open(route) => format!("open {}", route.to_path()),
                 Said::Became(route) => format!("became {}", route.to_path()),
                 Said::Instead(route) => format!("instead {}", route.to_path()),
-                Said::Play(start) => format!(
+                Said::Play(start, _) => format!(
                     "play {} of {} at {:?} audio {:?} subtitle {:?}",
                     start.items.get(start.index).and_then(|i| i.name.clone()).unwrap_or_default(),
                     start.items.len(),

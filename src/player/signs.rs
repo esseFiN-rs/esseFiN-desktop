@@ -123,7 +123,7 @@ impl Signs {
         }
         self.covers.turn(osd.cover.is_some(), now);
         self.told.turn(osd.cover.as_ref().is_some_and(|c| !c.text.is_empty()), now);
-        self.waits = if osd.buffering && osd.cover.is_none() { self.waits.or(Some(now)) } else { None };
+        self.waits = if (osd.buffering || osd.loading) && osd.cover.is_none() { self.waits.or(Some(now)) } else { None };
         // Rings turn.
         osd.cover.is_some()
             || self.waits.is_some()
@@ -396,18 +396,21 @@ mod tests {
     #[gpui_kit::test]
     fn a_short_wait_shows_nothing(cx: &mut TestAppContext) {
         let mut s = open(cx, osd(), 1280., 720.);
-        let waiting = || Osd { buffering: true, ..osd() };
-        s.show(waiting());
-        s.after(250);
-        assert!(s.place("buffering").is_none());
-        s.show(osd());
-        s.after(10);
-        // Another wait counts from its own beginning.
-        s.show(waiting());
-        s.after(250);
-        assert!(s.place("buffering").is_none());
-        s.after(100);
-        assert_eq!(s.place("buffering").unwrap(), middle(80., 80.));
+        for waiting in [Osd { buffering: true, ..osd() }, Osd { loading: true, ..osd() }] {
+            s.show(waiting.clone());
+            s.after(250);
+            assert!(s.place("buffering").is_none());
+            s.show(osd());
+            s.after(10);
+            // Another wait counts from its own beginning.
+            s.show(waiting);
+            s.after(250);
+            assert!(s.place("buffering").is_none());
+            s.after(100);
+            assert_eq!(s.place("buffering").unwrap(), middle(80., 80.));
+            s.show(osd());
+            s.after(10);
+        }
         // The cover has a ring of its own.
         s.show(Osd { buffering: true, ..covered("") });
         assert!(s.place("buffering").is_none());

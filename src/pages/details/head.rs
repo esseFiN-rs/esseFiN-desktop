@@ -15,12 +15,14 @@ use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _,
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{DetailsPage, Head};
+use super::super::clicked;
+use super::{DetailsPage, FROM_BEGINNING, Head};
 use crate::look::cards::progress_on_picture;
 use crate::look::icons::icon_for;
 use crate::look::material::{DISPLAY_FONT, Palette};
 use crate::look::pictures::{Source, picture};
 use crate::look::rows::chips;
+use crate::look::wait::{self, Clicked};
 use crate::look::widgets::icon_button;
 use crate::words::tr;
 
@@ -210,6 +212,11 @@ impl DetailsPage {
 
     fn buttons(&self, b: &Buttons, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let button = |id, icon, name: SharedString| icon_button(id, icon, name).size(px(40.));
+        let page = cx.entity_id();
+        let waits = |id| wait::is_on(&Clicked::Button(page, id), cx);
+        let (again, trails, mixes, shuffles) = (waits(FROM_BEGINNING), waits("trailer"), waits("mix"), waits("shuffle"));
+        // (A choice in the item's menu has no place of its own here.)
+        let plays = waits("play") || self.state.item.as_ref().is_some_and(|item| wait::is_on(&clicked(item), cx));
         let mut all: Vec<AnyElement> = Vec::new();
         if let Some(play) = &b.play {
             let text = if !play.text.is_empty() { play.text.clone().into() } else { tr(if play.resume { "ButtonResume" } else { "Play" }) };
@@ -221,32 +228,34 @@ impl DetailsPage {
                     .px_5()
                     .icon(Icon::new(Lucide::Play))
                     .label(text)
-                    .on_click(cx.listener(|this, _, window, cx| this.play(false, window, cx)))
+                    .loading(plays)
+                    .on_click(cx.listener(|this, _, window, cx| this.play("play", window, cx)))
                     .into_any_element(),
             );
             if !play.left.is_empty() {
                 all.push(div().flex_none().px_2().text_sm().text_color(p.on_surface_variant).child(play.left.clone()).into_any_element());
             }
             if play.resume {
-                let again = button("from-beginning", Lucide::RotateCcw, tr("PlayFromBeginning"));
-                all.push(again.on_click(cx.listener(|this, _, window, cx| this.play(true, window, cx))).into_any_element());
+                let again = button(FROM_BEGINNING, Lucide::RotateCcw, tr("PlayFromBeginning")).loading(again);
+                all.push(again.on_click(cx.listener(|this, _, window, cx| this.play(FROM_BEGINNING, window, cx))).into_any_element());
             }
         }
         if b.trailer {
-            let trailer = button("trailer", Lucide::Clapperboard, tr("ButtonTrailer")).on_click(cx.listener(|this, _, _, _| {
+            let trailer = button("trailer", Lucide::Clapperboard, tr("ButtonTrailer")).loading(trails).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(item) = &this.state.item {
+                    wait::plays(&Clicked::Button(cx.entity_id(), "trailer"), item.id.as_deref(), cx);
                     this.player.play_trailers((**item).clone());
                 }
             }));
             all.push(trailer.into_any_element());
         }
         if b.instant_mix {
-            all.push(button("mix", Lucide::Sparkles, tr("InstantMix")).on_click(cx.listener(|this, _, window, cx| this.mix(window, cx))).into_any_element());
+            all.push(button("mix", Lucide::Sparkles, tr("InstantMix")).loading(mixes).on_click(cx.listener(|this, _, window, cx| this.mix(window, cx))).into_any_element());
         }
         if b.shuffle {
-            let shuffle = button("shuffle", Lucide::Shuffle, tr("Shuffle")).on_click(cx.listener(|this, _, _, cx| {
+            let shuffle = button("shuffle", Lucide::Shuffle, tr("Shuffle")).loading(shuffles).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(start) = this.state.shuffled() {
-                    cx.emit(super::Said::Play(Box::new(start)));
+                    cx.emit(super::Said::Play(Box::new(start), Clicked::Button(cx.entity_id(), "shuffle")));
                 }
             }));
             all.push(shuffle.into_any_element());

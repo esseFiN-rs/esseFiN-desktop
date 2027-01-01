@@ -9,6 +9,7 @@ use essefin_engine::jellyfin::mediainfo::Chip;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::menu::ShowContextMenu;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -18,6 +19,7 @@ use super::cards::{Cards, Pick, Spot, Touched, progress_bar};
 use super::icons::icon_for;
 use super::material::Palette;
 use super::pictures::{Source, picture};
+use super::wait::{self, Clicked};
 use super::walk::Walk;
 use crate::words::tr;
 
@@ -65,6 +67,7 @@ impl Row<'_> {
         });
         let place = Rc::new(Cell::new(Point::default()));
         let drawn = place.clone();
+        let shade = || div().absolute().inset_0().flex().items_center().justify_center().bg(black().opacity(0.45));
         let face = div()
             .relative()
             .flex_none()
@@ -77,8 +80,10 @@ impl Row<'_> {
             })
             .child(div().absolute().inset_0().child(picture(source, model.blurhash.clone()).corners(px(8.))))
             .when_some(if let Pick::Is(on) = pick { Some(on) } else { None }, |d, on| {
-                let shade = div().absolute().inset_0().flex().items_center().justify_center().bg(black().opacity(0.45));
-                d.child(shade.when(on, |d| d.child(Icon::new(Lucide::Check).with_size(px(22.)).text_color(white()))))
+                d.child(shade().when(on, |d| d.child(Icon::new(Lucide::Check).with_size(px(22.)).text_color(white()))))
+            })
+            .when(wait::is_on(&Clicked::Item(model.id.clone()), cx), |d| {
+                d.child(shade().id("waits").child(Spinner::new().with_size(px(22.)).color(white())).test_support())
             });
         let buttons = h_flex()
             .flex_none()

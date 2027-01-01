@@ -56,6 +56,7 @@ use picture::Tries;
 use small::Small;
 use crate::look::material::{self, on_video};
 use crate::look::pictures::{Gallery, Source};
+use crate::look::wait;
 use crate::system::Bus;
 use crate::system::screens::Place;
 use crate::window::always;
@@ -393,6 +394,7 @@ impl PlayerPage {
         if let Some(why) = self.state.missing.as_ref().filter(|_| before.missing.is_none()) {
             log::error!("nothing can be played: {why}");
         }
+        wait::loads(self.state.loading.as_deref(), cx);
         self.tell_outside(window, cx);
         self.show(cx);
         cx.notify();
