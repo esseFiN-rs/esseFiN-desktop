@@ -21,7 +21,8 @@ use essefin_engine::updates::{self, Program, Updates};
 use essefin_engine::video::player::{Options as PlayerOptions, Player};
 use fake_server::film::Film;
 use fake_server::{Answer, Fake, Rule, SERVER_ID, TOKEN, USER_ID};
-use gpui_kit::{App, AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window, px, size};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{App, AppContext as _, Context, Entity, Render, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window, point, px, size};
 
 use crate::look::material;
 use crate::look::pictures::Gallery;
@@ -313,6 +314,20 @@ impl<V> Trial<'_, V> {
             std::thread::sleep(PAUSE);
         }
     }
+
+    /// Turns the wheel over this list until the row is in it.
+    pub fn wheel_to(&mut self, list: &'static str, row: &'static str) {
+        let delta = ScrollDelta::Pixels(point(px(0.), px(-40.)));
+        for _ in 0..60 {
+            let (list, row) = self.cx.update(|window, _| (window.find(list).bounds(), window.within(list).find(row).bounds()));
+            if row.bottom() <= list.bottom() {
+                return;
+            }
+            self.cx.simulate_event(ScrollEvent { position: list.center(), delta, ..Default::default() });
+            self.cx.run_until_parked();
+        }
+        panic!("the wheel does not bring {row}");
+    }
 }
 
 /// What can take the keys and has no name.
@@ -328,7 +343,6 @@ pub fn nameless(window: &Window) -> Vec<String> {
 
 /// Which line of the open menu is called so.
 pub fn line(window: &mut Window, name: &str) -> Option<usize> {
-    use gpui_kit::test::TestWindowExt as _;
     window.try_find("popup-menu")?;
     let menu = window.within("popup-menu");
     (0..80usize).find(|n| menu.try_find(*n).is_some_and(|line| line.label() == Some(name)))
@@ -336,7 +350,6 @@ pub fn line(window: &mut Window, name: &str) -> Option<usize> {
 
 /// Clicks on that line.
 pub fn choose(window: &mut Window, name: &str, cx: &mut App) {
-    use gpui_kit::test::TestWindowExt as _;
     let line = line(window, name).unwrap_or_else(|| panic!("no line \"{name}\""));
     window.within("popup-menu").click(line, cx);
 }

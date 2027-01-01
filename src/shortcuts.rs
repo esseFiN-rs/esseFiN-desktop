@@ -249,6 +249,7 @@ mod tests {
         // The same from the gear's menu.
         t.cx.update(|window, cx| window.click("settings", cx));
         t.until("the row", |cx| cx.update(|window, _| window.try_find("shortcuts").is_some()));
+        t.wheel_to("menu", "shortcuts");
         t.cx.update(|window, cx| window.click("shortcuts", cx));
         t.until("the sheet", |cx| cx.update(|window, _| window.try_find("close-shortcuts").is_some()));
         t.cx.simulate_keystrokes("escape");
