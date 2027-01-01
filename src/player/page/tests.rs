@@ -13,10 +13,11 @@ use essefin_engine::video::player::PlayerState;
 use fake_server::{Answer, Fake, Rule};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px};
+use gpui_kit::{Entity, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use serde_json::json;
 
 use super::{AGAIN, PlayerPage, Said, asks, dropped};
+use crate::player::repeats::Repeats;
 use crate::player::{Ask, Controls};
 use crate::trial::{self, Trial};
 
@@ -168,6 +169,104 @@ fn keys_reach_the_player(cx: &mut TestAppContext) {
     w.until("silence", |s| s.volume.muted);
     w.t.cx.simulate_keystrokes(">");
     w.until("more speed", |s| s.speed == 1.25);
+}
+
+fn down(w: &mut Watching, key: &'static str, is_held: bool) {
+    w.t.cx.simulate_event(KeyDownEvent { keystroke: Keystroke::parse(key).unwrap(), is_held, prefer_character_input: false });
+}
+
+fn up(w: &mut Watching, key: &'static str) {
+    w.t.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+}
+
+/// A key goes down and comes again five times. X11 says of none of them that it is a repeat, and may
+/// let the key go in between.
+fn hold(w: &mut Watching, key: &'static str, x11: bool) {
+    for n in 0..6 {
+        if x11 && n == 3 {
+            up(w, key);
+        }
+        down(w, key, n > 0 && !x11);
+    }
+    up(w, key);
+    w.after(40);
+}
+
+#[gpui_kit::test]
+fn a_held_key_does_not_go_back_and_forth(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    for (x11, speed) in [(false, 1.25), (true, 1.5)] {
+        w.t.page.update(w.t.cx, |p, _| p.repeats = Repeats::new(!x11));
+        let (paused, full) = (w.state().paused, w.full());
+        hold(&mut w, "space", x11);
+        hold(&mut w, "f", x11);
+        // (What comes after them is done after them.)
+        w.t.cx.simulate_keystrokes(">");
+        w.until("more speed", |s| s.speed == speed && s.paused != paused);
+        w.t.until("the other size", |cx| cx.update(|window, _| window.is_fullscreen() != full));
+        std::thread::sleep(Duration::from_millis(150));
+        w.t.cx.run_until_parked();
+        assert!(w.state().paused != paused && w.full() != full, "x11: {x11}");
+        up(&mut w, ">");
+        w.after(40);
+    }
+}
+
+/// mpv repeats the user's own keys itself: it has to hear of all that X11 does with them.
+#[gpui_kit::test]
+fn a_held_key_of_mpv_goes_on(cx: &mut TestAppContext) {
+    let desk = trial::desk(trial::settings());
+    std::fs::write(desk.folder.join("mpv/input.conf"), "y add speed 0.25\n").unwrap();
+    let mut w = watch_with(desk, cx);
+    w.film(1);
+    w.t.page.update(w.t.cx, |p, _| p.repeats = Repeats::new(false));
+    // (It is not known at once which keys are mpv's.)
+    for _ in 0..40 {
+        down(&mut w, "y", false);
+        up(&mut w, "y");
+        w.after(40);
+        std::thread::sleep(Duration::from_millis(50));
+        if w.t.page.read_with(w.t.cx, |p, _| p.let_go) {
+            break;
+        }
+    }
+    w.until("the first step", |s| s.speed > 1.);
+    std::thread::sleep(Duration::from_millis(150));
+    w.t.cx.run_until_parked();
+    let speed = w.state().speed;
+    for _ in 0..2 {
+        down(&mut w, "y", false);
+        up(&mut w, "y");
+    }
+    w.until("two steps", |s| s.speed == speed + 0.5);
+}
+
+/// The bars have keys of their own.
+#[gpui_kit::test]
+fn a_held_key_on_the_seek_bar(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    let (controls, asked) = (w.controls(), Rc::new(RefCell::new(Vec::new())));
+    let heard = asked.clone();
+    w.t.cx.update(|_, cx| cx.subscribe(&controls, move |_, ask: &Ask, _| heard.borrow_mut().push(ask.clone())).detach());
+    for (repeats, x11, skips) in [(true, false, 6), (true, true, 6), (false, false, 1), (false, true, 1)] {
+        w.t.page.update(w.t.cx, |p, _| {
+            p.repeats = Repeats::new(!x11);
+            p.settings.set("main", "enableInputRepeat", json!(repeats));
+        });
+        w.t.cx.update(|window, cx| controls.update(cx, |c, cx| {
+            c.activity(cx);
+            window.focus(&c.handle("seek", cx), cx);
+        }));
+        w.t.cx.run_until_parked();
+        asked.borrow_mut().clear();
+        hold(&mut w, "left", x11);
+        hold(&mut w, "space", x11);
+        let count = |which: fn(&Ask) -> bool| asked.borrow().iter().filter(|ask| which(ask)).count();
+        let did = (count(|ask| matches!(ask, Ask::Skip(_))), count(|ask| matches!(ask, Ask::PlayPause)));
+        assert_eq!(did, (skips, 1), "repeats: {repeats}, x11: {x11}");
+    }
 }
 
 #[gpui_kit::test]

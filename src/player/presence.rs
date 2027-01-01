@@ -296,6 +296,13 @@ impl Controls {
         .size_full()
     }
 
+    /// Whether a key that is held has done its work on the bar that has the keys: Enter and Space
+    /// would go back and forth there. `repeats`: the user wants the others to go on.
+    pub(super) fn has_enough(&self, key: &str, repeats: bool, window: &Window) -> bool {
+        let bar = matches!(self.focused(window), Some("seek" | "volume-slider" | "shift-slider"));
+        bar && (!repeats || matches!(key, "enter" | "space"))
+    }
+
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
         if e.keystroke.modifiers.modified() {

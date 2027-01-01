@@ -14,6 +14,7 @@ use super::button::{bubble, glyph, hung};
 use super::glide::Glide;
 use super::osd::{Ask, Osd};
 use super::presence::Steps;
+use super::repeats::Repeats;
 use super::style::Style;
 use super::video::Spot;
 use crate::shell::Quit;
@@ -94,6 +95,7 @@ pub struct Mini {
     tip: bool,
     note: SharedString,
     steps: Steps,
+    repeats: Repeats,
     focus: FocusHandle,
     _goes: Task<()>,
     _click: Task<()>,
@@ -111,7 +113,7 @@ impl Focusable for Mini {
 
 impl Mini {
     /// `saved`: where it stood last time, and whether that was on this display.
-    pub fn new(osd: Osd, style: Style, stay: Stay, by: f32, saved: Option<(Saved, bool)>, cx: &mut Context<Self>) -> Self {
+    pub fn new(osd: Osd, style: Style, stay: Stay, by: f32, saved: Option<(Saved, bool)>, repeats: Repeats, cx: &mut Context<Self>) -> Self {
         Self {
             osd,
             style,
@@ -129,6 +131,7 @@ impl Mini {
             tip: false,
             note: SharedString::default(),
             steps: Steps::default(),
+            repeats,
             focus: cx.focus_handle(),
             _goes: Task::ready(()),
             _click: Task::ready(()),
@@ -368,30 +371,28 @@ impl Mini {
     }
 
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let held = self.repeats.press(e, cx.background_executor().now());
         let m = &e.keystroke.modifiers;
         if m.alt || m.platform {
             return;
         }
         let key = super::page::name(&e.keystroke);
         let press = match (key, m.control) {
-            ("w", true) if !e.is_held => return cx.emit(Does::Stop),
+            ("w", true) if !held => return cx.emit(Does::Stop),
             (_, true) => return,
             ("+" | "=", _) => return self.size(1, window, cx),
             ("-" | "_", _) => return self.size(-1, window, cx),
             ("s" | "S", _) => if m.shift { PlayerKey::SaveFramePlain } else { PlayerKey::SaveFrame },
             _ if m.shift => return,
             ("space" | " " | "k" | "K", _) => PlayerKey::PlayPause,
-            ("p" | "P" | "f" | "F" | "enter" | "escape", _) if !e.is_held => return cx.emit(Does::Full),
+            ("p" | "P" | "f" | "F" | "enter" | "escape", _) if !held => return cx.emit(Does::Full),
             ("left", _) => PlayerKey::SeekBack,
             ("right", _) => PlayerKey::SeekForward,
             ("up", _) => PlayerKey::VolumeUp,
             ("down", _) => PlayerKey::VolumeDown,
             _ => return,
         };
-        let repeats = matches!(press, PlayerKey::SeekBack | PlayerKey::SeekForward | PlayerKey::VolumeUp | PlayerKey::VolumeDown);
-        if repeats || !e.is_held {
-            cx.emit(Does::Press(press, e.is_held));
-        }
+        cx.emit(Does::Press(press, held));
         cx.stop_propagation();
     }
 
@@ -584,7 +585,7 @@ impl Render for Mini {
         }
         let shown = self.shade.at(now);
         let hidden = !self.controls() && window.is_window_active();
-        div().size_full().track_focus(&self.focus).key_context("Mini").on_key_down(cx.listener(Self::key)).on_action(cx.listener(|_, _: &Quit, _, cx| cx.emit(Does::Quit))).child(self.watcher(cx)).child(
+        div().size_full().track_focus(&self.focus).key_context("Mini").on_key_down(cx.listener(Self::key)).on_key_up(cx.listener(|this, e, _, cx| this.repeats.release(e, cx.background_executor().now()))).on_action(cx.listener(|_, _: &Quit, _, cx| cx.emit(Does::Quit))).child(self.watcher(cx)).child(
             div()
                 .id("mini")
                 .test_support()

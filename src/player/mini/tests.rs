@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use essefin_engine::video::player::keys::PlayerKey;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, Entity, FocusHandle, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
+use gpui_kit::{App, Entity, FocusHandle, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 
 use super::place::{Rect, Saved};
 use super::{Does, Mini, Stay};
 use crate::player::offers::{Question, Skip};
 use crate::player::osd::Osd;
+use crate::player::repeats::Repeats;
 use crate::player::{Ask, seen};
 use crate::player::style::Style;
 use crate::trial::{self, Trial};
@@ -24,7 +25,7 @@ fn open(cx: &mut TestAppContext, osd: Osd) -> Small<'_> {
 }
 
 fn open_as(stay: Stay, cx: &mut TestAppContext, osd: Osd) -> Small<'_> {
-    let t = trial::page(cx, |_, cx| Mini::new(osd, Style::minimal(), stay, 16. / 9., None, cx));
+    let t = trial::page(cx, |_, cx| Mini::new(osd, Style::minimal(), stay, 16. / 9., None, Repeats::new(true), cx));
     let does = Rc::new(RefCell::new(Vec::new()));
     let (page, heard) = (t.page.clone(), does.clone());
     t.cx.update(|_, cx| cx.subscribe(&page, move |_, d: &Does, _| heard.borrow_mut().push(d.clone())).detach());
@@ -222,6 +223,28 @@ fn it_has_keys_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(s.place().w, 436.);
     s.t.cx.simulate_keystrokes("+ =");
     assert_eq!(s.place().w, 528.);
+}
+
+/// It opens while P is still down, which must not take it back.
+#[gpui_kit::test]
+fn a_key_that_is_held_since_before_closes_nothing(cx: &mut TestAppContext) {
+    let mut s = open(cx, seen::osd());
+    let repeats = Repeats::new(false);
+    s.t.page.update(s.t.cx, |m, _| m.repeats = repeats.clone());
+    let down = |key: &'static str| KeyDownEvent { keystroke: Keystroke::parse(key).unwrap(), is_held: false, prefer_character_input: false };
+    repeats.press(&down("p"), s.t.cx.executor().now());
+    s.did();
+    s.t.cx.simulate_event(down("p"));
+    assert_eq!(s.did(), []);
+    s.t.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("p").unwrap() });
+    s.after(40);
+    s.t.cx.simulate_event(down("p"));
+    assert_eq!(s.did(), [Does::Full]);
+    // What the player makes of the others is its own affair.
+    for held in [false, true] {
+        s.t.cx.simulate_event(down("space"));
+        assert_eq!(s.did(), [Does::Press(PlayerKey::PlayPause, held)]);
+    }
 }
 
 #[gpui_kit::test]

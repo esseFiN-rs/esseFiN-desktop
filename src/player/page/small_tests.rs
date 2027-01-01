@@ -198,8 +198,8 @@ fn an_ordinary_window_is_remembered_where_it_stands(cx: &mut TestAppContext) {
     let page = w.t.page.clone();
     let bounds = Bounds::new(point(px(300.), px(200.)), size(px(400.), px(225.)));
     let made = w.t.cx.update(|window, cx| {
-        let (osd, style) = page.read_with(cx, |p, _| (crate::player::shown::osd(&p.state, &p.position, &p.here), p.style));
-        let view = cx.new(|cx| Mini::new(osd, style, Stay::Window, 16. / 9., None, cx));
+        let (osd, style, repeats) = page.read_with(cx, |p, _| (crate::player::shown::osd(&p.state, &p.position, &p.here), p.style, p.repeats.clone()));
+        let view = cx.new(|cx| Mini::new(osd, style, Stay::Window, 16. / 9., None, repeats, cx));
         let shown = view.clone();
         let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
         let (page, main) = (page.clone(), window.window_handle());

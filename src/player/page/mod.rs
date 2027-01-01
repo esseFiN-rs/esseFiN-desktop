@@ -46,6 +46,7 @@ use super::lines::Lines;
 use super::menu::Row;
 use super::offers::Drop;
 use super::osd::{Ask, Osd, Side};
+use super::repeats::Repeats;
 use super::shown::{self, Here, PANEL};
 use super::style::Style;
 use super::video::{Spot, Video};
@@ -133,6 +134,11 @@ pub struct PlayerPage {
     entered: bool,
     /// It was Backspace that asked to go back.
     backspace: bool,
+    repeats: Repeats,
+    /// The key that went down last is held, and came again.
+    held: bool,
+    /// mpv heard that the key went up which did so last.
+    let_go: bool,
     told: Around,
     /// What the engine knows of the window, and of how the playback info lies in it.
     told_window: Option<essefin_engine::video::player::info::Window>,
@@ -309,6 +315,9 @@ impl PlayerPage {
             tries: Tries::default(),
             entered: false,
             backspace: false,
+            repeats: Repeats::of(cx),
+            held: false,
+            let_go: false,
             told: Around::default(),
             told_window: None,
             told_layout: None,
@@ -747,6 +756,17 @@ impl PlayerPage {
         }
     }
 
+    /// Comes before everybody else's look at the key.
+    fn goes_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.held = self.repeats.press(e, cx.background_executor().now());
+        let repeats = self.settings.get_bool("main", "enableInputRepeat");
+        if self.held && self.controls.read(cx).has_enough(&e.keystroke.key, repeats, window) {
+            cx.stop_propagation();
+        }
+        // (For mpv it goes down anew then, also when it was let go and pressed at once.)
+        self.held &= !std::mem::take(&mut self.let_go);
+    }
+
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // They are letters there, and the field takes them after everybody else had a look.
         if self.controls.read(cx).types(window, cx) && e.keystroke.key != "escape" {
@@ -760,7 +780,7 @@ impl PlayerPage {
         }
         let (name, control_focused) = (name(&e.keystroke), !self.controls.focus_handle(cx).is_focused(window));
         self.backspace = name == "backspace";
-        if self.player.key_down(Key { name, mods: mods(&e.keystroke.modifiers), repeat: e.is_held, control_focused }, false) {
+        if self.player.key_down(Key { name, mods: mods(&e.keystroke.modifiers), repeat: self.held, control_focused }, false) {
             cx.stop_propagation();
         }
     }
@@ -858,9 +878,12 @@ impl Render for PlayerPage {
             .id("player-page")
             .relative()
             .size_full()
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.goes_down(e, window, cx)))
+            .capture_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| this.repeats.release(e, cx.background_executor().now())))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.key(e, window, cx)))
             .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
-                if this.player.key_up(name(&e.keystroke), mods(&e.keystroke.modifiers)) {
+                this.let_go = this.player.key_up(name(&e.keystroke), mods(&e.keystroke.modifiers));
+                if this.let_go {
                     cx.stop_propagation();
                 }
             }))

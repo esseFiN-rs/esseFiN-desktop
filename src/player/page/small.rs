@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use super::super::mini::{Does, Mini, Rect, Saved, Stay};
 use super::super::osd::{Ask, Osd};
+use super::super::repeats::Repeats;
 use super::super::shown;
 use super::super::style::Style;
 use super::PlayerPage;
@@ -44,6 +45,7 @@ struct New {
     display: Option<Rc<dyn PlatformDisplay>>,
     /// Where it stood last time, and whether that was on this display.
     saved: Option<(Saved, bool)>,
+    repeats: Repeats,
 }
 
 fn name_of(display: &Rc<dyn PlatformDisplay>) -> String {
@@ -111,7 +113,7 @@ async fn make(new: New, cx: &mut AsyncApp) -> anyhow::Result<(AnyWindowHandle, E
         let asked = cx.update(|cx| {
             let options = options(stay, &new, cx)?;
             let at = options.window_bounds.map_or(Point::default(), |b| b.get_bounds().origin);
-            let view = cx.new(|cx| Mini::new(new.osd.clone(), new.style, stay, new.by, new.saved.clone(), cx));
+            let view = cx.new(|cx| Mini::new(new.osd.clone(), new.style, stay, new.by, new.saved.clone(), new.repeats.clone(), cx));
             let shown = view.clone();
             let window = cx.open_window(options, move |window, cx| {
                 window.focus(&shown.focus_handle(cx), cx);
@@ -159,6 +161,7 @@ impl PlayerPage {
             by: self.state.shape.unwrap_or(16. / 9.) as f32,
             display: own.or_else(|| window.display(cx)),
             saved: saved.map(|s| (s, there)),
+            repeats: self.repeats.clone(),
         };
         self.open_new(new, window, cx);
     }
@@ -345,6 +348,7 @@ impl PlayerPage {
             by: self.state.shape.unwrap_or(16. / 9.) as f32,
             display: Some(to),
             saved: Some((saved, true)),
+            repeats: self.repeats.clone(),
         };
         self.open_new(new, window, cx);
     }

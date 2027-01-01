@@ -20,6 +20,7 @@ mod over;
 mod page;
 mod presence;
 mod rail;
+mod repeats;
 mod scroll_bar;
 #[cfg(test)]
 mod seen;
