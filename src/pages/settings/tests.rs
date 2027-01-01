@@ -328,6 +328,41 @@ fn it_keeps_a_width_that_can_be_read(cx: &mut TestAppContext) {
     }
 }
 
+/// The sound for the evening, clearer voices, and when it comes, at every width.
+#[gpui_kit::test]
+fn the_sound_of_videos_has_its_rows(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.tab(Tab::Audio);
+    for wide in [960., 1280., 2560.] {
+        p.wide(wide, 3600.);
+        let side = ((wide - 960.) / 2.).max(32.);
+        for id in ["audio.night", "audio.voices", "audio.device_delay", "video.audio_delay.24hz", "video.audio_delay.25hz", "video.audio_delay.50hz", "video.audio_delay.normal"] {
+            let b = p.t.cx.update(|window, _| window.try_find((id, 0usize)).unwrap_or_else(|| window.find(id)).bounds());
+            assert!(b.left() > px(side) && b.right() <= px(wide - side - 20.) && b.size.width > px(40.), "{id} at {wide}: {b:?}");
+        }
+    }
+    let now = |p: &Pages, section: &str, key: &str| p.settings.get(section, key);
+    assert_eq!((now(&p, "audio", "night"), now(&p, "audio", "voices")), (json!("off"), json!("mixed")));
+    p.pill("audio.night", 1);
+    p.pill("audio.voices", 1);
+    assert_eq!((now(&p, "audio", "night"), now(&p, "audio", "voices")), (json!("light"), json!("clear")));
+    // In steps of 10 ms. What the device gets is kept under its name.
+    let ms = |p: &Pages, id: &str| match id {
+        "audio.device_delay" => p.settings.get("audio", "device_delays").as_object().and_then(|all| all.values().next()?.as_f64()),
+        _ => p.settings.get("video", "audio_delay.24hz").as_f64(),
+    };
+    for id in ["audio.device_delay", "video.audio_delay.24hz"] {
+        let slider = p.t.cx.update(|window, _| window.find(id).bounds());
+        p.t.cx.simulate_click(gpui_kit::point(slider.left() + slider.size.width * 0.75, slider.center().y), Modifiers::default());
+        p.t.cx.run_until_parked();
+        let before = ms(&p, id).unwrap();
+        assert!(before > 0. && before % 10. == 0., "{id}: {before}");
+        p.t.cx.simulate_keystrokes("right");
+        p.t.cx.run_until_parked();
+        assert_eq!(ms(&p, id), Some(before + 10.), "{id}");
+    }
+}
+
 /// How much there is of each, the ways to it, and the last options of all.
 #[gpui_kit::test]
 fn mpvs_own_settings_are_counted_and_opened(cx: &mut TestAppContext) {

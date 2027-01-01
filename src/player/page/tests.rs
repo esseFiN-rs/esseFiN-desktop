@@ -324,6 +324,40 @@ fn opens_the_gear(w: &mut Watching) {
     w.t.until("the menu", |cx| cx.update(|window, _| window.try_find("menu").is_some()));
 }
 
+/// The menu is longer than a low window is high.
+#[gpui_kit::test]
+fn the_last_row_of_the_gears_menu_can_be_reached(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    for (wide, high) in [(960., 600.), (1280., 720.), (2560., 720.)] {
+        w.t.cx.simulate_resize(size(px(wide), px(high)));
+        w.t.cx.run_until_parked();
+        let seen = |w: &mut Watching| {
+            let (menu, row) = w.t.cx.update(|window, _| (window.find("menu").bounds(), window.within("menu").find("reset").bounds()));
+            assert!(menu.top() >= px(0.) && menu.bottom() <= px(high), "{wide} × {high}: {menu:?}");
+            row.bottom() <= menu.bottom()
+        };
+        opens_the_gear(&mut w);
+        for id in ["device", "audiodelay", "night", "voices"] {
+            assert!(w.there(id), "{id}");
+        }
+        assert!(!seen(&mut w), "{wide} × {high}");
+        w.t.wheel_to("menu", "reset");
+        w.t.cx.simulate_keystrokes("escape");
+        up(&mut w, "escape");
+        opens_the_gear(&mut w);
+        assert!(!seen(&mut w));
+        for _ in 0..30 {
+            w.t.cx.simulate_keystrokes("down");
+            up(&mut w, "down");
+        }
+        assert!(seen(&mut w) && w.t.cx.update(|window, _| window.within("menu").find("reset").selected()) == Some(true));
+        w.t.cx.simulate_keystrokes("escape");
+        up(&mut w, "escape");
+        w.after(40);
+    }
+}
+
 /// "A little later" again and again, by the pointer and by key: the menu stays, and says what holds.
 #[gpui_kit::test]
 fn the_sound_is_moved_step_by_step(cx: &mut TestAppContext) {
