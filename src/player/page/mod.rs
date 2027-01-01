@@ -643,8 +643,14 @@ impl PlayerPage {
             return self.player.open_delay_bar(false);
         }
         if !self.close_info(cx) {
-            self.player.leave();
+            self.leave(cx);
         }
+    }
+
+    /// The user is done with it, and with what was to play next.
+    fn leave(&self, cx: &mut App) {
+        wait::stops(cx);
+        self.player.leave();
     }
 
     fn fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -660,7 +666,7 @@ impl PlayerPage {
         let p = &self.player;
         match ask {
             Ask::PlayPause => p.play_pause(false),
-            Ask::Stop => p.leave(),
+            Ask::Stop => self.leave(cx),
             Ask::SeekTo(at) => p.seek_part(f64::from(*at)),
             Ask::Skip(side) => p.skip(if *side == Side::Back { -1 } else { 1 }),
             Ask::Previous => p.previous_track(),

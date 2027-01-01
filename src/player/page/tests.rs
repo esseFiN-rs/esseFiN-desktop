@@ -15,12 +15,14 @@ use essefin_engine::video::user_mpv::keys::Mouse;
 use fake_server::{Answer, Fake, Rule};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, SharedString, TestAppContext, point, px, size};
+use gpui_kit::{Context, Entity, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, SharedString, TestAppContext, Window, point, px, size};
 use serde_json::json;
 
 use super::{AGAIN, PlayerPage, Said, asks, dropped, mods};
+use crate::look::wait::{self, Clicked};
 use crate::player::repeats::Repeats;
 use crate::player::{Ask, Controls};
+use crate::system::media::Command;
 use crate::trial::{self, Trial};
 
 pub struct Watching<'a> {
@@ -410,6 +412,33 @@ fn the_wheel_turns_the_volume(cx: &mut TestAppContext) {
     let down = ScrollDelta::Lines(point(0., -3.));
     w.t.cx.simulate_event(ScrollEvent { position: point(px(640.), px(300.)), delta: down, ..Default::default() });
     w.until("less", |s| s.volume.percent < before);
+}
+
+/// A page asked the server what to play instead. Its answer does not open the player anew.
+#[gpui_kit::test]
+fn a_stop_is_also_for_what_was_to_play_next(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let stops: [fn(&mut PlayerPage, &mut Window, &mut Context<PlayerPage>); 3] = [
+        |p, window, cx| p.asked(&Ask::Stop, window, cx),
+        |p, window, cx| p.back(true, window, cx),
+        |p, window, cx| p.commanded(Command::Stop, window, cx),
+    ];
+    for (n, stop) in stops.into_iter().enumerate() {
+        w.film(1);
+        let answered = Rc::<Cell<bool>>::default();
+        let (done, page) = (answered.clone(), w.t.page.clone());
+        page.update_in(w.t.cx, |p, window, cx| {
+            let question = cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                done.set(true);
+            });
+            wait::asks(Clicked::Item("another".into()), question, cx);
+            stop(p, window, cx);
+        });
+        w.until("the end", |s| !s.open);
+        w.after(1100);
+        assert!(!answered.get(), "{n}");
+    }
 }
 
 fn notch(w: &mut Watching, lines: f32) {

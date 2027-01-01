@@ -231,7 +231,10 @@ impl ItemMenus {
             Chosen::Play(start) => cx.emit(Said::Play(Box::new(start), clicked(&item))),
             Chosen::Open(route) => cx.emit(Said::Open(Box::new(route))),
             Chosen::Queue { item, next } => self.player.queue(vec![item], next),
-            Chosen::StopPlayback => self.player.stop(),
+            Chosen::StopPlayback => {
+                wait::stops(cx);
+                self.player.stop();
+            }
             Chosen::ClearQueue => self.player.clear_queue(),
             Chosen::ForgetShow => self.player.forget_show(item),
             Chosen::Select => select.into_iter().for_each(|select| select(window, cx)),

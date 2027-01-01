@@ -76,6 +76,13 @@ pub fn plays(clicked: &Clicked, item: Option<&str>, cx: &mut App) {
     cx.default_global::<Waits>().clock = after(HANDED_OVER, false, cx);
 }
 
+/// Nothing is to play: an answer that is still on its way does not either.
+pub fn stops(cx: &mut App) {
+    let waits = cx.default_global::<Waits>();
+    (waits.last, waits.asking, waits.clock) = (None, None, None);
+    set_long(false, cx);
+}
+
 /// What the engine loads, as soon as that takes long.
 pub fn loads(item: Option<&str>, cx: &mut App) {
     if cx.default_global::<Waits>().loads.as_deref() != item {
@@ -115,7 +122,7 @@ mod tests {
 
     use gpui_kit::{AppContext as _, TestAppContext};
 
-    use super::{Clicked, asks, is_on, loads, plays};
+    use super::{Clicked, asks, is_on, loads, plays, stops};
 
     fn card(id: &str) -> Clicked {
         Clicked::Item(id.into())
@@ -175,6 +182,18 @@ mod tests {
         assert_eq!(signs(cx), [false; 2]);
         later(2000, cx);
         assert!(!first.get() && !second.get());
+    }
+
+    #[gpui_kit::test]
+    fn after_a_stop_no_answer_is_waited_for(cx: &mut TestAppContext) {
+        let answered = ask(card("a"), 1000, cx);
+        later(400, cx);
+        assert_eq!(signs(cx), [true, false]);
+        cx.update(stops);
+        assert_eq!(signs(cx), [false; 2]);
+        later(1000, cx);
+        assert!(!answered.get());
+        assert_eq!(signs(cx), [false; 2]);
     }
 
     /// The page asked, and then the engine has to: it is one sign, on the button that was clicked.
