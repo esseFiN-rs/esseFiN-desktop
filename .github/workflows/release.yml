@@ -6,6 +6,10 @@
 # A tag with a hyphen (v0.1.0-beta) becomes a pre-release. The tag must match
 # the version in Cargo.toml.
 #
+# A release stays a draft, which nobody else sees, until its files are there:
+# installed copies look for a new version at any moment, and would find one
+# with nothing to fetch. If nothing could be built it remains a draft.
+#
 # Every push to main is built too, and replaces the files of the release called
 # "latest". Installed copies never update to it: they only look at version tags.
 # Its files have no version in their names, so their links never change:
@@ -108,7 +112,7 @@ jobs:
           case "$TAG" in *-*) flags="--prerelease" ;; esac
           # Named, or GitHub might compare with "latest".
           previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
-          gh release create "$TAG" --title "esseFiN ${TAG#v}" --generate-notes \
+          gh release create "$TAG" --draft --title "esseFiN ${TAG#v}" --generate-notes \
             ${previous:+--notes-start-tag "$previous"} $flags
 
   build:
@@ -252,7 +256,7 @@ jobs:
           gh release upload latest files/* SHA256SUMS --clobber
 
   checksums:
-    name: List checksums
+    name: List checksums and publish
     # After the builds, whichever of them worked.
     needs: [release, build]
     if: always() && needs.release.result == 'success' && needs.release.outputs.tag != 'latest'
@@ -269,6 +273,10 @@ jobs:
           sha256sum * > ../SHA256SUMS
           cat ../SHA256SUMS
           gh release upload "$TAG" ../SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+
+      # The Arch package is made from it after this, and fetches what is public.
+      - name: Publish the release
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
 
   aur:
     name: Update the Arch package
