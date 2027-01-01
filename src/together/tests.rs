@@ -182,3 +182,17 @@ fn the_sheet_of_the_keys_takes_its_place(cx: &mut TestAppContext) {
     key(&mut t, "f1");
     assert!(there(&mut t, "shortcuts"), "the keys are somewhere");
 }
+
+/// Opened with the mouse, the keys go on in the panel too.
+#[gpui_kit::test]
+fn the_mouse_opens_it_for_the_keys_too(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = open(&fake, cx);
+    until(&mut t, "the cards", "banner-play");
+    click(&mut t, "together");
+    until(&mut t, "the panel", "no-groups");
+    key(&mut t, "tab");
+    assert!(there(&mut t, "together-panel") && focused(&mut t, "group-create"));
+    key(&mut t, "escape");
+    assert!(!there(&mut t, "together-panel"));
+}
