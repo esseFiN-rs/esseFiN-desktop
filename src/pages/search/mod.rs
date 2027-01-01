@@ -141,6 +141,7 @@ impl SearchPage {
     fn follow(&mut self, state: SearchState, window: &mut Window, cx: &mut Context<Self>) {
         if state.found_for != self.state.found_for {
             self.scroll.set_offset(Point::default());
+            self.walk.forget();
         }
         self.state = state;
         self.make(window, cx);
@@ -318,6 +319,10 @@ impl Cards for SearchPage {
         (&self.scroll, px(0.))
     }
     fn part(&self, n: usize) -> Option<Part<'_>> {
+        // (What was found before is still known for a moment when the field is empty.)
+        if self.state.is_empty() {
+            return None;
+        }
         self.grid(n).map(Grid::part).or_else(|| self.shelf(n).map(Shelf::part))
     }
 }

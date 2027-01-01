@@ -529,9 +529,9 @@ fn with_keys<'a>(fake: &Fake, many: u32, cx: &'a mut TestAppContext) -> Trial<'a
 fn lit(t: &mut Trial<LibraryPage>) -> Option<usize> {
     let page = t.page.clone();
     t.until("a card with the keys", |cx| cx.update(|window, cx| !page.read(cx).focus.is_focused(window)));
-    let list = t.page.read_with(t.cx, |page, _| page.scroll.bounds());
+    let (list, many) = t.page.read_with(t.cx, |page, _| (page.scroll.bounds(), page.many()));
     t.cx.update(|window, _| {
-        (0..600usize).find(|n| {
+        (0..many).find(|n| {
             let found = window.try_find(("card", *n)).or_else(|| window.try_find(("row", *n)));
             found.is_some_and(|card| card.focused() == Some(true) && card.bounds().top() >= list.top() && card.bounds().bottom() <= list.bottom())
         })
@@ -589,6 +589,25 @@ fn the_first_arrow_goes_to_what_is_seen(cx: &mut TestAppContext) {
     assert_eq!(after(&mut t, "down"), Some(first / line * line));
 }
 
+/// The card that had the keys is another film there.
+#[gpui_kit::test]
+fn in_another_list_the_arrows_begin_anew(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = with_keys(&fake, 60, cx);
+    let page = t.page.clone();
+    assert_eq!(after(&mut t, "down right right"), Some(2));
+    give_keys(&mut t);
+    assert_eq!(after(&mut t, "down"), Some(2), "it is still the same list");
+    give_keys(&mut t);
+    let before = page.read_with(t.cx, |page, _| name(page, 0));
+    t.cx.update(|window, cx| window.click("sort", cx));
+    t.until("the orders", |cx| there(cx, "sort-menu"));
+    t.cx.update(|window, cx| window.within("sort-menu").click("sort:0", cx));
+    t.until("the last one first", |cx| page.read_with(cx, |page, _| !page.state.loading && name(page, 0) != before));
+    // (The menu stays open for a second choice.)
+    assert_eq!(after(&mut t, "escape down"), Some(0));
+}
+
 /// Whatever the look or the width of the window: it is the same film.
 #[gpui_kit::test]
 fn the_same_film_keeps_the_keys(cx: &mut TestAppContext) {
@@ -608,6 +627,28 @@ fn the_same_film_keeps_the_keys(cx: &mut TestAppContext) {
         t.until(look, |cx| page.read_with(cx, |page, _| page.is_list()) == (look == "mode:list"));
         t.cx.run_until_parked();
         assert_eq!(lit(&mut t), Some(at), "{look}");
+    }
+}
+
+/// A list stands at whole dots of the screen, and so a line is not as high as it was asked to be. Far
+/// down that adds up.
+#[gpui_kit::test]
+fn the_arrows_find_the_cards_at_any_scale(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = with_keys(&fake, 3000, cx);
+    let page = t.page.clone();
+    for (look, scale, width) in [("mode:grid", 1.25, 960.), ("mode:grid", 1.5, 1280.), ("mode:grid", 1.75, 2560.), ("mode:list", 1.1, 1280.)] {
+        page.update(t.cx, |page, _| page.library.pick_look(look));
+        t.until(look, |cx| page.read_with(cx, |page, _| page.is_list()) == (look == "mode:list"));
+        t.cx.simulate_scale_factor_change(scale);
+        t.cx.simulate_resize(size(px(width), px(800.)));
+        t.cx.run_until_parked();
+        page.update(t.cx, |page, cx| page.scroll_to(2000, cx));
+        t.until("film 2000", |cx| page.read_with(cx, |page, _| page.state.items.get(2000).is_some()));
+        give_keys(&mut t);
+        page.read_with(t.cx, |page, _| page.walk.forget());
+        let line = columns(&t);
+        assert_eq!([after(&mut t, "down"), after(&mut t, "down")], [Some(2000 / line * line), Some((2000 / line + 1) * line)], "{look}, {width} at {scale}");
     }
 }
 

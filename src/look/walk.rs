@@ -77,6 +77,11 @@ impl Way {
     }
 }
 
+/// Whether this key is one of those that lead from card to card.
+pub fn leads(press: &Keystroke) -> bool {
+    Way::of(press).is_some()
+}
+
 type Parts<'a> = dyn Fn(usize) -> Option<Part<'a>> + 'a;
 
 /// The first card that can be seen, or the next one under it. `view`: where the page is.
@@ -172,6 +177,11 @@ impl Walk {
         self.to.replace(Some((to, window.focused(cx).map(|keys| keys.downgrade()))));
     }
 
+    /// The cards are other ones now: the keys do not go on where they were.
+    pub fn forget(&self) {
+        self.at.take();
+    }
+
     /// The cards will be drawn elsewhere: the one that has the keys gets them again there.
     pub fn stay(&self, window: &Window, cx: &App) -> Option<Spot> {
         let at = self.now(window, cx)?;
@@ -207,12 +217,19 @@ pub fn key<T: Cards>(page: &mut T, press: &KeyDownEvent, window: &mut Window, cx
     }
 }
 
+/// The card that had the keys last, as long as it can be seen: somebody opened it and came back.
+fn last<T: Cards>(page: &T) -> Option<Spot> {
+    let (at, _) = page.walk().at.borrow().clone()?;
+    let part = page.part(at.row).filter(|part| at.n < part.many)?;
+    page.view().0.bounds().contains(&part.place(at.n).center()).then_some(at)
+}
+
 /// The list is scrolled at once, and the card takes the focus when it is drawn there: before that
 /// it may not exist. False: there are no cards.
 fn go<T: Cards>(page: &T, at: Option<Spot>, way: Way, window: &Window, cx: &App) -> bool {
     let parts = |n| page.part(n);
     let view = page.view().0.bounds();
-    let Some(from) = at.or_else(|| first_seen(&parts, view)) else { return false };
+    let Some(from) = at.or_else(|| last(page)).or_else(|| first_seen(&parts, view)) else { return false };
     let to = match way {
         Way::Left | Way::Right | Way::Up | Way::Down if at.is_none() => Some(from),
         _ => step(&parts, from, way, view.size.height),
@@ -226,6 +243,7 @@ fn go<T: Cards>(page: &T, at: Option<Spot>, way: Way, window: &Window, cx: &App)
 
 /// The keys go from elsewhere to the first card that can be seen. False: there is none.
 pub fn enter<T: Cards>(page: &T, window: &mut Window, cx: &mut Context<T>) -> bool {
+    page.walk().forget();
     let there = go(page, None, Way::Down, window, cx);
     if there {
         page.walk().own.focus(window, cx);

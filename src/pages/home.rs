@@ -531,10 +531,11 @@ impl Render for HomePage {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use fake_server::{Answer, Rule};
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{Bounds, ElementId, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
+    use gpui_kit::{Bounds, ElementId, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
 
     use super::{BETWEEN, Cards as _, HomePage, Spot, SpotlightInfo, banner_line, column, tiles_in_a_row};
     use crate::shell::Shell;
@@ -682,6 +683,65 @@ mod tests {
             t.cx.simulate_keystrokes("pageup pageup pageup pageup pageup pageup pageup pageup");
             assert_eq!(lit(&mut t).map(|at| at.row), Some(0));
         }
+    }
+
+    /// The wheel was turned, and the page still glides: it stops, and the card stays in view.
+    #[gpui_kit::test]
+    fn an_arrow_stops_a_page_that_glides(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(60);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let home = at_home(&mut t);
+        let middle = home.read_with(t.cx, |home, _| home.scroll.bounds().center());
+        t.cx.simulate_mouse_move(middle, None, Modifiers::default());
+        for _ in 0..4 {
+            t.cx.simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Lines(point(0., -3.)), ..Default::default() });
+        }
+        let frames = |t: &mut Trial<Shell>, many: usize| {
+            for _ in 0..many {
+                std::thread::sleep(Duration::from_millis(8));
+                t.cx.update(|window, cx| window.simulate_next_frame(cx));
+                t.cx.run_until_parked();
+            }
+        };
+        frames(&mut t, 2);
+        let down = |t: &Trial<Shell>| home.read_with(t.cx, |home, _| home.scroll.offset().y);
+        assert!(down(&t) < px(0.), "it glides");
+        let at = after(&mut t, "down");
+        let there = down(&t);
+        frames(&mut t, 40);
+        assert_eq!((lit(&mut t), down(&t)), (Some(at), there));
+    }
+
+    /// Somebody looks at a film and comes back: they are still at its card.
+    #[gpui_kit::test]
+    fn back_from_a_film_the_arrows_go_on_at_its_card(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(60);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let home = at_home(&mut t);
+        t.cx.simulate_keystrokes("down down");
+        let at = after(&mut t, "right");
+        assert!(at.row > 0 && at.n == 1, "{at:?}");
+        t.cx.update(|window, cx| window.press("enter", cx));
+        let page = ElementId::from("details-title");
+        t.until("the film", |cx| cx.update(|window, _| window.try_find(page.clone()).is_some()));
+        t.cx.simulate_keystrokes("alt-left");
+        t.until("home again", |cx| cx.update(|window, _| window.try_find(page.clone()).is_none()));
+        assert_eq!((lit(&mut t), after(&mut t, "down")), (None, at));
+        // Not where nobody sees it any more.
+        t.cx.update(|window, cx| window.press("enter", cx));
+        t.until("the film", |cx| cx.update(|window, _| window.try_find(page.clone()).is_some()));
+        t.cx.simulate_keystrokes("alt-left");
+        t.until("home again", |cx| cx.update(|window, _| window.try_find(page.clone()).is_none()));
+        home.update(t.cx, |home, cx| {
+            home.scroll.set_offset(point(px(0.), px(-2000.)));
+            cx.notify();
+        });
+        t.cx.run_until_parked();
+        assert!(after(&mut t, "down").row > at.row);
     }
 
     /// Straight up and down, however far a row is scrolled and however wide its cards are.

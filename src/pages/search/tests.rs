@@ -222,3 +222,18 @@ fn what_was_not_watched_has_its_name_here(cx: &mut TestAppContext) {
     s.types("end");
     s.t.until("the episode", |cx| label(cx, ("Episodes", 0usize)).contains("The End"));
 }
+
+/// The field was emptied, and what was found before is not taken off at once.
+#[gpui_kit::test]
+fn an_arrow_from_an_empty_field_leads_to_the_last_searches(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.many(200);
+    let mut s = open(fake, Scope::default(), "Film", cx);
+    s.t.until("the films", |cx| there(cx, ("Movies", 0usize)));
+    s.open_card("Movies", 0);
+    let page = s.t.page.clone();
+    s.types("");
+    page.update_in(s.t.cx, |page, window, cx| page.take_keys(window, cx));
+    s.t.cx.run_until_parked();
+    assert!(s.t.cx.update(|window, cx| !page.read(cx).focus.is_focused(window) && window.find("recent-clear").focused() == Some(true)));
+}

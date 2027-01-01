@@ -1331,6 +1331,12 @@ impl Shell {
             .relative()
             .key_context("Shell")
             .track_focus(&self.focus)
+            // What still coasts would carry away the card that the key leads to.
+            .capture_key_down(cx.listener(|this, press: &KeyDownEvent, _, _| {
+                if walk::leads(&press.keystroke) {
+                    this.momentum.stop();
+                }
+            }))
             // (What has the keys on the home page while no card has them is this.)
             .on_key_down(cx.listener(|this, press: &KeyDownEvent, window, cx| match &this.stage {
                 Stage::SignedIn(_, home) if this.welcome.is_none() && *this.places.now() == HOME => home.update(cx, |home, cx| walk::key(home, press, window, cx)),

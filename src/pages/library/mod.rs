@@ -78,10 +78,10 @@ pub struct LibraryPage {
     _behind: Task<()>,
 }
 
-/// How large everything is, for one room and one list.
+/// How large everything is, for one room at one scale, and one list.
 #[derive(Default)]
 struct Frame {
-    of: (u32, u64, u64, usize),
+    of: ([u32; 2], u64, u64, usize),
     columns: usize,
     picture: Size<f32>,
     /// Of the rows of the grid, the rows of the list, or the shelves.
@@ -165,6 +165,7 @@ impl LibraryPage {
         if state.list != self.state.list {
             self.left.insert(self.state.list, self.scroll.offset());
             self.scroll.set_offset(self.left.get(&state.list).copied().unwrap_or_default());
+            self.walk.forget();
         }
         self.shelves.follow(state.rows.clone(), &self.session, window.scale_factor());
         // The first part of the filters is unfolded at first.
@@ -224,16 +225,17 @@ impl LibraryPage {
 
     fn measure(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (room, many) = (self.room(window), if self.state.view == View::Rows { self.shelves.shelves.len() } else { self.many() });
-        let of = (room.to_bits(), self.state.list, self.state.revision, many);
+        let of = ([room, window.scale_factor()].map(f32::to_bits), self.state.list, self.state.revision, many);
         if self.frame.of == of && !self.frame.sizes.is_empty() {
             return;
         }
-        let row = |height: f32| size(px(room), px(height));
+        // (The list puts every row at whole dots of the screen. Over many rows that adds up.)
+        let row = |height: f32| size(px(room), window.pixel_snap(px(height)));
         let (mut columns, mut picture, mut card) = (1, Size::default(), size(px(0.), px(ROW)));
         // What stands above the cards of a row of this height.
         let above = |height: Pixels| match self.state.view {
             View::Rows => TITLE,
-            _ if self.is_list() && height > px(ROW) => px(GROUP),
+            _ if self.is_list() && height > px(ROW + GROUP / 2.) => px(GROUP),
             _ => px(0.),
         };
         let mut sizes: Vec<_> = match self.state.view {
@@ -566,8 +568,7 @@ impl Cards for LibraryPage {
         match self.state.view {
             View::Rows => Some(self.shelves.shelves.get(n)?.part_from(from + point(px(0.), *self.frame.tops.get(n)?))),
             View::Items if n == 0 && !self.frame.sizes.is_empty() => {
-                let lines = self.is_list().then_some(self.frame.tops.as_slice());
-                Some(Part { many: self.many(), columns: self.frame.columns, from, card: self.frame.card, lines, row: None })
+                Some(Part { many: self.many(), columns: self.frame.columns, from, card: self.frame.card, lines: Some(&self.frame.tops), row: None })
             }
             _ => None,
         }

@@ -403,7 +403,7 @@ fn the_arrows_go_through_all_lists(cx: &mut TestAppContext) {
         let mut lists: Vec<_> = seen.iter().map(|(id, _)| id.clone()).collect();
         lists.dedup();
         let all: Vec<_> = ids.iter().filter(|(_, many)| *many > 0).map(|(id, _)| id.clone()).collect();
-        assert!(all.ends_with(&lists) && !lists.is_empty(), "{lists:?} of {all:?}");
+        assert_eq!(lists, all);
         assert!((0..lines).all(|n| seen.contains(&("List0".to_owned(), n))), "{seen:?}");
         let back: Vec<_> = (1..seen.len()).map(|_| press("up").expect("a card").0).collect();
         assert!(back.iter().rev().eq(seen[..seen.len() - 1].iter().map(|(id, _)| id)), "{back:?} after {seen:?}");
