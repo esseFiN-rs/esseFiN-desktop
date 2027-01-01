@@ -19,4 +19,5 @@ pub mod pictures;
 pub mod rows;
 pub mod scroll;
 pub mod shelves;
+pub mod walk;
 pub mod widgets;

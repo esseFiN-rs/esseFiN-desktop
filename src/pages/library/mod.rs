@@ -31,6 +31,7 @@ use crate::look::material::{Material as _, Palette};
 use crate::look::pictures::Gallery;
 use crate::look::rows::{GROUP, ROW, Row, group_title};
 use crate::look::shelves::{self, Shelf, Shelves};
+use crate::look::walk::{self, Part, TITLE, Walk};
 use crate::look::widgets::{back_button, empty_state, icon_button};
 use crate::shell::{self, GoBack};
 use crate::words::{TEXTS, tr, tr_with};
@@ -46,6 +47,8 @@ const SIDE: f32 = 32. - RIM;
 const WAITING: usize = 60;
 /// Under the last row, so that the bar of a selection does not cover it.
 const FOOT: f32 = 24.;
+/// So much of the list that bar covers.
+const BAR: f32 = 72.;
 
 pub struct LibraryPage {
     library: Library,
@@ -65,6 +68,7 @@ pub struct LibraryPage {
     open: Vec<&'static str>,
     jump: Jump,
     pub focus: FocusHandle,
+    walk: Walk,
     /// Where "back" leads, on a page that the rail does not lead to.
     from: Option<SharedString>,
     _following: Task<()>,
@@ -82,6 +86,10 @@ struct Frame {
     picture: Size<f32>,
     /// Of the rows of the grid, the rows of the list, or the shelves.
     sizes: Rc<Vec<Size<Pixels>>>,
+    /// How far down the cards of each are, under what stands above them.
+    tops: Vec<Pixels>,
+    /// Of a card of the grid or a row of the list.
+    card: Size<Pixels>,
 }
 
 impl EventEmitter<Said> for LibraryPage {}
@@ -129,6 +137,7 @@ impl LibraryPage {
                 this.behind.show(sources, BACKDROP_TIME, |this: &mut Self| &mut this.behind, cx);
             });
         });
+        let focus = cx.focus_handle();
         Self {
             library,
             session,
@@ -141,7 +150,8 @@ impl LibraryPage {
             top: (0, 0., px(-1.)),
             open: Vec::new(),
             jump: Jump::default(),
-            focus: cx.focus_handle(),
+            walk: Walk::new(&focus),
+            focus,
             from: None,
             _following,
             _events,
@@ -212,14 +222,20 @@ impl LibraryPage {
         self.state.look.rows.is_some()
     }
 
-    fn measure(&mut self, window: &Window) {
+    fn measure(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (room, many) = (self.room(window), if self.state.view == View::Rows { self.shelves.shelves.len() } else { self.many() });
         let of = (room.to_bits(), self.state.list, self.state.revision, many);
         if self.frame.of == of && !self.frame.sizes.is_empty() {
             return;
         }
         let row = |height: f32| size(px(room), px(height));
-        let (mut columns, mut picture) = (1, Size::default());
+        let (mut columns, mut picture, mut card) = (1, Size::default(), size(px(0.), px(ROW)));
+        // What stands above the cards of a row of this height.
+        let above = |height: Pixels| match self.state.view {
+            View::Rows => TITLE,
+            _ if self.is_list() && height > px(ROW) => px(GROUP),
+            _ => px(0.),
+        };
         let mut sizes: Vec<_> = match self.state.view {
             // A title of 36, 8 under it, and 32 to the next one.
             View::Rows => self.shelves.shelves.iter().map(|s| row(36. + 8. + s.sizes.first().map_or(0., |s| f32::from(s.height)) + 32.)).collect(),
@@ -229,20 +245,36 @@ impl LibraryPage {
             }
             _ => {
                 let aspect = self.state.look.shape.aspect().unwrap_or(1.) as f32;
-                let card;
-                (columns, card) = cards::grid(room, aspect);
-                picture = cards::picture_of(card, aspect);
+                let wide;
+                (columns, wide) = cards::grid(room, aspect);
+                picture = cards::picture_of(wide, aspect);
                 let any = self.state.items.iter().next().map(|(n, _)| n);
-                let lines = any.and_then(|n| drawn(card, 1., |draw| self.state.card(&self.session, n, draw))).map_or(2, |c| c.lines.len());
-                vec![row(cards::size_of(picture, lines).height + BETWEEN); many.div_ceil(columns)]
+                let lines = any.and_then(|n| drawn(wide, 1., |draw| self.state.card(&self.session, n, draw))).map_or(2, |c| c.lines.len());
+                card = cards::size_of(picture, lines).map(px);
+                vec![row(f32::from(card.height) + BETWEEN); many.div_ceil(columns)]
             }
         };
+        let mut down = px(0.);
+        let tops = sizes.iter().map(|s| {
+            let top = down + above(s.height);
+            down += s.height;
+            top
+        });
+        let tops = tops.collect();
         if let Some(last) = sizes.last_mut() {
             last.height += px(FOOT);
         }
-        let before = std::mem::replace(&mut self.frame, Frame { of, columns, picture, sizes: Rc::new(sizes) });
+        let before = std::mem::replace(&mut self.frame, Frame { of, columns, picture, sizes: Rc::new(sizes), tops, card });
         if before.of.1 == of.1 && self.state.view == View::Items {
             self.keep_in_view(&before);
+            // So is the card that has the keys, if somebody uses them. (How high the list is by then, is
+            // known when it was drawn.)
+            if before.columns != columns && let Some(at) = self.walk.stay(window, cx).filter(|_| window.last_input_was_keyboard()) {
+                cx.defer_in(window, move |this, _, cx| {
+                    walk::reveal(this, at);
+                    cx.notify();
+                });
+            }
         }
     }
 
@@ -378,7 +410,7 @@ impl LibraryPage {
                         return line().child(div().w(px(room)).h(px(ROW)).p_1().child(div().size_full().rounded(px(12.)).bg(p.surface_container_low))).into_any_element();
                     };
                     let title = model.header.clone().map(|title| group_title(title, p));
-                    let row = Row { id: ("row", n).into(), at: Spot { row: 0, n }, model: &model, pick: self.pick(n), client: &self.session.client };
+                    let row = Row { id: ("row", n).into(), at: Spot { row: 0, n }, model: &model, pick: self.pick(n), client: &self.session.client, walk: &self.walk };
                     line().child(v_flex().w(px(room)).children(title).child(row.draw(p, window, cx))).into_any_element()
                 })
                 .collect();
@@ -392,8 +424,8 @@ impl LibraryPage {
                         let blank = div().size_full().rounded(cards::CORNER).bg(p.surface_container_low);
                         return div().flex_none().p(px(RIM)).child(div().w(px(picture.width)).h(px(picture.height)).child(blank)).into_any_element();
                     };
-                    let card = Card { id: ("card", n).into(), at: Spot { row: 0, n }, model: &model, picture, pick: self.pick(n), boxed: self.state.look.card.card_layout, dress: Dress::Item, client: &self.session.client };
-                    card.draw(p, cx).into_any_element()
+                    let card = Card { id: ("card", n).into(), at: Spot { row: 0, n }, model: &model, picture, pick: self.pick(n), boxed: self.state.look.card.card_layout, dress: Dress::Item, client: &self.session.client, walk: &self.walk };
+                    card.draw(p, window, cx).into_any_element()
                 });
                 line().child(h_flex().items_start().gap(px(BETWEEN)).children(cards)).into_any_element()
             })
@@ -424,7 +456,8 @@ impl LibraryPage {
             return div().flex_1().into_any_element();
         }
         let notice = self.state.problem.map(|what| div().px_8().pb_3().child(problem(what, false, busy, p, again)));
-        self.measure(window);
+        self.measure(window, cx);
+        walk::go_on(self, window, cx);
         // Another list is another element: nothing of the old one is left in it.
         let list = v_virtual_list(cx.entity(), ("library", self.state.tab), self.frame.sizes.clone(), Self::rows);
         let strip = self.has_letters(window).then(|| self.letters(p, cx));
@@ -522,6 +555,30 @@ impl Cards for LibraryPage {
             cx.emit(said);
         }
     }
+    fn walk(&self) -> &Walk {
+        &self.walk
+    }
+    fn view(&self) -> (&ScrollHandle, Pixels) {
+        (&self.scroll, px(if self.state.selection.active() { BAR } else { 0. }))
+    }
+    fn part(&self, n: usize) -> Option<Part<'_>> {
+        let from = self.scroll.bounds().origin + point(px(SIDE), self.scroll.offset().y);
+        match self.state.view {
+            View::Rows => Some(self.shelves.shelves.get(n)?.part_from(from + point(px(0.), *self.frame.tops.get(n)?))),
+            View::Items if n == 0 && !self.frame.sizes.is_empty() => {
+                let lines = self.is_list().then_some(self.frame.tops.as_slice());
+                Some(Part { many: self.many(), columns: self.frame.columns, from, card: self.frame.card, lines, row: None })
+            }
+            _ => None,
+        }
+    }
+    fn more(&self) -> bool {
+        let more = self.state.view == View::Rows && self.state.more_rows;
+        if more && !self.state.loading {
+            self.library.more_rows();
+        }
+        more
+    }
 }
 
 impl Shelves for LibraryPage {
@@ -562,6 +619,7 @@ impl Render for LibraryPage {
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::back))
             .on_key_down(cx.listener(Self::key))
+            .on_key_down(cx.listener(walk::key))
             .children(self.behind.draw((0.72, 0.94), p))
             .children(self.from.clone().map(|from| {
                 // (What is above the headline takes its place at the top.)

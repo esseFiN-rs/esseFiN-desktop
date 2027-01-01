@@ -5,10 +5,11 @@ use std::rc::Rc;
 use essefin_engine::jellyfin::search::Scope;
 use fake_server::{Answer, Fake, Rule};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ElementId, TestAppContext, VisualTestContext, point, px};
+use gpui_kit::{ElementId, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 
 use super::SearchPage;
+use crate::look::cards::Cards as _;
 use crate::pages::Said;
 use crate::trial::{self, Trial};
 
@@ -143,6 +144,34 @@ fn all_of_a_group_is_a_grid(cx: &mut TestAppContext) {
     // Seven or fewer stand beside each other at this width.
     s.t.until("a second line", |cx| line(cx, 9) > line(cx, 0) && line(cx, 0).is_some());
     assert!(!there(s.t.cx, ("see-all", 0usize)) && !there(s.t.cx, ("Movies", 90usize)));
+}
+
+/// The arrow down in the field gives the keys to what was found, and the others go on there.
+#[gpui_kit::test]
+fn the_arrows_go_through_what_was_found(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.many(200);
+    let mut s = open(fake, Scope::default(), "Film", cx);
+    s.t.until("the films", |cx| there(cx, ("Movies", 0usize)) && there(cx, ("see-all", 0usize)));
+    let on = |cx: &mut VisualTestContext| cx.update(|window, _| (0..200usize).find(|n| window.try_find(("Movies", *n)).is_some_and(|card| card.focused() == Some(true) && card.visible())));
+    let page = s.t.page.clone();
+    page.update_in(s.t.cx, |page, window, cx| page.take_keys(window, cx));
+    s.t.cx.run_until_parked();
+    assert_eq!(on(s.t.cx), Some(0));
+    s.t.cx.simulate_keystrokes("right right right right right right right right right left");
+    assert_eq!(on(s.t.cx), Some(8));
+    // All of them in lines.
+    s.click(("see-all", 0usize));
+    s.t.until("the grid", |cx| !there(cx, ("see-all", 0usize)));
+    page.update_in(s.t.cx, |page, window, cx| page.take_keys(window, cx));
+    s.t.cx.simulate_keystrokes("down right");
+    let line = page.read_with(s.t.cx, |page, _| page.part(0).unwrap().columns);
+    assert_eq!(on(s.t.cx), Some(line + 1));
+    for width in [960., 2560.] {
+        s.t.cx.simulate_resize(size(px(width), px(800.)));
+        s.t.cx.run_until_parked();
+        assert_eq!(on(s.t.cx), Some(line + 1), "{width}");
+    }
 }
 
 #[gpui_kit::test]

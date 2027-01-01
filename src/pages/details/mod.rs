@@ -38,6 +38,7 @@ use crate::look::lists::problem;
 use crate::look::material::{Material as _, Palette};
 use crate::look::pictures::{Gallery, Source};
 use crate::look::shelves::{Shelf, Shelves};
+use crate::look::walk::{self, Part, Walk};
 use crate::look::widgets::{back_button, scroll_page};
 use crate::player::finder::{Finding, Press, pass};
 use crate::player::style::Style as FinderStyle;
@@ -106,6 +107,7 @@ pub struct DetailsPage {
     /// This entry of the playlist gets the keys once it is drawn at its new place.
     follows: Option<String>,
     pub focus: FocusHandle,
+    walk: Walk,
     /// Where "back" leads.
     from: Option<SharedString>,
     _following: Vec<Task<()>>,
@@ -139,6 +141,7 @@ impl DetailsPage {
         let details = Details::new(session.clone(), target);
         let first = details.watch().borrow().clone();
         let _following = Self::listen(&details, &player, window, cx);
+        let focus = cx.focus_handle();
         Self {
             details,
             session,
@@ -158,7 +161,8 @@ impl DetailsPage {
             finds: false,
             drop_at: None,
             follows: None,
-            focus: cx.focus_handle(),
+            walk: Walk::new(&focus),
+            focus,
             from: None,
             _following,
             _sources: Task::ready(()),
@@ -482,6 +486,15 @@ impl Cards for DetailsPage {
     fn touched(&mut self, at: Spot, how: Touched, _: &mut Window, cx: &mut Context<Self>) {
         self.touched_list(at, how, cx);
     }
+    fn walk(&self) -> &Walk {
+        &self.walk
+    }
+    fn view(&self) -> (&ScrollHandle, Pixels) {
+        (&self.scroll, px(0.))
+    }
+    fn part(&self, n: usize) -> Option<Part<'_>> {
+        self.lists.get(n).map(List::part)
+    }
 }
 
 impl Shelves for DetailsPage {
@@ -522,6 +535,7 @@ impl Render for DetailsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
         if self.frame != Self::measure(window) {
+            self.walk.stay(window, cx);
             self.make(window, cx);
         }
         let p = cx.m3();
@@ -544,6 +558,7 @@ impl Render for DetailsPage {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(walk::key))
             .on_action(cx.listener(|this, _: &SeasonBefore, _, cx| this.show_season(this.state.season_beside(-1), cx)))
             .on_action(cx.listener(|this, _: &SeasonAfter, _, cx| this.show_season(this.state.season_beside(1), cx)))
             .children(self.backdrop(p, window))

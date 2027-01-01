@@ -101,6 +101,32 @@ fn a_key_opens_the_menu(cx: &mut TestAppContext) {
     panic!("no card got the focus");
 }
 
+/// The card of "Continue watching" that has the keys.
+fn resumed(cx: &mut gpui_kit::VisualTestContext) -> bool {
+    cx.update(|window, _| window.find((RESUME, 0usize)).focused() == Some(true))
+}
+
+/// The key for menus, where there is one. In the menu the arrows are its own, and in a field the text's.
+#[gpui_kit::test]
+fn the_arrows_lead_to_a_card_and_into_its_menu(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = home(&fake, cx);
+    t.cx.simulate_keystrokes("down down");
+    assert!(resumed(t.cx));
+    t.cx.simulate_keystrokes("menu");
+    t.until("the menu", |cx| offers(cx, "Play from beginning"));
+    t.cx.simulate_keystrokes("down down right");
+    assert!(!resumed(t.cx) && offers(t.cx, "Play from beginning"));
+    t.cx.simulate_keystrokes("escape");
+    t.until("no menu", |cx| !offers(cx, "Play from beginning"));
+    assert!(resumed(t.cx), "it has them again");
+    let search = t.page.read_with(t.cx, |shell, _| shell.search());
+    t.cx.update(|window, cx| search.update(cx, |field, cx| field.focus(window, cx)));
+    t.cx.simulate_keystrokes("up down left right home end");
+    assert!(!resumed(t.cx));
+    assert!(t.cx.update(|window, cx| gpui_kit::Focusable::focus_handle(&search, cx).is_focused(window)));
+}
+
 /// A library on Home has one as well, and it opens where the library is.
 #[gpui_kit::test]
 fn a_library_on_home_has_a_menu(cx: &mut TestAppContext) {

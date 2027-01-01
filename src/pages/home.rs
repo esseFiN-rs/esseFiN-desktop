@@ -32,7 +32,9 @@ use crate::look::cards::{BETWEEN, Cards, RIM, Spot, Touched, progress_bar};
 use crate::look::lists::problem;
 use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
+use crate::look::rows::keys_of;
 use crate::look::shelves::{self, Shelf, Shelves, picture_width, row_title};
+use crate::look::walk::{Part, Walk};
 use crate::look::widgets::{empty_state, headline, scroll_page};
 use crate::pages::{Around, Said, backdrop, dealt};
 use crate::shell;
@@ -52,7 +54,10 @@ pub struct HomePage {
     state: HomeState,
     banner: Option<Banner>,
     rows: Vec<Row>,
+    /// How wide the column of the page is.
+    room: f32,
     scroll: ScrollHandle,
+    walk: Walk,
     _following: Task<()>,
     _colour: Task<()>,
 }
@@ -78,6 +83,8 @@ struct Row {
     shelf: Shelf,
     /// As small tiles in rows, not as cards that scroll sideways.
     tiles: bool,
+    /// Where the first tile was drawn last.
+    place: Rc<Cell<Point<Pixels>>>,
 }
 
 impl EventEmitter<Said> for HomePage {}
@@ -117,8 +124,9 @@ fn column(room: f32) -> f32 {
 }
 
 impl HomePage {
-    /// `kept`: a folder in which the page is kept for the next start.
-    pub fn new(session: Arc<Session>, kept: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `kept`: a folder in which the page is kept for the next start. `keys`: what has the keys while
+    /// nothing on the page has them.
+    pub fn new(session: Arc<Session>, kept: Option<PathBuf>, keys: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Gallery::until_closed(cx);
         let home = match kept {
             Some(folder) => Home::kept(session.clone(), Timing::default(), folder),
@@ -134,7 +142,7 @@ impl HomePage {
             }
         });
         let (state, scroll) = (HomeState { loading: true, spotlight_pending: true, ..Default::default() }, ScrollHandle::new());
-        Self { home, session, state, banner: None, rows: Vec::new(), scroll, _following, _colour: Task::ready(()) }
+        Self { home, session, state, banner: None, rows: Vec::new(), room: 0., scroll, walk: Walk::new(keys), _following, _colour: Task::ready(()) }
     }
 
     /// The user has signed out.
@@ -249,7 +257,7 @@ impl HomePage {
         // (With the picture of their series: a row without pictures would be a poor home.)
         let (_, cards) = cards::build_all(&self.session.client, &covered, &options, &locale, now, &tr_args);
         let args: Vec<&str> = row.title_args.iter().map(String::as_str).collect();
-        Row { at, shelf: Shelf::new(row.id.clone(), tr_with(row.title_key, &args), row.title_link.clone(), cards, old), tiles }
+        Row { at, shelf: Shelf::new(row.id.clone(), tr_with(row.title_key, &args), row.title_link.clone(), cards, old), tiles, place: Rc::default() }
     }
 
     fn item(&self, at: Spot) -> Option<&BaseItemDto> {
@@ -339,13 +347,16 @@ impl HomePage {
     }
 
     /// The libraries: a picture and a name each, in rows.
-    fn tiles(&self, n: usize, room: f32, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let Row { shelf, .. } = &self.rows[n];
-        let (in_a_row, wide) = tiles_in_a_row(room);
-        let tile = |(at, card): (usize, &CardModel), cx: &mut Context<Self>| {
+    fn tiles(&self, n: usize, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Row { shelf, place, .. } = &self.rows[n];
+        let (in_a_row, wide) = tiles_in_a_row(self.room);
+        let first = place.clone();
+        let mut tile = |(at, card): (usize, &CardModel)| {
             let source = card.image_url.clone().map(|url| Source { client: self.session.client.clone(), url, width: 0 });
             let name = card.lines.first().filter(|l| !l.is_empty()).unwrap_or(&card.fallback_text).clone();
             let spot = Spot { row: n, n: at };
+            let (keys, _) = keys_of(&(shelf.id.clone(), at).into(), window, cx);
+            self.walk.arrives(spot, &keys, window, cx);
             // Where it was drawn, for a menu that is opened by a key.
             let place = Rc::new(Cell::new(Point::default()));
             let drawn = place.clone();
@@ -368,8 +379,6 @@ impl HomePage {
                 .bg(p.surface_container_low)
                 .cursor_pointer()
                 .hover(|s| s.bg(p.surface_container_high))
-                .focusable()
-                .tab_stop(true)
                 // (Around it: the picture fills its height, and a border would push it.)
                 .focus_visible(|s| s.shadow(vec![BoxShadow { color: p.primary, offset: Point::default(), blur_radius: px(0.), spread_radius: px(2.), inset: false }]))
                 .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| this.touched(spot, Touched::Open(click.modifiers()), window, cx)))
@@ -397,10 +406,11 @@ impl HomePage {
                 )
                 .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(name))
                 .test_support()
+                .track_focus(&keys)
                 .a11y_disabled(false)
         };
-        let tiles: Vec<_> = shelf.cards.iter().enumerate().map(|card| tile(card, cx)).collect();
-        let mut rows = v_flex().gap(px(BETWEEN));
+        let tiles: Vec<_> = shelf.cards.iter().enumerate().map(&mut tile).collect();
+        let mut rows = v_flex().on_children_prepainted(move |rows, _, _| first.set(rows[0].origin)).gap(px(BETWEEN));
         let mut tiles = tiles.into_iter().peekable();
         while tiles.peek().is_some() {
             rows = rows.child(h_flex().gap(px(BETWEEN)).children(tiles.by_ref().take(in_a_row)));
@@ -445,6 +455,20 @@ impl Cards for HomePage {
             cx.emit(said);
         }
     }
+    fn walk(&self) -> &Walk {
+        &self.walk
+    }
+    fn view(&self) -> (&ScrollHandle, Pixels) {
+        (&self.scroll, px(0.))
+    }
+    fn part(&self, n: usize) -> Option<Part<'_>> {
+        let row = self.rows.get(n)?;
+        if !row.tiles {
+            return Some(row.shelf.part());
+        }
+        let (columns, wide) = tiles_in_a_row(self.room);
+        Some(Part { many: row.shelf.cards.len(), columns, from: row.place.get(), card: size(px(wide), px(TILE.height)), ..Default::default() })
+    }
 }
 
 impl Shelves for HomePage {
@@ -483,8 +507,8 @@ impl Render for HomePage {
             }
             None => None,
         };
-        let room = column(shell::room(window));
-        let rows: Vec<_> = (0..self.rows.len()).map(|n| if self.rows[n].tiles { Some(self.tiles(n, room, p, cx)) } else { shelves::shelf(self, n, cx) }).collect();
+        self.room = column(shell::room(window));
+        let rows: Vec<_> = (0..self.rows.len()).map(|n| if self.rows[n].tiles { Some(self.tiles(n, p, window, cx)) } else { shelves::shelf(self, n, cx) }).collect();
         let head = v_flex()
             .gap_1()
             .child(headline(tr("Home")))
@@ -509,11 +533,12 @@ mod tests {
     use std::sync::Arc;
 
     use fake_server::{Answer, Rule};
-    use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{Bounds, ElementId, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
 
-    use super::{HomePage, SpotlightInfo, banner_line, column, tiles_in_a_row};
-    use crate::trial;
+    use super::{BETWEEN, Cards as _, HomePage, Spot, SpotlightInfo, banner_line, column, tiles_in_a_row};
+    use crate::shell::Shell;
+    use crate::trial::{self, Trial};
 
     fn info(subtitle: &str, meta: &[&str], left: Option<i64>) -> SpotlightInfo {
         SpotlightInfo {
@@ -531,7 +556,7 @@ mod tests {
         let session = trial::session(&fake);
         // (It can have answered everything before anybody looks.)
         fake.rule(Rule { path: "/".into(), delay: std::time::Duration::from_millis(700), ..Default::default() });
-        let mut t = trial::page(cx, |window, cx| HomePage::new(session, None, window, cx));
+        let mut t = trial::page(cx, |window, cx| HomePage::new(session, None, &cx.focus_handle(), window, cx));
         let home = t.page.clone();
         assert!(home.read_with(t.cx, |home, _| home.rows_to_come()));
         t.until("home", |cx| home.read_with(cx, |home, _| !home.state.loading && home.banner.is_some()));
@@ -557,7 +582,7 @@ mod tests {
         fake.rule(Rule { path: "/Users/".into(), answer: Answer::Json(serde_json::to_value(user).unwrap()), ..Default::default() });
         let hides = trial::session(&fake);
         for (session, text) in [(admin, "MessageHomeEmptyAdmin"), (other, "MessageHomeEmpty"), (hides, "MessageNoItemsAvailable")] {
-            let mut t = trial::page(cx, |window, cx| HomePage::new(session, None, window, cx));
+            let mut t = trial::page(cx, |window, cx| HomePage::new(session, None, &cx.focus_handle(), window, cx));
             let home = t.page.clone();
             t.until("the words", |cx| cx.update(|window, _| window.try_find("nothing").is_some()));
             assert_eq!(home.read_with(t.cx, |home, _| home.why_empty()), text);
@@ -573,7 +598,7 @@ mod tests {
         let fake = trial::server();
         let session = trial::session(&fake);
         session.settings.set_hide_spoilers(true);
-        let mut t = trial::page(cx, |window, cx| HomePage::new(session.clone(), None, window, cx));
+        let mut t = trial::page(cx, |window, cx| HomePage::new(session.clone(), None, &cx.focus_handle(), window, cx));
         let home = t.page.clone();
         t.until("home", |cx| home.read_with(cx, |home, _| !home.state.loading));
         let covered = home.read_with(t.cx, |home, _| {
@@ -588,6 +613,98 @@ mod tests {
             covered
         });
         assert!(covered > 0);
+    }
+
+    fn at_home(t: &mut Trial<Shell>) -> Entity<HomePage> {
+        let shell = t.page.clone();
+        let home = |cx: &VisualTestContext| shell.read_with(cx, |shell, _| shell.home());
+        t.until("home", |cx| home(cx).is_some_and(|home| home.read_with(cx, |home, _| !home.state.loading && home.banner.is_some())));
+        home(t.cx).unwrap()
+    }
+
+    /// The card that has the keys and can be seen as a whole.
+    fn lit(t: &mut Trial<Shell>) -> Option<Spot> {
+        let (cards, view) = at_home(t).read_with(t.cx, |home, _| {
+            let ids = home.rows.iter().enumerate().flat_map(|(row, r)| {
+                (0..r.shelf.cards.len()).map(move |n| (Spot { row, n }, if r.tiles { ("tile", n).into() } else { ElementId::from((r.shelf.id.clone(), n)) }))
+            });
+            (ids.collect::<Vec<_>>(), home.scroll.bounds())
+        });
+        t.cx.update(|window, _| {
+            let whole = |at: Bounds<Pixels>| at.top() >= view.top() && at.bottom() <= view.bottom() && at.left() >= view.left() && at.right() <= view.right();
+            cards.into_iter().find(|(_, id)| window.try_find(id.clone()).is_some_and(|card| card.focused() == Some(true) && whole(card.bounds()))).map(|(at, _)| at)
+        })
+    }
+
+    fn after(t: &mut Trial<Shell>, key: &str) -> Spot {
+        t.cx.simulate_keystrokes(key);
+        lit(t).unwrap_or_else(|| panic!("nothing has the keys after {key}"))
+    }
+
+    #[gpui_kit::test]
+    fn the_arrows_go_through_all_rows(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(60);
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let home = at_home(&mut t);
+        let many = |t: &Trial<Shell>, row: usize| home.read_with(t.cx, |home, _| home.rows[row].shelf.cards.len());
+        let rows = home.read_with(t.cx, |home, _| home.rows.len());
+        let long = (0..rows).find(|row| !home.read_with(t.cx, |home, _| home.rows[*row].tiles) && many(&t, *row) > 9).expect("a long row");
+        for width in [960., 2560., 1280.] {
+            t.cx.simulate_resize(size(px(width), px(800.)));
+            t.cx.run_until_parked();
+            t.cx.simulate_keystrokes("down home");
+            let mut at = lit(&mut t).expect("a card");
+            while at.row < long {
+                at = after(&mut t, "down");
+            }
+            assert_eq!((at.row, after(&mut t, "home")), (long, Spot { row: long, n: 0 }), "{width}");
+            // The row scrolls with it, and no further than it goes.
+            for n in 1..many(&t, long) {
+                assert_eq!(after(&mut t, "right"), Spot { row: long, n }, "{width}");
+            }
+            let last = Spot { row: long, n: many(&t, long) - 1 };
+            assert_eq!([after(&mut t, "right"), after(&mut t, "home"), after(&mut t, "end")], [last, Spot { row: long, n: 0 }, last]);
+            // Down to the last row, and up to the first. Each is there.
+            let mut seen = vec![long];
+            for (key, end) in [("down", rows - 1), ("up", 0)] {
+                while at.row != end {
+                    at = after(&mut t, key);
+                    seen.push(at.row);
+                }
+            }
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen, (0..rows).filter(|row| many(&t, *row) > 0).collect::<Vec<_>>());
+            t.cx.simulate_keystrokes("pagedown pagedown pagedown pagedown pagedown pagedown pagedown pagedown");
+            assert_eq!(lit(&mut t).map(|at| at.row), Some(rows - 1));
+            t.cx.simulate_keystrokes("pageup pageup pageup pageup pageup pageup pageup pageup");
+            assert_eq!(lit(&mut t).map(|at| at.row), Some(0));
+        }
+    }
+
+    /// Straight up and down, however far a row is scrolled and however wide its cards are.
+    #[gpui_kit::test]
+    fn the_next_row_goes_on_at_the_same_place(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.rule(Rule { path: "/Shows/NextUp".into(), answer: Answer::Json(serde_json::json!({ "Items": [] })), ..Default::default() });
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let home = at_home(&mut t);
+        let at = |t: &mut Trial<Shell>, key: &str| {
+            let at = after(t, key);
+            let middle = home.read_with(t.cx, |home, _| home.part(at.row).map(|part| f32::from(part.from.x + (part.card.width + px(BETWEEN)) * (at.n as f32 + 0.5))));
+            (at, middle.unwrap())
+        };
+        // "Continue watching" with its wide cards, and the newest films under it.
+        t.cx.simulate_keystrokes("down down down");
+        let (newest, right) = at(&mut t, "end");
+        assert!(newest.row == 2 && newest.n > 7 && right > 900., "{newest:?} at {right}");
+        let (above, there) = at(&mut t, "up");
+        assert!(above.row == 1 && above.n > 2 && (there - right).abs() < 256., "{above:?} at {there}, not {right}");
+        let (again, there) = at(&mut t, "down");
+        assert!(again.row == 2 && again.n > 5 && (there - right).abs() < 256., "{again:?} at {there}, not {right}");
     }
 
     #[test]

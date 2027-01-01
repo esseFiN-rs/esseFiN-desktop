@@ -14,6 +14,7 @@ use gpui_kit::*;
 
 use super::cards::{BETWEEN, Card, Cards, Dress, Pick, RIM, Spot, lines_of, size_of};
 use super::material::{DISPLAY_FONT, Material as _};
+use super::walk::Part;
 use crate::words::tr;
 
 pub struct Shelf {
@@ -70,6 +71,23 @@ impl Shelf {
             self.sizes = Rc::new(vec![size(px(card.width), px(card.height)); self.cards.len()]);
         }
         self
+    }
+
+    /// For the arrow keys. `from`: where the first card stands before anything is scrolled sideways.
+    pub fn part_from(&self, from: Point<Pixels>) -> Part<'_> {
+        Part {
+            many: self.cards.len(),
+            columns: self.cards.len(),
+            from: from + point(self.scroll.offset().x, px(0.)),
+            card: self.sizes.first().copied().unwrap_or_default(),
+            lines: None,
+            row: Some(&self.scroll),
+        }
+    }
+
+    /// The same, where it was drawn last.
+    pub fn part(&self) -> Part<'_> {
+        self.part_from(self.scroll.bounds().origin)
     }
 
     /// Begins with this card.
@@ -164,14 +182,14 @@ pub fn shelf<T: Shelves>(page: &T, n: usize, cx: &mut Context<T>) -> Option<AnyE
                         }
                     })
                     .child(
-                    h_virtual_list(cx.entity(), SharedString::from(format!("cards-{id}")), shelf.sizes.clone(), move |this, range: Range<usize>, _, cx| {
+                    h_virtual_list(cx.entity(), SharedString::from(format!("cards-{id}")), shelf.sizes.clone(), move |this, range: Range<usize>, window, cx| {
                         let p = cx.m3();
                         let Some(shelf) = this.shelf(n) else { return Vec::new() };
                         let card = |at: usize| {
                             let model = shelf.cards.get(at)?;
                             let id = ElementId::from((shelf.id.clone(), at));
-                            let card = Card { id, at: Spot { row: n, n: at }, model, picture: shelf.picture, pick: Pick::Never, boxed: false, dress: shelf.dress, client: this.client() };
-                            Some(card.draw(p, cx).into_any_element())
+                            let card = Card { id, at: Spot { row: n, n: at }, model, picture: shelf.picture, pick: Pick::Never, boxed: false, dress: shelf.dress, client: this.client(), walk: this.walk() };
+                            Some(card.draw(p, window, cx).into_any_element())
                         };
                         range.filter_map(card).collect()
                     })

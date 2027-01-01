@@ -14,6 +14,8 @@ use crate::pages::Said;
 use crate::trial::{self, Trial};
 
 const FILMS: u32 = 15;
+/// The tab of a library of films.
+const GENRES: u8 = 4;
 
 fn id(n: u32) -> String {
     format!("{n:032x}")
@@ -503,4 +505,194 @@ fn an_old_list_never_shows_in_the_new_one(cx: &mut TestAppContext) {
     let all = page.read_with(t.cx, |page, _| page.state.items.iter().all(|(_, i)| i.name.as_deref().unwrap().starts_with('C')));
     assert!(all);
     t.until("it begins at the top", |cx| shows(cx, 0));
+}
+
+// ---------------------------------------------------------- the arrow keys
+
+/// The page has the keys, and gets them back when what had them is not drawn any more, as the window
+/// gives them.
+fn give_keys(t: &mut Trial<LibraryPage>) {
+    t.page.update_in(t.cx, |page, window, cx| {
+        page.focus.focus(window, cx);
+        cx.on_focus_lost(window, |page, window, cx| page.focus.focus(window, cx)).detach();
+    });
+}
+
+fn with_keys<'a>(fake: &Fake, many: u32, cx: &'a mut TestAppContext) -> Trial<'a, LibraryPage> {
+    let mut t = films(fake, many, cx);
+    give_keys(&mut t);
+    t
+}
+
+/// The card, or the row of a list, that has the keys and can be seen as a whole. (What was not loaded
+/// yet may take a moment.)
+fn lit(t: &mut Trial<LibraryPage>) -> Option<usize> {
+    let page = t.page.clone();
+    t.until("a card with the keys", |cx| cx.update(|window, cx| !page.read(cx).focus.is_focused(window)));
+    let list = t.page.read_with(t.cx, |page, _| page.scroll.bounds());
+    t.cx.update(|window, _| {
+        (0..600usize).find(|n| {
+            let found = window.try_find(("card", *n)).or_else(|| window.try_find(("row", *n)));
+            found.is_some_and(|card| card.focused() == Some(true) && card.bounds().top() >= list.top() && card.bounds().bottom() <= list.bottom())
+        })
+    })
+}
+
+fn after(t: &mut Trial<LibraryPage>, keys: &str) -> Option<usize> {
+    t.cx.simulate_keystrokes(keys);
+    lit(t)
+}
+
+fn columns(t: &Trial<LibraryPage>) -> usize {
+    t.page.read_with(t.cx, |page, _| page.frame.columns)
+}
+
+#[gpui_kit::test]
+fn the_arrows_go_from_card_to_card(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = with_keys(&fake, 500, cx);
+    let line = columns(&t);
+    assert!(line > 3);
+    // The first one only says where one is.
+    assert_eq!([after(&mut t, "down"), after(&mut t, "right"), after(&mut t, "down")], [Some(0), Some(1), Some(line + 1)]);
+    assert_eq!([after(&mut t, "up"), after(&mut t, "left"), after(&mut t, "left"), after(&mut t, "up")], [Some(1), Some(0), Some(0), Some(0)]);
+    // Over the end of a line, and into view.
+    for n in 1..=line * 5 {
+        assert_eq!(after(&mut t, "right"), Some(n));
+    }
+    let next = after(&mut t, "pagedown").unwrap();
+    assert!(next > line * 5 && next.is_multiple_of(line), "{next}");
+    assert_eq!(after(&mut t, "pageup"), Some(line * 5));
+    // The last line has a few.
+    assert_eq!(after(&mut t, "end"), Some(499));
+    assert_eq!([after(&mut t, "right"), after(&mut t, "down")], [Some(499); 2]);
+    assert_eq!([after(&mut t, "up"), after(&mut t, "down")], [Some(499 - line), Some(499)]);
+    assert_eq!(after(&mut t, "home"), Some(0));
+    assert_eq!(t.page.read_with(t.cx, |page, _| page.scroll.offset().y), px(0.), "with all that is above it");
+}
+
+#[gpui_kit::test]
+fn the_first_arrow_goes_to_what_is_seen(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = with_keys(&fake, 500, cx);
+    let page = t.page.clone();
+    page.update(t.cx, |page, cx| page.scroll_to(300, cx));
+    t.until("film 300", |cx| shows(cx, 300));
+    let line = columns(&t);
+    assert_eq!(after(&mut t, "up"), Some(300 / line * line));
+    // Typed letters still lead elsewhere, and the arrows go on from there.
+    t.cx.simulate_keystrokes("t");
+    assert!(there(t.cx, "typed"));
+    t.cx.executor().advance_clock(Duration::from_millis(2100));
+    t.until("what begins with T", |cx| !there(cx, "typed") && !shows(cx, 300) && page.read_with(cx, |page, _| page.state.items.get(450).is_some()));
+    let first = page.read_with(t.cx, |page, _| (0..500).find(|n| name(page, *n).starts_with("T ")).unwrap());
+    assert_eq!(after(&mut t, "down"), Some(first / line * line));
+}
+
+/// Whatever the look or the width of the window: it is the same film.
+#[gpui_kit::test]
+fn the_same_film_keeps_the_keys(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = with_keys(&fake, 500, cx);
+    let page = t.page.clone();
+    let at = after(&mut t, "end pageup left").expect("a film");
+    let wide = columns(&t);
+    for width in [700., 1280., 2560., 960.] {
+        t.cx.simulate_resize(size(px(width), px(800.)));
+        t.cx.run_until_parked();
+        assert_eq!(lit(&mut t), Some(at), "{width}");
+    }
+    assert_ne!(columns(&t), wide);
+    for look in ["mode:list", "mode:grid"] {
+        page.update(t.cx, |page, _| page.library.pick_look(look));
+        t.until(look, |cx| page.read_with(cx, |page, _| page.is_list()) == (look == "mode:list"));
+        t.cx.run_until_parked();
+        assert_eq!(lit(&mut t), Some(at), "{look}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_list_is_walked_too(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = with_keys(&fake, 300, cx);
+    let page = t.page.clone();
+    page.update(t.cx, |page, _| page.library.pick_look("mode:list"));
+    t.until("rows", |cx| there(cx, ("row", 0usize)) && !shows(cx, 0));
+    assert_eq!([after(&mut t, "down"), after(&mut t, "down"), after(&mut t, "right"), after(&mut t, "up")], [Some(0), Some(1), Some(2), Some(1)]);
+    assert!(after(&mut t, "pagedown").is_some_and(|n| n > 5));
+    assert_eq!([after(&mut t, "end"), after(&mut t, "home")], [Some(299), Some(0)]);
+}
+
+#[gpui_kit::test]
+fn enter_opens_and_space_selects_where_others_are_selected(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = with_keys(&fake, 9, cx);
+    let page = t.page.clone();
+    let heard = said(&page, t.cx);
+    t.cx.simulate_keystrokes("down right");
+    t.cx.update(|window, cx| window.press("enter", cx));
+    t.until("its page", |_| heard.borrow().len() == 1);
+    assert!(heard.borrow()[0].contains("details"), "{heard:?}");
+    t.cx.update(|window, cx| window.click_with_modifiers(("card", 3usize), Modifiers::secondary_key(cx), cx));
+    t.until("the bar", |cx| there(cx, "selection"));
+    t.cx.simulate_keystrokes("right");
+    let at = lit(&mut t).expect("a film");
+    t.cx.update(|window, cx| window.press("space", cx));
+    t.until("two", |cx| page.read_with(cx, |page, _| page.state.selection.count() == 2 && page.state.is_selected(at)));
+    assert_eq!(heard.borrow().len(), 1);
+}
+
+/// The server takes its time, and there is no card before it has told of the film.
+#[gpui_kit::test]
+fn a_film_that_comes_late_gets_the_keys_then(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = with_keys(&fake, 500, cx);
+    assert!(t.page.read_with(t.cx, |page, _| page.state.items.get(499).is_none()));
+    fake.rule(Rule { path: "/Items".into(), delay: Duration::from_millis(300), ..Default::default() });
+    t.cx.simulate_keystrokes("down end");
+    assert!(!there(t.cx, ("card", 0usize)) && !there(t.cx, ("card", 499usize)));
+    assert_eq!(after(&mut t, "left"), Some(498));
+}
+
+/// The tab that was clicked on has the keys.
+#[gpui_kit::test]
+fn from_the_tabs_the_arrow_leads_to_the_cards(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = open(&fake, library(LibraryKind::Movies, 10, 0), cx);
+    t.until("the films", |cx| shows(cx, 0));
+    let page = t.page.clone();
+    t.cx.update(|window, cx| window.click(("library-tab", 1usize), cx));
+    t.until("the rows", |cx| page.read_with(cx, |page, _| !page.shelves.shelves.is_empty() && !page.state.loading));
+    t.cx.simulate_keystrokes("right down right");
+    let first = page.read_with(t.cx, |page, _| page.shelves.shelves[0].id.clone());
+    assert!(t.cx.update(|window, _| window.find((first, 1usize)).focused() == Some(true)));
+}
+
+/// Who wants the next row at the end of them gets it as soon as it is there.
+#[gpui_kit::test]
+fn rows_go_on_when_there_are_more(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let genres = |from: u32, many: u32| {
+        let genres: Vec<_> = (from..from + many).map(|n| serde_json::json!({ "Name": format!("Genre {n:02}"), "Id": id(9300 + n), "Type": "Genre" })).collect();
+        Answer::Json(serde_json::json!({ "Items": genres, "TotalRecordCount": 13 }))
+    };
+    fake.rule(Rule { path: "/Genres?startIndex=0".into(), answer: genres(0, 10), ..Default::default() });
+    fake.rule(Rule { path: "/Genres?startIndex=10".into(), answer: genres(10, 3), delay: Duration::from_millis(300), ..Default::default() });
+    let mut t = open(&fake, library(LibraryKind::Movies, 10, GENRES), cx);
+    let page = t.page.clone();
+    t.until("the rows", |cx| page.read_with(cx, |page, _| page.shelves.shelves.len() == 10 && page.state.more_rows));
+    give_keys(&mut t);
+    let on = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| (0..13usize).find(|n| window.try_find((gpui_kit::SharedString::from(format!("genre-{}", id(9300 + *n as u32))), 1usize)).is_some_and(|card| card.focused() == Some(true) && card.visible())))
+    };
+    t.cx.simulate_keystrokes("down right");
+    assert_eq!(on(t.cx), Some(0));
+    for n in 1..10 {
+        t.cx.simulate_keystrokes("down");
+        assert_eq!(on(t.cx), Some(n));
+    }
+    t.cx.simulate_keystrokes("down");
+    t.until("the next row", |cx| on(cx) == Some(10));
+    t.cx.simulate_keystrokes("down down down up");
+    assert_eq!(on(t.cx), Some(11));
 }

@@ -37,6 +37,7 @@ use crate::look::material::Palette;
 use crate::look::pictures::{Source, picture};
 use crate::look::rows::{keys_of, mark_button};
 use crate::look::shelves::{self, Shelf, row_title};
+use crate::look::walk;
 use crate::words::{TEXTS, tr};
 
 /// The picture of an episode in a list.
@@ -57,7 +58,8 @@ enum Row {
 enum Drawn {
     Shelf(Box<Shelf>),
     Grid(Grid),
-    Rows { rows: Rc<Vec<Row>>, heights: Rc<Vec<Pixels>> },
+    /// `tops`: how far down each item is. `place`: where they were drawn last.
+    Rows { rows: Rc<Vec<Row>>, heights: Rc<Vec<Pixels>>, tops: Vec<Pixels>, place: Rc<Cell<Point<Pixels>>> },
     Text(SharedString),
     Failed,
 }
@@ -160,8 +162,29 @@ impl List {
                 rows
             }
         };
+        let (mut tops, mut down) = (vec![px(0.); items.len()], px(0.));
+        for (row, height) in &rows {
+            if let Row::Item(n) = row {
+                tops[*n] = down;
+            }
+            down += *height;
+        }
         let (rows, heights) = rows.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
-        Drawn::Rows { rows: Rc::new(rows), heights: Rc::new(heights) }
+        Drawn::Rows { rows: Rc::new(rows), heights: Rc::new(heights), tops, place: Rc::default() }
+    }
+
+    /// For the arrow keys.
+    pub fn part(&self) -> walk::Part<'_> {
+        match &self.drawn {
+            Drawn::Shelf(shelf) => shelf.part(),
+            Drawn::Grid(grid) => grid.part(),
+            // (Headings are never last.)
+            Drawn::Rows { heights, tops, place, .. } => {
+                let card = size(px(0.), heights.last().copied().unwrap_or_default());
+                walk::Part { many: tops.len(), columns: 1, from: place.get(), card, lines: Some(tops), row: None }
+            }
+            Drawn::Text(_) | Drawn::Failed => walk::Part::default(),
+        }
     }
 
     fn may_move(&self) -> bool {
@@ -199,8 +222,8 @@ impl DetailsPage {
         let body = match &list.drawn {
             Drawn::Shelf(_) => return shelves::shelf(self, n, cx),
             Drawn::Grid(_) => grid::grid(self, n, cx)?,
-            Drawn::Rows { rows, heights } => {
-                let (rows, may_move) = (rows.clone(), list.may_move());
+            Drawn::Rows { rows, heights, place, .. } => {
+                let (rows, place, may_move) = (rows.clone(), place.clone(), list.may_move());
                 let lines = long(heights.clone(), move |range, window, cx| {
                     page.update(cx, |this, cx| {
                         let line = |row: &Row| match row {
@@ -211,7 +234,7 @@ impl DetailsPage {
                     })
                 });
                 // The first word lines up with the title.
-                let body = div().relative().mx(px(-10.)).child(lines);
+                let body = div().on_children_prepainted(move |lines, _, _| place.set(lines[0].origin)).relative().mx(px(-10.)).child(lines);
                 if may_move { self.order(n, body, p, cx) } else { body }
             }
             Drawn::Text(words) => div().max_w(px(820.)).text_sm().line_height(px(24.)).child(words.clone()),
@@ -247,6 +270,7 @@ impl DetailsPage {
         };
         let id = ElementId::from((SharedString::from(section.row.id.clone()), i));
         let (keys, here) = keys_of(&id, window, cx);
+        self.walk.arrives(at, &keys, window, cx);
         // Where it was drawn, for a menu that is opened by a key.
         let (place, moves) = (Rc::new(Cell::new(Point::default())), list.may_move());
         let drawn = place.clone();

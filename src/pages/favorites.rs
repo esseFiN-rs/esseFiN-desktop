@@ -16,6 +16,7 @@ use crate::look::lists::problem;
 use crate::look::material::Material as _;
 use crate::look::pictures::Gallery;
 use crate::look::shelves::{self, Shelf, Shelves};
+use crate::look::walk::{self, Part, Walk};
 use crate::look::widgets::{empty_state, headline, scroll_page};
 use crate::words::tr;
 
@@ -26,6 +27,7 @@ pub struct FavoritesPage {
     rows: ItemRows,
     scroll: ScrollHandle,
     focus: FocusHandle,
+    walk: Walk,
     _following: Task<()>,
 }
 
@@ -56,7 +58,8 @@ impl FavoritesPage {
             }
         });
         let state = FavoritesState { loading: true, ..Default::default() };
-        Self { favorites, session, state, rows: ItemRows::default(), scroll: ScrollHandle::new(), focus: cx.focus_handle(), _following }
+        let focus = cx.focus_handle();
+        Self { favorites, session, state, rows: ItemRows::default(), scroll: ScrollHandle::new(), walk: Walk::new(&focus), focus, _following }
     }
 }
 
@@ -65,6 +68,15 @@ impl Cards for FavoritesPage {
         if let Some(said) = self.rows.touched(&self.session, at, how) {
             cx.emit(said);
         }
+    }
+    fn walk(&self) -> &Walk {
+        &self.walk
+    }
+    fn view(&self) -> (&ScrollHandle, Pixels) {
+        (&self.scroll, px(0.))
+    }
+    fn part(&self, n: usize) -> Option<Part<'_>> {
+        self.rows.shelves.get(n).map(Shelf::part)
     }
 }
 
@@ -100,7 +112,7 @@ impl Render for FavoritesPage {
         let nothing = self.state.nothing.map(|text| empty_state(Lucide::Heart, &tr(text), "", p).id("nothing").test_support());
         let rows: Vec<_> = (0..self.rows.shelves.len()).filter_map(|n| shelves::shelf(self, n, cx)).collect();
         let page = scroll_page("favorites", &self.scroll).child(headline(tr("Favorites"))).children(problem).children(nothing).children(rows);
-        div().size_full().min_h_0().flex().flex_col().track_focus(&self.focus).child(page)
+        div().size_full().min_h_0().flex().flex_col().track_focus(&self.focus).on_key_down(cx.listener(walk::key)).child(page)
     }
 }
 
@@ -133,6 +145,13 @@ mod tests {
             })
             .detach();
         });
+        page.update_in(t.cx, |page, window, cx| page.focus.focus(window, cx));
+        t.cx.simulate_keystrokes("down");
+        t.cx.update(|window, cx| {
+            assert_eq!(window.find(("fav-Movie", 0usize)).focused(), Some(true));
+            window.press("enter", cx);
+        });
+        t.until("the film", |_| heard.borrow().iter().any(|to| to.starts_with("/details")));
         t.cx.update(|window, cx| window.click(("see-all", 0usize), cx));
         t.until("the list", |_| heard.borrow().iter().any(|to| to.contains("Movie")));
     }

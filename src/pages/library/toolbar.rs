@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::{LibraryPage, text};
 use crate::look::lists::{Choices, OnPick, filter_chip};
 use crate::look::material::Palette;
+use crate::look::walk;
 use crate::look::widgets::{headline_text, icon_button};
 use crate::words::tr;
 
@@ -103,9 +104,16 @@ impl LibraryPage {
     pub fn tabs(&self, p: Palette, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let tabs = &self.state.tabs;
         (tabs.len() > 1).then(|| {
-            h_flex().flex_none().px_8().pb_4().gap_2().flex_wrap().children(tabs.iter().enumerate().map(|(n, name)| {
+            let chips = tabs.iter().enumerate().map(|(n, name)| {
                 filter_chip(("library-tab", n), tr(name), self.state.tab == n, p).on_click(cx.listener(move |this, _, _, _| this.library.show_tab(n))).test_support()
-            }))
+            });
+            // From the one that was chosen the arrow leads to what it shows.
+            let down = cx.listener(|this, press: &KeyDownEvent, window, cx| {
+                if press.keystroke.key == "down" && !press.keystroke.modifiers.modified() && walk::enter(this, window, cx) {
+                    cx.stop_propagation();
+                }
+            });
+            h_flex().flex_none().px_8().pb_4().gap_2().flex_wrap().on_key_down(down).children(chips)
         })
     }
 }

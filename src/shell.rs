@@ -21,7 +21,7 @@ use essefin_engine::updates::{State as Newer, Updates};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem, ShowContextMenu};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
@@ -34,6 +34,7 @@ use crate::look::mark::mark;
 use crate::look::material::{self, DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
+use crate::look::walk;
 use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header, progress};
 use crate::pages::{AnyPage, Page, Said};
 use crate::pages::details::DetailsPage;
@@ -101,6 +102,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-left", GoBack, Some("Shell")),
         KeyBinding::new("alt-right", GoForward, Some("Shell")),
         KeyBinding::new("f11", ToggleFullscreen, Some("Shell")),
+        // The key for it, beside Shift and F10.
+        KeyBinding::new("menu", ShowContextMenu, Some("Shell")),
         KeyBinding::new("/", Find, Some("Shell && !Input")),
         KeyBinding::new(if MAC { "cmd-f" } else { "ctrl-f" }, Find, Some("Shell")),
         KeyBinding::new("ctrl-shift-d", ToggleDebug, None),
@@ -487,8 +490,8 @@ impl Shell {
                 cx.subscribe_in(&menus, window, |this, _, Note(note): &Note, window, cx| note.take().into_iter().for_each(|note| this.note(note, window, cx))).detach();
                 (self.player, self.mpv, self.menus) = (Some(player), Some(mpv), Some(menus));
                 self._saving = Self::follow_saving(&session, window, cx);
-                let folder = self.home_folder();
-                let home = cx.new(|cx| HomePage::new(session.clone(), Some(folder), window, cx));
+                let (folder, keys) = (self.home_folder(), self.focus.clone());
+                let home = cx.new(|cx| HomePage::new(session.clone(), Some(folder), &keys, window, cx));
                 // The rail has the libraries that home finds.
                 cx.observe(&home, |_, _, cx| cx.notify()).detach();
                 self.home_colour = None;
@@ -521,6 +524,11 @@ impl Shell {
         window.activate_window();
         config.close();
         false
+    }
+
+    #[cfg(test)]
+    pub fn home(&self) -> Option<Entity<HomePage>> {
+        if let Stage::SignedIn(_, home) = &self.stage { Some(home.clone()) } else { None }
     }
 
     /// Where the home page is kept for the next start: beside what the player keeps.
@@ -1323,6 +1331,11 @@ impl Shell {
             .relative()
             .key_context("Shell")
             .track_focus(&self.focus)
+            // (What has the keys on the home page while no card has them is this.)
+            .on_key_down(cx.listener(|this, press: &KeyDownEvent, window, cx| match &this.stage {
+                Stage::SignedIn(_, home) if this.welcome.is_none() && *this.places.now() == HOME => home.update(cx, |home, cx| walk::key(home, press, window, cx)),
+                _ => {}
+            }))
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.back(window, cx)))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| this.forward(window, cx)))
             .on_action(cx.listener(Self::find))

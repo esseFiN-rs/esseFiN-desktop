@@ -18,6 +18,7 @@ use super::cards::{Cards, Pick, Spot, Touched, progress_bar};
 use super::icons::icon_for;
 use super::material::Palette;
 use super::pictures::{Source, picture};
+use super::walk::Walk;
 use crate::words::tr;
 
 /// How high a row is, and the words above the first one of a group.
@@ -30,6 +31,7 @@ pub struct Row<'a> {
     pub model: &'a ListRow,
     pub pick: Pick,
     pub client: &'a Client,
+    pub walk: &'a Walk,
 }
 
 /// "A", "2011", "Unrated": what the rows under it have in common.
@@ -47,9 +49,10 @@ pub fn keys_of(row: &ElementId, window: &mut Window, cx: &mut App) -> (FocusHand
 
 impl Row<'_> {
     pub fn draw<T: Cards>(self, p: Palette, window: &mut Window, cx: &mut Context<T>) -> impl IntoElement + use<T> {
-        let Row { id, at, model, pick, client } = self;
+        let Row { id, at, model, pick, client, walk } = self;
         let source = model.picture.clone().map(|url| Source { client: client.clone(), url, width: 0 });
         let (keys, here) = keys_of(&id, window, cx);
+        walk.arrives(at, &keys, window, cx);
         let cx = &*cx;
         let mut lines = model.lines.iter().filter(|l| !l.is_empty()).cloned();
         let name = lines.clone().collect::<Vec<_>>().join(", ");

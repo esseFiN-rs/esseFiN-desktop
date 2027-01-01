@@ -46,7 +46,7 @@ their own yet, only on a rented one without a graphics card.
   `playerctl`.
 - **The screen stays on** while a video plays, and the computer awake.
 - **Keyboard shortcuts** for everything common. Press F1 or ? in the app to
-  list them.
+  list them. The arrow keys go from card to card.
 
 Still to come: music, books and photos, looking up Japanese words while you watch,
 live TV, watching together, remote control, and the server's own settings.

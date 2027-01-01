@@ -21,6 +21,7 @@ const SEASON_2: u32 = 2022;
 /// The episodes of the first season follow it.
 const EPISODES: u32 = 5000;
 const PLAYLIST: u32 = 6001;
+const COLLECTION: u32 = 6002;
 const PERSON: u32 = 9001;
 
 fn id(n: u32) -> String {
@@ -365,6 +366,48 @@ fn the_marks_of_a_line_are_reached_by_tab(cx: &mut TestAppContext) {
     s.t.cx.simulate_keystrokes("tab");
     assert!(!on(s.t.cx, 0) && on(s.t.cx, 1) && !marks(s.t.cx, 0) && marks(s.t.cx, 1));
     assert_eq!(s.t.cx.update(|window, _| trial::nameless(window)), Vec::<String>::new());
+}
+
+/// Through lines, lines with headings, shelves and grids, and back.
+#[gpui_kit::test]
+fn the_arrows_go_through_all_lists(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.more(24);
+    fake.harbor();
+    for (n, lines) in [(SEASON_1, 24), (PLAYLIST, 3), (HARBOR, 0), (COLLECTION, 0), (LONG, 0)] {
+        let mut s = open(fake.clone(), n, cx);
+        let page = s.t.page.clone();
+        s.t.until(&format!("all of {n}"), |cx| page.read_with(cx, |page, _| !page.state.loading && page.lists.iter().any(|list| list.part().many > 0)));
+        s.t.cx.run_until_parked();
+        page.update_in(s.t.cx, |page, window, cx| page.focus.focus(window, cx));
+        let ids: Vec<_> = page.read_with(s.t.cx, |page, _| page.lists.iter().map(|list| (list.section.row.id.clone(), list.part().many)).collect());
+        let mut press = |key: &str| {
+            s.t.cx.simulate_keystrokes(key);
+            let view = page.read_with(s.t.cx, |page, _| page.scroll.bounds());
+            s.t.cx.update(|window, _| {
+                let whole = |(id, n): &(String, usize)| {
+                    let card = window.try_find((gpui_kit::SharedString::from(id.clone()), *n));
+                    card.is_some_and(|card| card.focused() == Some(true) && card.bounds().top() >= view.top() && card.bounds().bottom() <= view.bottom())
+                };
+                ids.iter().flat_map(|(id, many)| (0..*many).map(move |n| (id.clone(), n))).find(whole)
+            })
+        };
+        let mut seen: Vec<_> = vec![press("down").expect("a card")];
+        loop {
+            let next = press("down").unwrap_or_else(|| panic!("none after {seen:?}"));
+            if seen.last() == Some(&next) {
+                break;
+            }
+            seen.push(next);
+        }
+        let mut lists: Vec<_> = seen.iter().map(|(id, _)| id.clone()).collect();
+        lists.dedup();
+        let all: Vec<_> = ids.iter().filter(|(_, many)| *many > 0).map(|(id, _)| id.clone()).collect();
+        assert!(all.ends_with(&lists) && !lists.is_empty(), "{lists:?} of {all:?}");
+        assert!((0..lines).all(|n| seen.contains(&("List0".to_owned(), n))), "{seen:?}");
+        let back: Vec<_> = (1..seen.len()).map(|_| press("up").expect("a card").0).collect();
+        assert!(back.iter().rev().eq(seen[..seen.len() - 1].iter().map(|(id, _)| id)), "{back:?} after {seen:?}");
+    }
 }
 
 #[gpui_kit::test]

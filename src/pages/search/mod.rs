@@ -26,6 +26,7 @@ use crate::look::lists::problem;
 use crate::look::material::{Material as _, Palette};
 use crate::look::pictures::Gallery;
 use crate::look::shelves::{self, Shelf, Shelves, row_title};
+use crate::look::walk::{self, Part, Walk};
 use crate::look::widgets::{empty_state, headline, scroll_page};
 use crate::shell;
 use crate::words::{tr, tr_with};
@@ -49,6 +50,7 @@ pub struct SearchPage {
     frame: (f32, f32),
     scroll: ScrollHandle,
     focus: FocusHandle,
+    walk: Walk,
     _following: Task<()>,
 }
 
@@ -75,6 +77,7 @@ impl SearchPage {
                 }
             }
         });
+        let focus = cx.focus_handle();
         Self {
             search,
             session,
@@ -84,7 +87,8 @@ impl SearchPage {
             grids: Vec::new(),
             frame: (0., 0.),
             scroll: ScrollHandle::new(),
-            focus: cx.focus_handle(),
+            walk: Walk::new(&focus),
+            focus,
             _following,
         }
     }
@@ -110,10 +114,12 @@ impl SearchPage {
         self.search.enter()
     }
 
-    /// The keys go from the field to the first thing on the page.
+    /// The keys go from the field to the first card, or to what else is on the page.
     pub fn take_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window, cx);
-        window.focus_next(cx);
+        if !walk::enter(self, window, cx) {
+            self.focus.focus(window, cx);
+            window.focus_next(cx);
+        }
     }
 
     /// The text or the place is another one: so is the address of the page.
@@ -305,6 +311,15 @@ impl Cards for SearchPage {
             cx.emit(said);
         }
     }
+    fn walk(&self) -> &Walk {
+        &self.walk
+    }
+    fn view(&self) -> (&ScrollHandle, Pixels) {
+        (&self.scroll, px(0.))
+    }
+    fn part(&self, n: usize) -> Option<Part<'_>> {
+        self.grid(n).map(Grid::part).or_else(|| self.shelf(n).map(Shelf::part))
+    }
 }
 
 impl Shelves for SearchPage {
@@ -341,12 +356,13 @@ impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
         if self.frame != Self::measure(window) {
+            self.walk.stay(window, cx);
             self.make(window, cx);
         }
         let p = cx.m3();
         let parts = if self.state.is_empty() { self.beginnings(p, cx) } else { self.found(p, cx) };
         let page = scroll_page("search", &self.scroll).child(self.head(p, cx)).children(parts);
-        div().size_full().min_h_0().flex().flex_col().track_focus(&self.focus).child(page)
+        div().size_full().min_h_0().flex().flex_col().track_focus(&self.focus).on_key_down(cx.listener(walk::key)).child(page)
     }
 }
 

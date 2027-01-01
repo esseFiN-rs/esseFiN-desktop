@@ -16,6 +16,8 @@ use gpui_kit::*;
 use super::icons::icon_for;
 use super::material::Palette;
 use super::pictures::{Source, picture};
+use super::rows::keys_of;
+use super::walk::{Part, Walk};
 use crate::words::tr;
 
 /// Around a card's picture, so that the hover tint shows.
@@ -85,6 +87,16 @@ pub enum Touched {
 /// A page that shows cards.
 pub trait Cards: Sized + 'static {
     fn touched(&mut self, at: Spot, how: Touched, window: &mut Window, cx: &mut Context<Self>);
+    /// Where the arrow keys are among them.
+    fn walk(&self) -> &Walk;
+    /// What scrolls the page, and how much of its foot is covered.
+    fn view(&self) -> (&ScrollHandle, Pixels);
+    /// Part `n` of the page, for the arrow keys; none: there are no more.
+    fn part(&self, n: usize) -> Option<Part<'_>>;
+    /// The arrow keys are at the end. Whether there will be more.
+    fn more(&self) -> bool {
+        false
+    }
 }
 
 /// Whether several cards can be selected here.
@@ -120,11 +132,15 @@ pub struct Card<'a> {
     pub boxed: bool,
     pub dress: Dress,
     pub client: &'a Client,
+    pub walk: &'a Walk,
 }
 
 impl Card<'_> {
-    pub fn draw<T: Cards>(self, p: Palette, cx: &Context<T>) -> impl IntoElement + use<T> {
-        let Card { id, at, model, picture: shape, pick, boxed, dress, client } = self;
+    pub fn draw<T: Cards>(self, p: Palette, window: &mut Window, cx: &mut Context<T>) -> impl IntoElement + use<T> {
+        let Card { id, at, model, picture: shape, pick, boxed, dress, client, walk } = self;
+        let (keys, _) = keys_of(&id, window, cx);
+        walk.arrives(at, &keys, window, cx);
+        let cx = &*cx;
         let person = dress == Dress::Person;
         let corner = if person { px(shape.width.min(shape.height) / 2.) } else { CORNER };
         let source = model.image_url.clone().map(|url| Source { client: client.clone(), url, width: 0 });
@@ -170,8 +186,6 @@ impl Card<'_> {
             .p(px(RIM - 2.))
             .rounded(px(20.))
             .cursor_pointer()
-            .focusable()
-            .tab_stop(true)
             .border_2()
             .border_color(transparent_black())
             .focus_visible(|s| s.border_color(p.primary))
@@ -269,6 +283,7 @@ impl Card<'_> {
                     .children(lines.map(|t| div().text_xs().line_height(px(16.)).text_color(p.on_surface_variant).truncate().child(t))),
             )
             .test_support()
+            .track_focus(&keys)
             // (Scrolled to when Tab gets to it.)
             .a11y_disabled(false)
     }
