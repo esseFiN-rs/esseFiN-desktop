@@ -21,6 +21,7 @@ use super::controls::{Controls, TEXT};
 use super::field::Field;
 use super::fit::Fit;
 use super::menu::Row;
+use super::repeats::Repeats;
 use super::scroll_bar::Scroll;
 use super::style::Style;
 use crate::words::tr;
@@ -95,6 +96,7 @@ pub struct Finding {
     more: Option<More>,
     /// "Yes" is meant, and not "No".
     yes: bool,
+    repeats: Repeats,
     scroll: Scroll,
     /// Where it is, and the rows that have a menu.
     all: Rc<Cell<Bounds<Pixels>>>,
@@ -142,6 +144,7 @@ impl Finding {
             keys: false,
             more: None,
             yes: true,
+            repeats: Repeats::of(cx),
             scroll: Scroll::default(),
             all: Rc::default(),
             rows: Rc::default(),
@@ -304,6 +307,8 @@ impl Render for Finding {
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| this.leave_field(-1, window, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, window, cx| this.leave_field(1, window, cx)))
             .on_key_down(cx.listener(Self::key))
+            // (Before the click that Enter makes of it, which ends here.)
+            .capture_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| this.repeats.release(e, cx.background_executor().now())))
             .child(canvas(move |bounds, _, _| all.set(bounds), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
             .child(self.head(window, cx))
             .children(self.item_line())

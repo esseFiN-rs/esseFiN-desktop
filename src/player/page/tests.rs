@@ -227,7 +227,7 @@ fn a_held_key_of_mpv_goes_on(cx: &mut TestAppContext) {
         up(&mut w, "y");
         w.after(40);
         std::thread::sleep(Duration::from_millis(50));
-        if w.t.page.read_with(w.t.cx, |p, _| p.let_go) {
+        if w.t.page.read_with(w.t.cx, |p, _| p.let_go.is_some()) {
             break;
         }
     }
@@ -240,6 +240,46 @@ fn a_held_key_of_mpv_goes_on(cx: &mut TestAppContext) {
         up(&mut w, "y");
     }
     w.until("two steps", |s| s.speed == speed + 0.5);
+    // Letting it go says nothing of another key, which is held by then.
+    for x11 in [false, true] {
+        w.t.page.update(w.t.cx, |p, _| p.repeats = Repeats::new(!x11));
+        let (paused, speed) = (w.state().paused, w.state().speed);
+        down(&mut w, "y", false);
+        down(&mut w, "space", false);
+        up(&mut w, "y");
+        for _ in 0..3 {
+            down(&mut w, "space", !x11);
+        }
+        up(&mut w, "space");
+        w.until("another step", |s| s.speed > speed);
+        std::thread::sleep(Duration::from_millis(150));
+        w.t.cx.run_until_parked();
+        assert!(w.state().paused != paused, "x11: {x11}");
+        w.after(40);
+    }
+}
+
+/// It opens a row of the menu, and does not choose from what that shows.
+#[gpui_kit::test]
+fn a_held_key_in_a_menu(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.film(1);
+    for x11 in [false, true] {
+        w.t.page.update(w.t.cx, |p, _| p.repeats = Repeats::new(!x11));
+        w.t.cx.update(|window, cx| window.click("settings", cx));
+        w.t.until("the menu", |cx| cx.update(|window, _| window.try_find("menu").is_some()));
+        // (The first row has rows of its own.)
+        w.t.cx.simulate_keystrokes("down");
+        up(&mut w, "down");
+        hold(&mut w, "enter", x11);
+        assert!(w.there("menu") && w.there("menu-back"), "x11: {x11}");
+        for _ in 0..2 {
+            w.t.cx.simulate_keystrokes("escape");
+            up(&mut w, "escape");
+            w.after(40);
+        }
+        assert!(!w.there("menu"));
+    }
 }
 
 /// The bars have keys of their own.

@@ -137,6 +137,7 @@ impl Finding {
     }
 
     pub(super) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let again = self.repeats.press(e, cx.background_executor().now());
         let (key, held) = (e.keystroke.key.as_str(), &e.keystroke.modifiers);
         let menu = key == "menu" || key == "f10" && held.shift;
         if held.control || held.alt || held.platform || held.shift && !menu {
@@ -152,12 +153,16 @@ impl Finding {
             }
             return;
         }
+        // Held down it is one press: it does not choose from what comes up, or say yes to it.
+        if again && (menu || matches!(key, "enter" | "space")) {
+            return cx.stop_propagation();
+        }
         let its = if self.state.question.is_some() {
             self.question_key(key, cx)
         } else if self.more.is_some() {
             self.menu_key(key, cx)
         } else {
-            self.list_key(if menu { "menu" } else { key }, e.is_held, window, cx)
+            self.list_key(if menu { "menu" } else { key }, window, cx)
         };
         if its {
             cx.notify();
@@ -190,7 +195,7 @@ impl Finding {
         true
     }
 
-    fn list_key(&mut self, key: &str, held: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn list_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let row = self.row.filter(|_| self.spot == Spot::Rows).and_then(|row| self.state.rows.get(row));
         let more = row.is_some_and(|row| row.more);
         match key {
@@ -211,10 +216,7 @@ impl Finding {
                     (Spot::Action, _) if self.keys => Press::Retry,
                     _ => return false,
                 };
-                // (Held down it is one press.)
-                if !held {
-                    cx.emit(press);
-                }
+                cx.emit(press);
             }
             _ => return false,
         }

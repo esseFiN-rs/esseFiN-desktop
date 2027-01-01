@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{App, KeyDownEvent, KeyUpEvent, Keystroke};
+use gpui_kit::{App, KeyDownEvent, KeyUpEvent};
 
 /// A key that is held comes again sooner than this. Later it was let go where nobody saw it.
 const AGAIN: Duration = Duration::from_secs(2);
@@ -18,7 +18,13 @@ pub struct Repeats {
     /// comes between those of a key that is held.
     told: bool,
     /// What went down last, and until when it is a repeat if it comes again.
-    last: Rc<RefCell<Option<(Keystroke, Instant)>>>,
+    last: Rc<RefCell<Option<(String, Instant)>>>,
+}
+
+/// Where Shift and a key type a sign, the key has another name without Shift.
+fn same(down: &str, up: &str) -> bool {
+    let one = |key: &str| key.chars().count() == 1;
+    down == up || one(down) && one(up) && down.to_lowercase() == down.to_uppercase()
 }
 
 impl Repeats {
@@ -36,14 +42,12 @@ impl Repeats {
         if self.told || e.keystroke.key.is_empty() {
             return e.is_held;
         }
-        let last = self.last.replace(Some((e.keystroke.clone(), now + AGAIN)));
-        last.is_some_and(|(key, until)| key.key == e.keystroke.key && now < until)
+        let last = self.last.replace(Some((e.keystroke.key.clone(), now + AGAIN)));
+        last.is_some_and(|(key, until)| key == e.keystroke.key && now < until)
     }
 
     pub fn release(&self, e: &KeyUpEvent, now: Instant) {
-        let up = &e.keystroke;
-        // (Let go after Shift, it has another name.)
-        if let Some((key, until)) = &mut *self.last.borrow_mut() && (key.key == up.key || key.modifiers.shift && !up.modifiers.shift) {
+        if let Some((key, until)) = &mut *self.last.borrow_mut() && same(key, &e.keystroke.key) {
             *until = now + AT_ONCE;
         }
     }
@@ -51,6 +55,8 @@ impl Repeats {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::Keystroke;
+
     use super::*;
 
     fn down(key: &'static str, is_held: bool) -> KeyDownEvent {
@@ -99,9 +105,17 @@ mod tests {
 
     #[test]
     fn shift_may_go_up_first() {
+        // (Of a sign the desktop does not say that Shift was down.)
+        for (sign, key) in [(">", "."), ("}", "]"), ("!", "1")] {
+            let (repeats, now) = (Repeats::new(false), Instant::now());
+            assert!(!repeats.press(&down(sign, false), now));
+            repeats.release(&up(key), now);
+            assert!(!repeats.press(&down(sign, false), now + AT_ONCE), "{sign}");
+        }
+        // Another letter that goes up is not this one.
         let (repeats, now) = (Repeats::new(false), Instant::now());
-        assert!(!repeats.press(&down("shift->", false), now));
-        repeats.release(&up("."), now);
-        assert!(!repeats.press(&down("shift->", false), now + AT_ONCE));
+        assert!(!repeats.press(&down("f", false), now));
+        repeats.release(&up("m"), now);
+        assert!(repeats.press(&down("f", false), now + AT_ONCE));
     }
 }

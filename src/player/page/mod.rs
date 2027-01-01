@@ -137,8 +137,8 @@ pub struct PlayerPage {
     repeats: Repeats,
     /// The key that went down last is held, and came again.
     held: bool,
-    /// mpv heard that the key went up which did so last.
-    let_go: bool,
+    /// mpv heard that this key went up.
+    let_go: Option<String>,
     told: Around,
     /// What the engine knows of the window, and of how the playback info lies in it.
     told_window: Option<essefin_engine::video::player::info::Window>,
@@ -317,7 +317,7 @@ impl PlayerPage {
             backspace: false,
             repeats: Repeats::of(cx),
             held: false,
-            let_go: false,
+            let_go: None,
             told: Around::default(),
             told_window: None,
             told_layout: None,
@@ -758,13 +758,13 @@ impl PlayerPage {
 
     /// Comes before everybody else's look at the key.
     fn goes_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.held = self.repeats.press(e, cx.background_executor().now());
+        let held = self.repeats.press(e, cx.background_executor().now());
+        // (What mpv heard go up goes down anew for it, also when that was at once.)
+        self.held = self.let_go.take_if(|key| *key == e.keystroke.key).is_none() && held;
         let repeats = self.settings.get_bool("main", "enableInputRepeat");
-        if self.held && self.controls.read(cx).has_enough(&e.keystroke.key, repeats, window) {
+        if self.held && self.controls.read(cx).has_enough(&e.keystroke.key, repeats, window, cx) {
             cx.stop_propagation();
         }
-        // (For mpv it goes down anew then, also when it was let go and pressed at once.)
-        self.held &= !std::mem::take(&mut self.let_go);
     }
 
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -882,8 +882,8 @@ impl Render for PlayerPage {
             .capture_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| this.repeats.release(e, cx.background_executor().now())))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.key(e, window, cx)))
             .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
-                this.let_go = this.player.key_up(name(&e.keystroke), mods(&e.keystroke.modifiers));
-                if this.let_go {
+                if this.player.key_up(name(&e.keystroke), mods(&e.keystroke.modifiers)) {
+                    this.let_go = Some(e.keystroke.key.clone());
                     cx.stop_propagation();
                 }
             }))

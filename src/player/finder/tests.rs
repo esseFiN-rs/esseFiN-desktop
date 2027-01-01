@@ -2,11 +2,12 @@ use std::sync::Arc;
 
 use essefin_engine::video::player::{FinderMark, FinderQuestion, FinderRow, FinderState, FinderView};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px};
+use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 
 use super::super::menu::Row;
 use super::super::offers::Skip;
 use super::super::osd::{Ask, Osd};
+use super::super::repeats::Repeats;
 use super::super::seen::{Seen, open, osd};
 use super::super::style::Style;
 use super::Press;
@@ -290,6 +291,31 @@ fn it_asks_before_it_saves(cx: &mut TestAppContext) {
     assert_eq!(s.marked(), None);
     s.finds(results());
     assert!(s.place("finder-question").is_none());
+}
+
+/// Neither once more, nor for what comes up meanwhile. X11 does not say that it is only held.
+#[gpui_kit::test]
+fn a_held_key_presses_once(cx: &mut TestAppContext) {
+    let mut s = open(cx, osd(), 1280., 720.);
+    let question = FinderQuestion { title: "Remove these subtitles?".into(), text: String::new(), yes: "Remove".into(), no: "Cancel".into() };
+    for x11 in [false, true] {
+        s.finds(results());
+        s.tell(|c, cx| c.finder_view().update(cx, |finder, _| finder.repeats = Repeats::new(!x11)));
+        s.keys("home down down enter");
+        assert_eq!(s.wants(), [choose("s:1")]);
+        s.after(40);
+        let held = KeyDownEvent { keystroke: Keystroke::parse("enter").unwrap(), is_held: !x11, prefer_character_input: false };
+        s.t.cx.simulate_event(KeyDownEvent { is_held: false, ..held.clone() });
+        s.t.cx.simulate_event(held.clone());
+        assert_eq!(s.wants(), [choose("s:1")]);
+        s.finds(FinderState { question: Some(Arc::new(question.clone())), ..results() });
+        s.t.cx.simulate_event(held);
+        assert!(s.wants().is_empty(), "x11: {x11}");
+        s.t.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").unwrap() });
+        s.after(40);
+        s.keys("enter");
+        assert_eq!(s.wants(), [Press::Answer(true)], "pressed anew");
+    }
 }
 
 /// Everything else keeps to what is left of the window.
