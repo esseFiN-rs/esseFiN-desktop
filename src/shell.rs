@@ -570,9 +570,11 @@ impl Shell {
         if self.shortcuts.is_some() {
             return;
         }
+        // (It would lie over the sheet. What had the keys in it is gone then.)
+        let panel = self.together.as_ref().is_some_and(|together| together.update(cx, |together, cx| together.close(cx)));
         let sheet = cx.new(Shortcuts::new);
         cx.subscribe_in(&sheet, window, |this, _, _: &Closed, window, cx| this.close_shortcuts(window, cx)).detach();
-        let before = window.focused(cx).map(|focus| focus.downgrade());
+        let before = window.focused(cx).filter(|_| !panel).map(|focus| focus.downgrade());
         sheet.focus_handle(cx).focus(window, cx);
         self.shortcuts = Some((sheet, before));
         self.cover_the_video(true, window, cx);
@@ -1682,7 +1684,7 @@ mod tests {
         let films = Route::Library { kind: LibraryKind::Movies, parent_id: Some(format!("{:032x}", 15)), collection_type: None, tab: Some(0) };
         shell.update_in(t.cx, |shell, window, cx| shell.go(films, window, cx));
         t.until("the films", |cx| cx.update(|window, _| window.try_find(("card", 0usize)).is_some()));
-        fake.rule(Rule { path: "/Items?limit=300".into(), delay: Duration::from_millis(900), ..Default::default() });
+        fake.rule(Rule { path: "/Items?limit=300".into(), delay: Duration::from_secs(3), ..Default::default() });
         t.cx.update(|window, cx| window.click("play-all", cx));
         t.until("the question what to play", |_| fake.seen().iter().any(|r| r.path == "/Items" && r.query.contains("limit=300")));
         t.cx.simulate_keystrokes("alt-left");
@@ -1694,7 +1696,7 @@ mod tests {
             state.playing.and_then(|playing| playing.item.name.clone())
         };
         t.until("the film", |cx| playing(cx).as_deref() == Some("Film 1"));
-        let end = std::time::Instant::now() + Duration::from_millis(1300);
+        let end = std::time::Instant::now() + Duration::from_millis(3400);
         t.until("the late answer", |cx| {
             assert_eq!(playing(cx).as_deref(), Some("Film 1"));
             std::time::Instant::now() > end

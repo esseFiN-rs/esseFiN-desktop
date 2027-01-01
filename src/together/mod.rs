@@ -16,6 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
+use crate::look::wait;
 use crate::look::widgets::{icon_button, setting_row};
 use crate::words::{tr, tr_with};
 
@@ -35,6 +36,8 @@ pub struct Together {
     /// None: the server was not asked yet.
     groups: Option<Vec<Group>>,
     open: bool,
+    /// The panel has the keys once the button that had them does its work: that one goes.
+    focus: FocusHandle,
     /// The server is asked for something, and did not do it the last time.
     busy: bool,
     failed: bool,
@@ -60,6 +63,7 @@ impl Together {
             state: GroupState::default(),
             groups: None,
             open: false,
+            focus: cx.focus_handle(),
             busy: false,
             failed: false,
             _following,
@@ -103,6 +107,13 @@ impl Together {
         cx.notify();
     }
 
+    /// Something else lies over the window from now on. True: it was open.
+    pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.open;
+        self.turn(false, cx);
+        open
+    }
+
     /// Asks for the groups there are, again and again while they can be seen.
     fn look(&mut self, cx: &mut Context<Self>) {
         let player = self.player.clone();
@@ -143,36 +154,46 @@ impl Together {
         cx.notify();
     }
 
-    fn create(&mut self, cx: &mut Context<Self>) {
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
         let (player, user) = (self.player.clone(), self.session.user());
         let name = tr_with("SyncPlayGroupDefaultTitle", &[user.name.as_deref().unwrap_or_default()]);
         self.asks(async move { player.together().create(name.into()).await }, cx);
     }
 
-    fn join(&mut self, id: String, cx: &mut Context<Self>) {
+    fn join(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
         let player = self.player.clone();
         self.asks(async move { player.together().join(id).await }, cx);
     }
 
-    /// The player opens over all this.
+    /// The player opens over all this. What was clicked before does not come after it.
     fn come_back(&mut self, cx: &mut Context<Self>) {
+        wait::stops(cx);
         self.player.together().come_back();
         self.turn(false, cx);
     }
 
+    /// What was clicked was meant for the group, as the engine has it too.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        wait::stops(cx);
+        self.player.together().leave();
+    }
+
     /// Those there are, and a way to one more.
     fn outside(&self, p: Palette, cx: &mut Context<Self>) -> Div {
-        let said = |text: SharedString| div().text_sm().text_color(p.on_surface_variant).child(text);
+        let said = |text: SharedString| div().id(text.clone()).role(Role::Label).aria_label(text.clone()).text_sm().text_color(p.on_surface_variant).child(text);
         let groups: Vec<_> = self.groups.iter().flatten().enumerate().map(|(n, group)| {
             let id = group.id.clone();
             line(Lucide::Users, group.name.clone().into(), group.people.join(", ").into(), p)
                 .id(("group", n))
                 .test_support()
-                .child(pill(("group-join", n), tr("TogetherJoin")).disabled(self.busy).on_click(cx.listener(move |this, _, _, cx| this.join(id.clone(), cx))))
+                .child(pill(("group-join", n), tr("TogetherJoin")).accessibility_label(format!("{}: {}", tr("TogetherJoin"), group.name)).disabled(self.busy).on_click(cx.listener(move |this, _, window, cx| this.join(id.clone(), window, cx))))
         }).collect();
-        let none = self.groups.as_ref().is_some_and(Vec::is_empty).then(|| said(tr("TogetherNoGroups")).id("no-groups").test_support());
+        let none = self.groups.as_ref().is_some_and(Vec::is_empty).then(|| said(tr("TogetherNoGroups")).id("no-groups").role(Role::Status).test_support());
         let create = (self.access() == Access::CreateAndJoin).then(|| {
-            let create = pill("group-create", tr("TogetherCreate")).loading(self.busy).on_click(cx.listener(|this, _, _, cx| this.create(cx)));
+            let create = pill("group-create", tr("TogetherCreate")).loading(self.busy).on_click(cx.listener(|this, _, window, cx| this.create(window, cx)));
             h_flex().child(create.primary())
         });
         v_flex().gap_3().child(said(tr("TogetherIntro"))).children(none).children(groups).children(create)
@@ -185,12 +206,15 @@ impl Together {
             () if !plays => Some(tr("TogetherNothingPlays")),
             () => None,
         };
-        let hint = hint.map(|text| div().id("group-hint").test_support().text_sm().text_color(p.on_surface_variant).child(text));
+        let hint = hint.map(|text| div().id("group-hint").test_support().role(Role::Status).aria_label(text.clone()).text_sm().text_color(p.on_surface_variant).child(text));
         let back = (plays && !self.state.following)
             .then(|| pill("group-back", tr("TogetherComeBack")).primary().on_click(cx.listener(|this, _, _, cx| this.come_back(cx))));
         let anyway = self.state.can_play_anyway
-            .then(|| pill("group-anyway", tr("TogetherPlayAnyway")).outline().on_click(cx.listener(|this, _, _, _| this.player.together().play_anyway())));
-        let leave = pill("group-leave", tr("TogetherLeave")).outline().on_click(cx.listener(|this, _, _, _| this.player.together().leave()));
+            .then(|| pill("group-anyway", tr("TogetherPlayAnyway")).outline().on_click(cx.listener(|this, _, window, cx| {
+                this.focus.focus(window, cx);
+                this.player.together().play_anyway();
+            })));
+        let leave = pill("group-leave", tr("TogetherLeave")).outline().on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
         v_flex()
             .gap_3()
             .child(line(Lucide::Users, group.name.clone().into(), group.people.join(", ").into(), p).id("group-here").test_support())
@@ -204,9 +228,10 @@ fn pill(id: impl Into<ElementId>, label: SharedString) -> Button {
 }
 
 /// A group and who is in it.
-fn line(icon: Lucide, name: SharedString, people: SharedString, p: Palette) -> Div {
+fn line(icon: Lucide, name: SharedString, people: SharedString, p: Palette) -> Stateful<Div> {
     let sign = div().flex_none().size(px(36.)).flex().items_center().justify_center().rounded_full().bg(p.secondary_container);
-    h_flex().gap_3().items_center().child(sign.child(Icon::new(icon).small().text_color(p.on_secondary_container))).child(
+    let said = format!("{name}, {people}");
+    h_flex().id("line").role(Role::Group).aria_label(said).gap_3().items_center().child(sign.child(Icon::new(icon).small().text_color(p.on_secondary_container))).child(
         v_flex()
             .flex_1()
             .min_w_0()
@@ -222,7 +247,10 @@ impl Render for Together {
             Some(group) => self.inside(&group, p, cx),
             None => self.outside(p, cx),
         };
-        let failed = self.failed.then(|| div().id("group-failed").test_support().text_sm().text_color(p.error).child(tr("TogetherFailed")));
+        let failed = self.failed.then(|| {
+            let text = tr("TogetherFailed");
+            div().id("group-failed").test_support().role(Role::Alert).aria_label(text.clone()).text_sm().text_color(p.error).child(text)
+        });
         let app = self.session.settings.app();
         let switches = SWITCHES.map(|(id, name, now, set)| {
             let switch = Switch::new(SharedString::from(format!("group-{id}"))).checked(now(app)).accessibility_label(tr(name)).on_click(cx.listener(move |this, on: &bool, _, cx| {
@@ -234,6 +262,9 @@ impl Render for Together {
         v_flex()
             .id("together-panel")
             .test_support()
+            .role(Role::Group)
+            .aria_label(tr("TogetherTitle"))
+            .track_focus(&self.focus)
             .w(px(WIDE))
             .p_4()
             .gap_4()
@@ -256,9 +287,11 @@ pub fn button(together: &Entity<Together>, p: Palette, cx: &App) -> Option<impl 
         div().id("together-dot").test_support().absolute().top(px(3.)).right(px(3.)).size(px(8.)).rounded_full().bg(p.primary)
     });
     let change = together.clone();
+    // The dot says it to whoever sees it.
+    let name = this.state.group.as_ref().map_or_else(|| tr("TogetherTitle"), |group| tr_with("TogetherIn", &[&group.name]));
     let shown = Popover::new("together-popover")
         .anchor(Anchor::TopRight)
-        .trigger(icon_button("together", Lucide::Users, tr("TogetherTitle")))
+        .trigger(icon_button("together", Lucide::Users, tr("TogetherTitle")).accessibility_label(name))
         .open(this.open)
         .on_open_change(move |open, _, cx| change.update(cx, |this, cx| this.turn(*open, cx)))
         .p_0()

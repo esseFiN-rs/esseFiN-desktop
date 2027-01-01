@@ -317,6 +317,14 @@ fn it_keeps_a_width_that_can_be_read(cx: &mut TestAppContext) {
         head(&mut p);
         assert_eq!(sides(&mut p, "settings-tab").0, tab, "{wide}");
         assert_eq!(sides(&mut p, "settings-mpv-keys"), (left + 8., right - 8.), "{wide}");
+        // The credits stand in the middle of the same column, under the same strip.
+        p.tab(Tab::About);
+        head(&mut p);
+        assert_eq!(sides(&mut p, "settings-tab").0, tab, "{wide}");
+        let (from, to) = (sides(&mut p, "about-source").0, sides(&mut p, "about-releases").1);
+        assert!(((from + to) / 2. - wide / 2.).abs() < 1. && from > left && to < right, "{wide}: {from} to {to}");
+        let who = sides(&mut p, "credit-CreditServer");
+        assert!(who.0 > wide / 2. && who.1 <= right, "{wide}: {who:?}");
         p.search("deinterlace");
         head(&mut p);
         assert_eq!(sides(&mut p, "video.deinterlace").1, right - 20., "{wide}");

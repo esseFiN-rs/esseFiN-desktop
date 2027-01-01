@@ -478,7 +478,7 @@ fn the_wheel_can_skip_or_do_nothing(cx: &mut TestAppContext) {
 }
 
 /// Pressed and let go with the right button.
-fn right_click(w: &mut Watching, x: f32, y: f32) {
+pub fn right_click(w: &mut Watching, x: f32, y: f32) {
     let at = point(px(x), px(y));
     w.t.cx.simulate_mouse_move(at, None, Modifiers::default());
     w.t.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());

@@ -363,6 +363,8 @@ impl Notes {
         h_flex()
             .id(("note", id))
             .test_support()
+            .role(if s.note.kind == Kind::Error { Role::Alert } else { Role::Status })
+            .aria_label(s.note.text.clone())
             .max_w(px(WIDEST))
             .min_h(px(48.))
             .pl(px(16.))
@@ -596,6 +598,20 @@ mod tests {
         after(&mut t, 300);
         assert!(t.cx.update(|window, _| window.try_find(("note", 1usize)).is_none()));
         assert_eq!(place(&mut t, 0).top(), px(68.));
+    }
+
+    /// Whoever does not see them hears them.
+    #[gpui_kit::test]
+    fn they_are_there_for_a_screen_reader(cx: &mut TestAppContext) {
+        let mut t = empty(cx);
+        say(&mut t, Note::success("Copied"));
+        say(&mut t, Note::error("Not saved").button("again", "Retry", |_, _| {}));
+        t.cx.update(|window, _| {
+            let (copied, failed) = (window.find(("note", 0usize)), window.find(("note", 1usize)));
+            assert_eq!((copied.role(), copied.label()), (Some(Role::Status), Some("Copied")));
+            assert_eq!((failed.role(), failed.label()), (Some(Role::Alert), Some("Not saved")));
+            assert_eq!(trial::nameless(window), Vec::<String>::new());
+        });
     }
 
     #[gpui_kit::test]

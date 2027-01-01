@@ -6,6 +6,7 @@ use essefin_engine::video::player::{GroupSigns, GroupState};
 use gpui_kit::*;
 
 use super::PlayerPage;
+use crate::look::wait;
 use crate::notes::Note;
 use crate::player::menu::Row;
 use crate::player::shown::PANEL;
@@ -72,6 +73,10 @@ impl PlayerPage {
 
     pub(super) fn group_chosen(&mut self, what: &str, cx: &mut Context<Self>) {
         let together = self.player.together();
+        // What was clicked before this was for the group, or is not wanted any more.
+        if ["back", "leave"].contains(&what) {
+            wait::stops(cx);
+        }
         match what {
             "anyway" => together.play_anyway(),
             "back" => together.come_back(),
@@ -95,7 +100,10 @@ impl PlayerPage {
         let note = Note::info(text)
             .key("group started")
             .lasts(STARTED)
-            .button("group-started-join", tr("TogetherJoin"), move |_, _| player.together().come_back())
+            .button("group-started-join", tr("TogetherJoin"), move |_, cx| {
+                wait::stops(cx);
+                player.together().come_back();
+            })
             .button("group-started-not", tr("TogetherNotNow"), |_, _| ());
         self.note(note, window, cx);
     }

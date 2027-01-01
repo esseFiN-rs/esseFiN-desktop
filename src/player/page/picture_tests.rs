@@ -6,9 +6,11 @@ use std::time::Duration;
 
 use futures_channel::oneshot::Sender;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, WindowId};
+use essefin_engine::settings::app::PlayerRightClick;
+use essefin_engine::video::player::{PlayerEvent, PlayerState};
+use gpui_kit::{ElementId, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, WindowId, point, px, size};
 
-use super::tests::{Watching, watch};
+use super::tests::{Watching, right_click, watch};
 use crate::player::Ask;
 use crate::player::mini::Does;
 use crate::player::video::{Pretend, Video};
@@ -176,4 +178,64 @@ fn it_comes_back_where_the_video_is(cx: &mut TestAppContext) {
     w.after(3100);
     let windows = made.windows.borrow().clone();
     assert!(windows.len() == 4 && windows[3] == windows[0] && w.picture());
+}
+
+/// The note for the picture, what a group says, and what the sleep timer says, over the controls.
+#[gpui_kit::test]
+fn no_message_lies_on_another(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let made = draws(&mut w, 4);
+    w.film(1);
+    while made.count() < 4 {
+        w.after(100);
+    }
+    let page = w.t.page.clone();
+    page.update_in(w.t.cx, |p, window, cx| {
+        p.heard(PlayerEvent::Say("Ben joined".into()), window, cx);
+        p.heard(PlayerEvent::Say("Not available in a group".into()), window, cx);
+        let sleep = Some(("Pausing in 0:30".into(), "Not yet".into()));
+        p.follow(PlayerState { sleep, ..p.state.clone() }, window, cx);
+    });
+    assert_eq!(w.notes(), 3);
+    for (wide, high) in [(960., 600.), (1280., 720.), (2560., 1440.)] {
+        w.t.cx.simulate_resize(size(px(wide), px(high)));
+        w.controls().update(w.t.cx, |c, cx| c.activity(cx));
+        for _ in 0..3 {
+            w.after(300);
+            w.t.cx.update(|window, cx| window.render_frame(cx));
+        }
+        let all: Vec<ElementId> = vec![("note", 0usize).into(), ("note", 1usize).into(), ("note", 2usize).into(), "note".into(), "seek".into(), "play".into(), "title".into()];
+        let places: Vec<_> = all.iter().map(|id| w.t.cx.update(|window, _| window.find(id.clone()).bounds())).collect();
+        for (n, a) in places.iter().enumerate() {
+            assert!(a.left() >= px(0.) && a.top() >= px(0.) && a.right() <= px(wide) && a.bottom() <= px(high), "{} in {wide}: {a:?}", all[n]);
+            for (m, b) in places.iter().enumerate().skip(n + 1) {
+                assert!(!a.intersects(b), "{} on {} in {wide}: {a:?} {b:?}", all[n], all[m]);
+            }
+        }
+    }
+}
+
+/// What is done on a message is not meant for the video under it, and the keys stay there.
+#[gpui_kit::test]
+fn a_message_keeps_the_mouse_and_leaves_the_keys(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    w.t.page.read_with(w.t.cx, |p, _| p.app.set_player_right_click(PlayerRightClick::Menu));
+    w.film(1);
+    let page = w.t.page.clone();
+    page.update_in(w.t.cx, |p, window, cx| p.heard(PlayerEvent::Say("Ben joined".into()), window, cx));
+    w.after(300);
+    let at = w.t.cx.update(|window, _| window.find(("note", 0usize)).bounds());
+    let (at, loud) = (point(at.left() + px(60.), at.center().y), w.state().volume.percent);
+    w.t.cx.simulate_event(ScrollEvent { position: at, delta: ScrollDelta::Lines(point(0., -3.)), ..Default::default() });
+    right_click(&mut w, f32::from(at.x), f32::from(at.y));
+    w.t.cx.simulate_click(at, Modifiers::default());
+    w.after(300);
+    std::thread::sleep(Duration::from_millis(150));
+    w.t.cx.run_until_parked();
+    assert_eq!((w.state().volume.percent, w.state().paused, w.there("menu"), w.notes()), (loud, false, false, 1));
+    w.t.cx.update(|window, cx| window.click("close-note", cx));
+    w.after(300);
+    assert_eq!(w.notes(), 0);
+    w.t.cx.simulate_keystrokes("escape");
+    w.closes();
 }

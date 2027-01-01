@@ -1,14 +1,19 @@
 //! A film for a group: the button over the video, its menu, and what it says.
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::runtime;
-use essefin_engine::settings::app::PlayerControls;
+use essefin_engine::settings::app::{PlayerControls, PlayerRightClick, PlayerWheel};
 use essefin_engine::video::player::{GroupSigns, PlayOptions, Player, PlayerState};
 use fake_server::{Answer, Rule};
-use gpui_kit::{TestAppContext, px};
+use gpui_kit::{KeyUpEvent, Keystroke, Role, ScrollDelta, ScrollEvent, SharedString, TestAppContext, point, px};
 use gpui_kit::test::TestWindowExt as _;
 
-use super::tests::{Watching, watch};
+use super::tests::{Watching, right_click, watch};
+use crate::look::wait::{self, Clicked};
 use crate::player::Ask;
 use crate::trial;
 
@@ -145,4 +150,86 @@ fn what_another_starts_can_be_joined(cx: &mut TestAppContext) {
     assert!(!w.state().open);
     click(&mut w, "group-started-join");
     until_it_plays(&mut w, 2);
+}
+
+/// Pressed and let go.
+fn key(w: &mut Watching, key: &'static str) {
+    w.t.cx.simulate_keystrokes(key);
+    w.t.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+    w.t.cx.run_until_parked();
+}
+
+fn focused(w: &mut Watching, id: &'static str) -> bool {
+    w.t.cx.update(|window, _| window.try_find(id).is_some_and(|it| it.focused() == Some(true)))
+}
+
+/// The button is one of the others for Tab, and nothing gets through its menu to the film of all.
+#[gpui_kit::test]
+fn keys_and_mouse_stay_with_the_menu_of_the_group(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    let app = w.t.page.read_with(w.t.cx, |p, _| p.app.clone());
+    app.set_player_right_click(PlayerRightClick::Menu);
+    app.set_player_wheel(PlayerWheel::Skip);
+    let ben = with_ben(&mut w);
+    starts(&mut w, &ben, 1);
+    until_it_plays(&mut w, 1);
+    w.ask(Ask::Active);
+    w.t.until("the button", |cx| cx.update(|window, _| window.try_find("together").is_some()));
+    for _ in 0..30 {
+        if focused(&mut w, "together") {
+            break;
+        }
+        key(&mut w, "tab");
+    }
+    assert!(focused(&mut w, "together"));
+    w.t.cx.update(|window, _| {
+        let button = window.find("together");
+        assert_eq!((button.role(), button.label()), (Some(Role::Button), Some("Watch together")));
+    });
+    key(&mut w, "enter");
+    let lit = |w: &mut Watching, id: &str| {
+        let id = SharedString::from(format!("panel:group/{id}"));
+        w.t.cx.update(|window, _| window.find(id).selected() == Some(true))
+    };
+    // (Who is in it is only to be read.)
+    key(&mut w, "down");
+    assert!(lit(&mut w, "leave") && !lit(&mut w, "people"));
+    let asked = |w: &Watching| w.fake.seen().iter().filter(|r| r.path == "/SyncPlay/Seek" || r.path == "/SyncPlay/Pause").count();
+    let (before, loud) = (asked(&w), w.state().volume.percent);
+    for it in ["left", "right", "pagedown", "home"] {
+        key(&mut w, it);
+    }
+    w.t.cx.simulate_event(ScrollEvent { position: point(px(300.), px(400.)), delta: ScrollDelta::Lines(point(0., 3.)), ..Default::default() });
+    right_click(&mut w, 300., 400.);
+    std::thread::sleep(Duration::from_millis(150));
+    w.t.cx.run_until_parked();
+    let now = w.controls().read_with(w.t.cx, |c, _| c.menu_of());
+    assert_eq!((now, asked(&w), w.state().volume.percent, w.state().paused), (Some("together"), before, loud, false));
+    // The controls stay while it is open, whatever time they have.
+    let controls = w.controls();
+    w.after(20_000);
+    assert!(w.there("menu") && controls.read_with(w.t.cx, |c, _| c.shown()));
+    key(&mut w, "escape");
+    assert!(!w.there("menu") && w.state().open && focused(&mut w, "together"));
+}
+
+/// A page still asked the server what to play. That was for the group, or is not wanted any more.
+#[gpui_kit::test]
+fn who_leaves_or_returns_takes_back_what_was_clicked(cx: &mut TestAppContext) {
+    let mut w = watch(cx);
+    with_ben(&mut w);
+    for what in ["back", "leave"] {
+        let answered = Rc::<Cell<bool>>::default();
+        let (done, page) = (answered.clone(), w.t.page.clone());
+        page.update(w.t.cx, |p, cx| {
+            let question = cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                done.set(true);
+            });
+            wait::asks(Clicked::Item("another".into()), question, cx);
+            p.group_chosen(what, cx);
+        });
+        w.after(1100);
+        assert!(!answered.get(), "{what}");
+    }
 }

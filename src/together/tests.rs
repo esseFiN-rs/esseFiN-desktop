@@ -6,7 +6,7 @@ use essefin_engine::runtime;
 use essefin_engine::video::player::PlayOptions;
 use fake_server::{Answer, Fake, Rule};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::TestAppContext;
+use gpui_kit::{KeyUpEvent, Keystroke, Role, TestAppContext};
 use serde_json::Value;
 
 use crate::shell::Shell;
@@ -70,7 +70,9 @@ fn a_group_is_made_and_left(cx: &mut TestAppContext) {
     t.until("both of them in the settings", |_| ["groupSigns", "groupRejoins"].iter().all(|id| matches!(on(id), Some(Kind::Switch(true)))));
     click(&mut t, "group-leave");
     until(&mut t, "that it is over", "group-create");
-    assert!(!there(&mut t, "together-dot") && fake.group().is_none());
+    assert!(!there(&mut t, "together-dot"));
+    // (The button tells it at once, and the server hears of it a moment later.)
+    t.until("the server's word", |_| fake.group().is_none());
     t.cx.simulate_keystrokes("escape");
     t.cx.run_until_parked();
     assert!(!there(&mut t, "together-panel"));
@@ -105,4 +107,78 @@ fn what_another_plays_opens_here(cx: &mut TestAppContext) {
     click(&mut t, "group-back");
     t.until("the film again", open);
     assert!(!there(&mut t, "together-panel"));
+}
+
+fn focused(t: &mut Trial<Shell>, id: &'static str) -> bool {
+    t.cx.update(|window, _| window.try_find(id).is_some_and(|it| it.focused() == Some(true)))
+}
+
+/// Pressed and let go.
+fn key(t: &mut Trial<Shell>, key: &'static str) {
+    t.cx.simulate_keystrokes(key);
+    t.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+    t.cx.run_until_parked();
+}
+
+fn tab_to(t: &mut Trial<Shell>, id: &'static str) {
+    for _ in 0..30 {
+        if focused(t, id) {
+            return;
+        }
+        key(t, "tab");
+    }
+    panic!("Tab does not get to {id}");
+}
+
+/// Tab gets to the button as to its neighbours, and what opens keeps the keys until Escape.
+#[gpui_kit::test]
+fn the_keyboard_opens_it_and_gets_back(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = open(&fake, cx);
+    until(&mut t, "the cards", "banner-play");
+    tab_to(&mut t, "together");
+    t.cx.update(|window, _| {
+        let button = window.find("together");
+        assert_eq!((button.role(), button.label()), (Some(Role::Button), Some("Watch together")));
+    });
+    key(&mut t, "enter");
+    until(&mut t, "the panel", "no-groups");
+    // The arrows do not go from card to card behind it.
+    for way in ["down", "right", "up"] {
+        key(&mut t, way);
+    }
+    let card = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, _| (0..9usize).any(|n| window.try_find(("tile", n)).is_some_and(|tile| tile.focused() == Some(true))));
+    assert!(there(&mut t, "together-panel") && !card(t.cx));
+    tab_to(&mut t, "group-create");
+    assert!(there(&mut t, "together-panel"));
+    assert_eq!(t.cx.update(|window, _| trial::nameless(window)), Vec::<String>::new());
+    key(&mut t, "enter");
+    until(&mut t, "the group", "group-here");
+    t.cx.update(|window, _| {
+        assert_eq!(window.find("together").label(), Some("Watching together in demo's group"));
+        assert_eq!((window.find("group-here").role(), window.find("group-here").label()), (Some(Role::Group), Some("demo's group, demo")));
+        assert_eq!(trial::nameless(window), Vec::<String>::new());
+    });
+    tab_to(&mut t, "group-leave");
+    key(&mut t, "enter");
+    until(&mut t, "that it is over", "group-create");
+    key(&mut t, "tab");
+    assert!(focused(&mut t, "group-create"));
+    key(&mut t, "escape");
+    assert!(!there(&mut t, "together-panel") && focused(&mut t, "together"));
+}
+
+/// The sheet of all keys lies over everything else, and the page has the keys after it.
+#[gpui_kit::test]
+fn the_sheet_of_the_keys_takes_its_place(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = open(&fake, cx);
+    click(&mut t, "together");
+    until(&mut t, "the panel", "no-groups");
+    key(&mut t, "f1");
+    assert!(there(&mut t, "shortcuts") && !there(&mut t, "together-panel"));
+    key(&mut t, "escape");
+    assert!(!there(&mut t, "shortcuts") && !there(&mut t, "together-panel"));
+    key(&mut t, "f1");
+    assert!(there(&mut t, "shortcuts"), "the keys are somewhere");
 }
