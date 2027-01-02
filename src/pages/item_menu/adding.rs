@@ -41,7 +41,7 @@ pub struct ToAdd {
 
 /// What came of it, for the window around it.
 pub enum Put {
-    Added(Added),
+    Added(Box<Added>),
     Queue(Vec<BaseItemDto>),
     /// It did not work, and the dialog that would say so is closed.
     Failed(Failure),
@@ -226,7 +226,7 @@ impl AddDialog {
             Line::Queue => self.does(line, async move { adding.items().await.map(Put::Queue) }, window, cx),
             Line::Place(n) => {
                 let Some(place) = self.places.as_ref().and_then(|all| all.get(n)).cloned() else { return };
-                self.does(line, async move { adding.add(&place).await.map(Put::Added) }, window, cx);
+                self.does(line, async move { adding.add(&place).await.map(|added| Put::Added(Box::new(added))) }, window, cx);
             }
         }
     }
@@ -237,7 +237,7 @@ impl AddDialog {
             return;
         }
         let adding = self.what.adding.clone();
-        self.does(Line::New, async move { adding.create(&name).await.map(Put::Added) }, window, cx);
+        self.does(Line::New, async move { adding.create(&name).await.map(|added| Put::Added(Box::new(added))) }, window, cx);
     }
 
     /// Between the list and the name of a new one.
