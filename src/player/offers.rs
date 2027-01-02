@@ -92,7 +92,7 @@ pub(super) struct Offers {
     nexts: Glide,
     /// How high its card was last.
     high: Cell<f32>,
-    /// How high the note was last.
+    /// How high a note with a button would have been last. (The others are a little lower.)
     note: Cell<f32>,
     dims: Glide,
     /// The countdown: from here to there, since then.
@@ -522,7 +522,7 @@ impl Controls {
         (card.into_any_element(), width, least)
     }
 
-    /// The line, how wide it is and how high.
+    /// The line, how wide it is, and how high it is with a button.
     fn note_line(&self, note: &Note, fit: &Fit, window: &Window, cx: &Context<Self>) -> (AnyElement, f32, f32) {
         let st = self.style;
         let button = (!note.button.is_empty()).then(|| Choice::plain("note-button", note.button.clone(), Ask::NoteChosen));
@@ -530,14 +530,14 @@ impl Controls {
         let wide = |k: f32| width_of(&note.text, TEXT * k, window) + button.as_ref().map_or(36. * k, |b| b.width(k, window) + 38. * k);
         // (Larger only where all of it can still be read.)
         let k = fit.grown(1., 2. * NOTE).min((most - 4.) / wide(1.)).max(1.);
-        let (width, high) = (wide(k).min(most), if button.is_some() { NOTE } else { 44. } * k);
+        let width = wide(k).min(most);
         let line = div()
             .id("note")
             .test_support()
             .role(Role::Status)
             .aria_label(note.text.clone())
             .max_w(px(most))
-            .h(px(high))
+            .h(px(if button.is_some() { NOTE } else { 44. } * k))
             .pl(px(18. * k))
             .pr(px(if button.is_some() { 6. } else { 18. } * k))
             .flex()
@@ -554,7 +554,7 @@ impl Controls {
             }))
             .child(div().min_w_0().truncate().text_size(px(TEXT * k)).child(note.text.clone()))
             .children(button.map(|b| self.choice(b, k, cx)));
-        (line.into_any_element(), width, high)
+        (line.into_any_element(), width, NOTE * k)
     }
 
     /// The question lies over everything, and nothing gets through to what is under it.
@@ -827,6 +827,24 @@ mod tests {
         // Where the controls themselves have no room to grow, or the card would cover too much.
         assert_eq!(sizes(640., 360., 1.5), sizes(640., 360., 1.));
         assert_eq!(sizes(1280., 720., 1.), usual);
+    }
+
+    /// The subtitles keep as far from a note as ever, also from one without a button.
+    #[gpui_kit::test]
+    fn a_note_takes_the_same_room_with_a_button_and_without(cx: &mut TestAppContext) {
+        let note = |button: &str| Osd { note: Some(Note { text: "Pausing in 0:30".into(), button: button.to_owned().into() }), ..osd() };
+        let mut s = open(cx, note("Not yet"), 1280., 720.);
+        settled(&mut s);
+        for wish in [1., 1.5] {
+            s.tell(|c, cx| c.size(wish, cx));
+            let taken = ["Not yet", ""].map(|button| {
+                s.show(note(button));
+                settled(&mut s);
+                s.t.page.read_with(s.t.cx, |c, _| c.clearance().0)
+            });
+            assert_eq!(taken[0], taken[1], "{wish}");
+            assert!(wish > 1. || taken[0] == 86. + 52., "{taken:?}");
+        }
     }
 
     #[gpui_kit::test]
