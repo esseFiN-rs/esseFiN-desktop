@@ -24,7 +24,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem, ShowContextMenu};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{FocusableExt as _, Icon, Selectable as _, Sizable as _, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{FocusableExt as _, Icon, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -865,15 +865,13 @@ impl Shell {
         self.player.clone().filter(|player| player.read(cx).open())
     }
 
-    /// The window while a video is in it: a bar as every window has it, and the video.
+    /// The window while a video is in it. The controls say what plays; over the video is a thin bar only
+    /// where the program has to draw the buttons of its window itself.
     fn stage_of_the_video(&self, player: Entity<PlayerPage>, p: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
-        let above = if window.is_fullscreen() { px(0.) } else { px(TITLE_BAR) };
-        let title = player.read(cx).title();
+        let framed = !cfg!(any(windows, target_os = "macos")) && window.window_decorations() == Decorations::Server;
+        let above = if window.is_fullscreen() || framed { px(0.) } else { TITLE_BAR_HEIGHT };
         player.update(cx, |player, cx| player.set_above(above, cx));
-        let bar = (above > px(0.)).then(|| {
-            let name = div().min_w_0().truncate().text_color(p.on_surface_variant).children(title);
-            TitleBar::new().h(px(TITLE_BAR)).child(h_flex().flex_1().min_w_0().gap_2().child(logo(window)).child(name))
-        });
+        let bar = (above > px(0.)).then(|| TitleBar::new().bg(black()).border_color(black()).text_color(p.on_surface_variant));
         v_flex()
             .key_context("Watching")
             .on_action(cx.listener(|this, _: &GoBack, window, cx| {
@@ -1436,6 +1434,9 @@ mod tests {
     use gpui_kit::{Focusable as _, Role, TestAppContext, px};
     use gpui_kit::test::TestWindowExt as _;
 
+    use gpui_kit::Decorations;
+    use gpui_kit::component::TITLE_BAR_HEIGHT;
+
     use super::{Shell, Stage, fitting};
     use crate::pages::library::LibraryPage;
     use crate::trial::{self, Asking, Slow, Trial};
@@ -1722,9 +1723,16 @@ mod tests {
         t.until("the large button", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
         t.cx.update(|window, cx| window.click("banner-play", cx));
         t.until("the player", |cx| cx.update(|window, _| window.try_find("play").is_some() && window.try_find("banner-play").is_none()));
-        // The controls are under the title bar, not behind it.
-        let top = t.cx.update(|window, _| window.find("go-back").bounds().top());
-        assert!(top >= gpui_kit::px(super::TITLE_BAR), "{top:?}");
+        // The desktop frames the window: nothing is over the video.
+        let bar = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, _| (window.try_find("title-bar").is_some(), window.find("go-back").bounds().top()));
+        let (there, top) = bar(t.cx);
+        assert!(!there && top < TITLE_BAR_HEIGHT, "{top:?}");
+        // Where the program draws the buttons of its window, the controls are under them.
+        let window = t.cx.update(|window, _| window.window_handle());
+        t.cx.simulate_window_decorations_change(window, Decorations::Client { tiling: Default::default() });
+        t.until("the bar", |cx| bar(cx).0);
+        let (_, top) = bar(t.cx);
+        assert!(top >= TITLE_BAR_HEIGHT, "{top:?}");
         t.cx.simulate_keystrokes("escape");
         t.until("home", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
         // And its keys work again.
