@@ -8,6 +8,8 @@ pub struct Fit {
     pub height: f32,
     /// How large buttons, texts and bars are, beside a window of 1280 × 720.
     pub s: f32,
+    /// How much of that is somebody's wish: menus and panels are so many times as large as usual.
+    pub k: f32,
     /// Between the edge of the window and the ink of the first glyph.
     pub gutter: f32,
     /// No slider for the volume and no chapter.
@@ -22,6 +24,8 @@ pub const BUTTON: f32 = 44.;
 const WIDEST: f32 = 1120.;
 const SEEK_BAR: f32 = 20.;
 const ROW: f32 = 48.;
+/// From the edge of the first button to its glyph.
+const INK: f32 = 17.;
 /// What slides out beside the volume button.
 pub const SLIDER: f32 = 80.;
 
@@ -54,6 +58,14 @@ pub struct Row {
     pub chapter: bool,
 }
 
+impl Row {
+    /// Nothing of the other one is missing.
+    fn has_all(&self, other: &Self) -> bool {
+        let all = |r: &Self| [r.length, r.tracks, r.subtitles, r.volume, r.slider, r.queue, r.skip, r.words, r.mini, r.reset, r.chapter];
+        all(self).into_iter().zip(all(other)).all(|(now, was)| now || !was)
+    }
+}
+
 fn edge(width: f32) -> f32 {
     if width < 900. { 16. } else { 24. }
 }
@@ -61,13 +73,47 @@ fn edge(width: f32) -> f32 {
 impl Fit {
     pub fn new(width: f32, height: f32) -> Self {
         let s = (1. + ((width / 1280.).min(height / 720.) - 1.) * 0.67).clamp(1., 1.6);
-        Self { width, height, s, gutter: edge(width), narrow: width < 640., tiny: width < 480., panel: false }
+        Self { width, height, s, k: 1., gutter: edge(width), narrow: width < 640., tiny: width < 480., panel: false }
     }
 
     /// The same window with a panel in it.
     pub fn with_panel(width: f32, height: f32) -> Self {
-        let fit = Self { panel: true, ..Self::new(width, height) };
-        Self { gutter: ((width - WIDEST * fit.s) / 2.).max(fit.margin()), ..fit }
+        Self { panel: true, ..Self::new(width, height) }.times(1.)
+    }
+
+    /// The same so many times as large.
+    pub fn times(self, k: f32) -> Self {
+        let fit = Self { s: self.s * k, k: self.k * k, ..self };
+        let gutter = match fit.panel {
+            true => ((fit.width - WIDEST * fit.s) / 2.).max(fit.margin()),
+            // (The ink in larger buttons is further from the edge, and the bar begins where that does.)
+            false if fit.k > 1. => edge(fit.width).max(INK * fit.s),
+            false => edge(fit.width),
+        };
+        Self { gutter, ..fit }
+    }
+
+    /// How many times as large it can be, and at most `wish`: nothing leaves the row that is in it
+    /// at the usual size, and the video keeps half of the window.
+    /// `times`: how wide the time may get at the size 1, with its padding, and without the length.
+    pub fn grows(&self, wish: f32, times: &[(f32, f32)], has: Has) -> f32 {
+        const STEPS: u8 = 50;
+        if wish <= 1. {
+            return 1.;
+        }
+        // (A button that comes later changes no size. Texts are as wide as whole pixels, so a little
+        // is to spare.)
+        let rows = |fit: &Self, spare: f32| -> Vec<Row> {
+            let wide = |time: f32| if time > 0. { time * fit.s + spare } else { 0. };
+            let of = |reset| times.iter().map(move |(time, short)| fit.row((wide(*time), wide(*short)), Has { reset, ..has }));
+            of(false).chain(of(true)).collect()
+        };
+        let usual = rows(self, -1.);
+        let fits = |fit: &Self| {
+            let top = fit.controls_top();
+            top >= fit.height / 2. && top >= fit.top_bar() && rows(fit, 2.).iter().zip(&usual).all(|(now, usual)| now.has_all(usual))
+        };
+        (1..=STEPS).rev().map(|n| 1. + (wish - 1.) * f32::from(n) / f32::from(STEPS)).find(|k| fits(&self.times(*k))).unwrap_or(1.)
     }
 
     /// What stands at the side of the window keeps so far away from it, whatever the controls do.
@@ -115,7 +161,7 @@ impl Fit {
 
     /// Left and right of the row of buttons: the ink stands at the gutter, not the box around it.
     pub fn row_edges(&self) -> (f32, f32) {
-        ((self.gutter - 17. * self.s).max(0.), (self.gutter - 15. * self.s).max(0.))
+        ((self.gutter - INK * self.s).max(0.), (self.gutter - 15. * self.s).max(0.))
     }
 
     /// Left and right of the top bar.
@@ -255,6 +301,40 @@ mod tests {
         let chapter = |w| Fit::new(w, 720.).row(TIME, ALL).chapter;
         assert_eq!([1280., 800., 640., 639., 400.].map(chapter), [true, true, false, false, false]);
         assert!(Fit::new(640., 720.).row(TIME, Has::default()).chapter);
+    }
+
+    /// Nothing that is there at the usual size leaves, in windows of every width and shape, and what
+    /// has room for it is as large as was wanted.
+    #[test]
+    fn larger_controls_lose_nothing() {
+        let times = [TIME, (115., 66.)];
+        let other = Has { subtitles: false, words: false, reset: false, ..ALL };
+        for panel in [false, true] {
+            for width in (213..2600).step_by(7) {
+                let width = width as f32;
+                for height in [width * 9. / 16., 300., 720., 1440.] {
+                    let usual = if panel { Fit::with_panel(width, height) } else { Fit::new(width, height) };
+                    let times: &[_] = if panel { &[(0., 0.)] } else { &times };
+                    for has in [ALL, other, Has::default()] {
+                        assert_eq!(usual.times(usual.grows(1., times, has)), usual);
+                        let [large, largest] = [1.25, 1.5].map(|wish| usual.grows(wish, times, has));
+                        assert!((1. ..=1.25).contains(&large) && large <= largest + 0.011 && largest <= 1.5, "{width} × {height}: {large}, {largest}");
+                        for fit in [large, largest].map(|k| usual.times(k)) {
+                            for reset in [false, true] {
+                                for (time, short) in times {
+                                    let row = |fit: &Fit| fit.row((time * fit.s, short * fit.s), Has { reset, ..has });
+                                    assert!(row(&fit).has_all(&row(&usual)), "{width} × {height}, panel: {panel}: {fit:?}");
+                                }
+                            }
+                            assert!(fit.k == 1. || fit.controls_top() >= height / 2., "{width} × {height}: {fit:?}");
+                        }
+                    }
+                }
+            }
+            let all = |w, h| (if panel { Fit::with_panel(w, h) } else { Fit::new(w, h) }).grows(1.5, if panel { &[(0., 0.)] } else { &times }, ALL);
+            assert_eq!([all(1920., 1080.), all(2560., 1440.)], [1.5; 2], "panel: {panel}");
+            assert_eq!(all(213., 120.), 1.);
+        }
     }
 
     #[test]

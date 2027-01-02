@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use essefin_engine::settings::ColorStyle;
-use essefin_engine::settings::app::{PlayerRightClick, PlayerWheel};
+use essefin_engine::settings::app::{PlayerControls, PlayerControlsSize, PlayerRightClick, PlayerWheel};
 use essefin_engine::api::models::BaseItemDto;
 use essefin_engine::jellyfin::start::Start;
 use essefin_engine::settings::desktop::DesktopSettings;
@@ -750,4 +750,25 @@ fn a_missing_sheet_is_not_asked_for_with_every_step(cx: &mut TestAppContext) {
     w.play(film);
     moves(&mut w);
     assert_eq!(sheets_asked(&w.fake), 2);
+}
+
+/// As the settings say when the player opens, in both looks.
+#[gpui_kit::test]
+fn larger_controls_are_chosen_in_the_settings(cx: &mut TestAppContext) {
+    let app = trial::settings();
+    assert_eq!(app.player_controls_size(), PlayerControlsSize::Normal);
+    let mut w = watch_with(trial::desk(app.clone()), cx);
+    w.t.cx.simulate_resize(size(px(1280.), px(720.)));
+    for (look, high) in [(PlayerControls::Material, 40.), (PlayerControls::Minimal, 44.)] {
+        app.set_player_controls(look);
+        for (size, by) in [(PlayerControlsSize::Normal, 1.), (PlayerControlsSize::Large, 1.25), (PlayerControlsSize::Largest, 1.5)] {
+            app.set_player_controls_size(size);
+            w.film(1);
+            w.ask(Ask::Active);
+            let button = w.t.cx.update(|window, _| window.find("settings").bounds());
+            assert_eq!(button.size.height, px(high * by), "{look:?}, {size:?}");
+            w.ask(Ask::Stop);
+            w.until("the end", |s| !s.open);
+        }
+    }
 }

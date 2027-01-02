@@ -50,6 +50,9 @@ pub struct Controls {
     /// How much of the window is above them, and how large they were drawn last.
     above: Pixels,
     room: (f32, f32),
+    /// So many times as large as usual somebody wants them, and how many they were drawn.
+    wish: f32,
+    grown: f32,
     /// The seek bar grows under the pointer.
     pub(super) bar: Glide,
     /// The volume slides out of its button.
@@ -89,6 +92,8 @@ impl Controls {
             presence: Presence::new(osd.cover.is_some(), cx),
             above: px(0.),
             room: (0., 0.),
+            wish: 1.,
+            grown: 1.,
             osd,
             style: Style::minimal(),
             held: None,
@@ -116,6 +121,14 @@ impl Controls {
             self.style = style;
             self.info.update(cx, |info, cx| info.dress(style, cx));
             self.finder.update(cx, |finder, cx| finder.dress(style, cx));
+            cx.notify();
+        }
+    }
+
+    /// How large somebody wants them, beside the usual size.
+    pub fn size(&mut self, wish: f32, cx: &mut Context<Self>) {
+        if self.wish != wish {
+            self.wish = wish;
             cx.notify();
         }
     }
@@ -195,7 +208,16 @@ impl Controls {
     }
 
     fn fit(&self) -> Fit {
+        self.usual().times(self.grown)
+    }
+
+    fn usual(&self) -> Fit {
         if self.style.material { Fit::with_panel(self.room.0, self.room.1) } else { Fit::new(self.room.0, self.room.1) }
+    }
+
+    /// As large as they are wanted, if there is room.
+    fn grow(&mut self, window: &Window) {
+        self.grown = if self.wish > 1. { self.usual().grows(self.wish, &self.time_widths(window), self.osd.has) } else { 1. };
     }
 
     /// How much of the lower edge is taken, of how much there is: the subtitles stay above it.
@@ -393,6 +415,7 @@ impl Render for Controls {
         }
         let view = window.viewport_size();
         self.room = (f32::from(view.width), f32::from(view.height - self.above));
+        self.grow(window);
         let fit = self.fit();
         self.put_info(&fit, window, cx);
         let all = self.all(&fit, window, cx);
@@ -407,7 +430,9 @@ mod tests {
 
     use super::super::osd::{Ask, Osd, Side};
     use super::super::seen::{Seen, open, osd};
+    use super::super::menu::Row;
     use super::super::style::Style;
+    use super::super::tracks::{Line, Tracks};
 
     const ROW: [&str; 14] = [
         "play", "back", "forward", "previous", "next", "volume", "time", "chapter", "tracks", "subtitles", "reset", "settings", "mini", "fullscreen",
@@ -455,6 +480,62 @@ mod tests {
             let (top, bar) = (s.place("title").unwrap(), s.place("seek").unwrap());
             assert!(top.right() <= px(w) && top.bottom() <= bar.top(), "{w} × {h}: {top:?}, {bar:?}");
         }
+    }
+
+    /// Somebody wants them larger: they are, and nothing leaves, is cut or lies on something else.
+    #[gpui_kit::test]
+    fn larger_ones_have_their_room(cx: &mut TestAppContext) {
+        let material = Style::material(&crate::look::material::on_video(0xb3261e, essefin_engine::settings::ColorStyle::Faithful));
+        let buttons: Vec<_> = ROW.into_iter().filter(|id| !["time", "chapter"].contains(id)).collect();
+        let tracks = Tracks { audio: lines("audio", 3), subtitles: lines("subtitle", 9), ..Default::default() };
+        let mut s = open(cx, Osd { whole: "1:24:10".into(), tracks, ..osd() }, 1280., 720.);
+        for style in [Style::minimal(), material] {
+            s.tell(|c, cx| c.dress(style, cx));
+            for (w, h) in [(320., 180.), (640., 360.), (720., 900.), (960., 540.), (1280., 400.), (1280., 720.), (1920., 1080.), (2560., 1440.)] {
+                let mut usual = None;
+                for wish in [1., 1.25, 1.5] {
+                    s.tell(|c, cx| c.size(wish, cx));
+                    s.resize(w, h);
+                    let at = format!("{w} × {h}, {wish} times, material: {}", style.material);
+                    let (row, high) = (s.row(&buttons), s.place("settings").unwrap().size.height);
+                    let (had, before) = usual.get_or_insert((row.clone(), high)).clone();
+                    assert_eq!(row, had, "{at}");
+                    assert!(high >= before && (w < 1280. || h < 720. || (high - before * wish).abs() < px(1.)), "{at}: {high:?} after {before:?}");
+                    let mut end = px(0.);
+                    for id in row {
+                        let b = s.place(id).unwrap();
+                        assert!(b.left() >= end - px(0.5) && b.right() <= px(w + 0.5) && b.bottom() <= px(h + 0.5), "{id} at {at}: {b:?}, the one before ends at {end:?}");
+                        end = b.right();
+                    }
+                    let (title, bar, back) = (s.place("title").unwrap(), s.place("seek").unwrap(), s.place("go-back").unwrap());
+                    assert!(title.bottom() <= bar.top() + px(0.5) && title.right() <= px(w) && back.bottom() <= bar.top(), "{at}: {title:?}, {back:?}, {bar:?}");
+                    let taken = s.t.page.read_with(s.t.cx, |c, _| c.clearance().0 as f32);
+                    assert!(wish == 1. || taken <= h / 2. || high == before, "{at}: {taken} of {h}");
+                    // The tracks and the gear's menu stay in the window, and over the controls where they can.
+                    for (panel, first) in [("tracks-panel", "audio/1"), ("menu", "row/0")] {
+                        let right = f32::from(s.place("settings").unwrap().right());
+                        s.t.page.update_in(s.t.cx, |c, window, cx| match panel {
+                            "menu" => c.open_menu("Settings".into(), menu_rows(), "settings", right, window, cx),
+                            _ => c.open_tracks(right, window, cx),
+                        });
+                        s.t.cx.run_until_parked();
+                        let b = s.place(panel).unwrap();
+                        assert!(b.left() >= px(0.) && b.top() >= px(0.) && b.right() <= px(w) && b.bottom() <= px(h), "{panel} at {at}: {b:?}");
+                        let row = s.place(first).unwrap();
+                        assert!(h < 360. || row.top() >= b.top() && row.bottom() <= b.bottom() && row.right() <= b.right(), "{panel} at {at}: {row:?} in {b:?}");
+                        s.keys("escape");
+                    }
+                }
+            }
+        }
+    }
+
+    fn lines(kind: &str, n: usize) -> Vec<Line> {
+        (1..=n).map(|n| Line { id: format!("{kind}/{n}").into(), name: format!("English {n}").into(), detail: "AAC".into(), chosen: n == 1, ..Default::default() }).collect()
+    }
+
+    fn menu_rows() -> Vec<Row> {
+        (0..12).map(|n| Row { id: format!("row/{n}"), name: format!("Row {n}"), aside: "Some value".into(), icon: "palette", opens: true, ..Default::default() }).collect()
     }
 
     #[gpui_kit::test]

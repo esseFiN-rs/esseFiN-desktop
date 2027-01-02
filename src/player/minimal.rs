@@ -199,7 +199,7 @@ impl Controls {
         let bar = if st.material { self.wave_bar(s, cx).into_any_element() } else { self.thin_bar(rail, s, cx).into_any_element() };
         let bubble = self.over_bar.filter(|_| osd.can_seek && !osd.bubble.time.is_empty()).map(|at| {
             let above = (fit.seek_bar() - rail) / 2. - 14.;
-            let preview = preview(&osd.bubble, width_of(&osd.bubble.time, SMALL, window), st);
+            let preview = preview(&osd.bubble, width_of(&osd.bubble.time, SMALL * fit.k, window), fit.k, st);
             div().absolute().top_0().left(relative(at)).w(px(0.)).child(hung(Anchor::BottomCenter, above, preview))
         });
         div()
@@ -280,6 +280,32 @@ impl Controls {
             .child(self.time_button(time, time_width, tip, fit, cx))
             .child(chapter)
             .children(after.into_iter().flatten().map(|b| self.button(b, fit, cx).into_any_element()))
+    }
+
+    /// How wide the time in the row gets while the video runs, at the size 1: the whole of it, and only
+    /// where it is. Their size is not to change with a digit more.
+    pub(super) fn time_widths(&self, window: &Window) -> Vec<(f32, f32)> {
+        // (On the panel it is beside the bar.)
+        if self.style.material {
+            return vec![(0., 0.)];
+        }
+        let wide = |text: String| width_of(&text.into(), SMALL, window) + 2. * PAD;
+        let osd = &self.osd;
+        let digits = |text: &str| text.chars().filter(char::is_ascii_digit).count();
+        let most = digits(&osd.whole).max(digits(&osd.position));
+        let forms = || ["0:00", "00:00", "0:00:00", "00:00:00"].into_iter().filter(move |form| digits(form) <= most.max(3));
+        let whole: String = osd.whole.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+        let rests: Vec<String> = match () {
+            () if whole.is_empty() => Vec::new(),
+            () if osd.show_remaining => forms().map(|form| format!("-{form}")).collect(),
+            () => vec![whole],
+        };
+        let of = |at: &'static str| {
+            let short = wide(at.into());
+            let all: Vec<_> = rests.iter().map(|rest| (wide(format!("{at} / {rest}")), short)).collect();
+            if all.is_empty() { vec![(short, short)] } else { all }
+        };
+        forms().flat_map(of).collect()
     }
 
     /// The buttons that move in the video, those that have room.
@@ -420,12 +446,14 @@ impl Controls {
 }
 
 /// What is at the place under the pointer: a picture, the chapter and the time.
-fn preview(bubble: &Bubble, time: f32, st: Style) -> impl IntoElement + use<> {
+/// `k`: so many times as large as usual.
+fn preview(bubble: &Bubble, time: f32, k: f32, st: Style) -> impl IntoElement + use<> {
+    let wide = PICTURE * k;
     let picture = bubble.expects_picture.then(|| {
-        let height = PICTURE * bubble.aspect.filter(|a| *a > 0.).unwrap_or(126. / PICTURE);
+        let height = wide * bubble.aspect.filter(|a| *a > 0.).unwrap_or(126. / PICTURE);
         div()
             .relative()
-            .w(px(PICTURE))
+            .w(px(wide))
             .h(px(height))
             .rounded(px(st.row_corner))
             .bg(st.spot)
@@ -434,15 +462,15 @@ fn preview(bubble: &Bubble, time: f32, st: Style) -> impl IntoElement + use<> {
     });
     v_flex().id("bubble").test_support().items_center().gap(px(6.)).children(picture).child(
         h_flex()
-            .gap(px(8.))
-            .px(px(10.))
-            .py(px(4.))
+            .gap(px(8. * k))
+            .px(px(10. * k))
+            .py(px(4. * k))
             .rounded(px(6.))
             .bg(st.ground.opacity(0.88))
-            .text_size(px(SMALL))
+            .text_size(px(SMALL * k))
             .whitespace_nowrap()
             .when(!bubble.chapter.is_empty(), |d| {
-                let room = (PICTURE - time - 28.).max(80.);
+                let room = (wide - time - 28. * k).max(80. * k);
                 d.child(div().max_w(px(room)).truncate().text_color(st.dim).child(bubble.chapter.clone()))
             })
             .child(div().font_features(digits()).font_weight(FontWeight::SEMIBOLD).child(bubble.time.clone())),

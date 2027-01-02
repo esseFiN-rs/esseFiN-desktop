@@ -40,7 +40,8 @@ their own yet, only on a rented one without a graphics card.
   play, pause and seek are for everybody in it. If the connection is lost, the app
   goes back to the group by itself, or not, as you choose.
 - **Two looks for the player**: a Material one, and a minimal one with everything
-  along the bottom edge. You choose in Settings, under Playback.
+  along the bottom edge. Both can be larger, for televisions and touch screens. You
+  choose in Settings, under Playback.
 - **Your own mpv**: `mpv.conf`, `input.conf`, scripts and shaders, with pages to
   edit, find and look them up.
 - **Colour** from the picture on the page or from a palette you choose, with

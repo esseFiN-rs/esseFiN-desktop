@@ -452,7 +452,7 @@ impl PlayerPage {
         });
     }
 
-    /// The look that was chosen, and in Material the colours of the video.
+    /// The look and the size that were chosen, and in Material the colours of the video.
     pub fn dress(&mut self, cx: &mut Context<Self>) {
         let style = match self.app.player_controls() {
             PlayerControls::Minimal => Style::minimal(),
@@ -462,7 +462,11 @@ impl PlayerPage {
             }
         };
         self.style = style;
-        self.controls.update(cx, |c, cx| c.dress(style, cx));
+        let size = self.app.player_controls_size().factor();
+        self.controls.update(cx, |c, cx| {
+            c.dress(style, cx);
+            c.size(size, cx);
+        });
         if let Some(small) = &self.small {
             small.view.update(cx, |m, cx| m.dress(style, cx));
         }

@@ -130,7 +130,8 @@ impl SettingsPage {
             let (config, settings) = (player.mpv_config(), self.desktop.clone());
             cx.new(|cx| Mpv::new(config, settings, window, cx))
         });
-        self.preferences = player.map(Player::preferences);
+        // (The player here follows all of them.)
+        self.preferences = player.map(Player::whole_preferences);
         self.shown = Rc::default();
         self._following = match self.preferences.as_ref().map(Preferences::watch) {
             Some(mut pages) => cx.spawn(async move |this, cx| {

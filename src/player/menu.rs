@@ -221,27 +221,27 @@ impl Controls {
 
     /// It, and how wide it is.
     pub(super) fn menu_panel(&self, fit: &Fit, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
-        let st = self.style;
+        let (st, k) = (self.style, fit.k);
         let over = self.over_all.as_ref()?;
         let What::Menu(menu) = &over.what else { return None };
-        let width = menu.width(over.from == "settings").min(fit.width - 2. * fit.gutter);
+        let width = (menu.width(over.from == "settings") * k).min(fit.width - 2. * fit.gutter);
         let back = (!menu.level.is_empty()).then(|| {
             let (name, aside) = menu.rows.iter().find(|r| r.id == menu.level).map(|r| (r.name.clone(), r.aside.clone())).unwrap_or_default();
             // Where somebody goes step by step, the value may be a row that is out of view.
             let value = menu.shown().any(|n| menu.rows[n].stays).then(|| {
-                div().id("menu-value").test_support().aria_label(aside.clone()).flex_none().text_size(px(13.)).text_color(st.dim).child(aside)
+                div().id("menu-value").test_support().aria_label(aside.clone()).flex_none().text_size(px(13. * k)).text_color(st.dim).child(aside)
             });
             h_flex()
                 .id("menu-back")
                 .test_support()
                 .flex_none()
-                .h(px(ROW))
-                .pl(px(12.))
-                .pr(px(16.))
-                .gap(px(12.))
+                .h(px(ROW * k))
+                .pl(px(12. * k))
+                .pr(px(16. * k))
+                .gap(px(12. * k))
                 .cursor_pointer()
                 .when(!menu.rest.rests(), |d| d.hover(|d| d.bg(st.hover)))
-                .child(glyph("arrow_back", 22., st.dim))
+                .child(glyph("arrow_back", 22. * k, st.dim))
                 .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
                 .children(value)
                 .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.menu_pointer(None, e.position, cx)))
@@ -253,9 +253,9 @@ impl Controls {
                 }))
         });
         let title = (!menu.title.is_empty()).then(|| {
-            div().flex_none().px(px(16.)).py(px(8.)).text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(menu.title.clone())
+            div().flex_none().px(px(16. * k)).py(px(8. * k)).text_size(px(18. * k)).font_weight(FontWeight::SEMIBOLD).child(menu.title.clone())
         });
-        let rows: Vec<_> = menu.shown().map(|n| self.menu_row(menu, n, fit.tiny, cx)).collect();
+        let rows: Vec<_> = menu.shown().map(|n| self.menu_row(menu, n, fit, cx)).collect();
         let list = div()
             .relative()
             .flex()
@@ -265,7 +265,8 @@ impl Controls {
             .child(div().id("list").flex().flex_col().min_h_0().overflow_y_scroll().lock_scroll_axis().track_scroll(&menu.scroll.at).children(rows))
             .child(menu.scroll.bar(st).absolute().top_0().bottom_0().right(px(1.)));
         let panel = surface("menu", Role::Menu, menu.title.clone(), &over.focus, st)
-            .py(px(6.))
+            .text_size(px(15. * k))
+            .py(px(6. * k))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.menu_keys(e, window, cx)))
             .children(title)
             .children(back)
@@ -273,15 +274,15 @@ impl Controls {
         Some((panel.into_any_element(), width))
     }
 
-    /// `whole`: names take the lines they need.
-    fn menu_row(&self, menu: &Menu, n: usize, whole: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let st = self.style;
+    fn menu_row(&self, menu: &Menu, n: usize, fit: &Fit, cx: &Context<Self>) -> impl IntoElement + use<> {
+        // (With hardly any room names take the lines they need.)
+        let (st, k, whole) = (self.style, fit.k, fit.tiny);
         let row = &menu.rows[n];
         let lit = menu.lit == Some(n);
         let icon = match row.icon {
-            "" if row.chosen => Some(glyph("check", 20., st.accent)),
+            "" if row.chosen => Some(glyph("check", 20. * k, st.accent)),
             "" => None,
-            icon => Some(glyph(icon, 20., if lit { st.text } else { st.dim })),
+            icon => Some(glyph(icon, 20. * k, if lit { st.text } else { st.dim })),
         };
         let group = SharedString::from(row.id.clone());
         div()
@@ -293,21 +294,21 @@ impl Controls {
             .aria_selected(lit)
             .aria_disabled(row.disabled)
             .flex_none()
-            .px(px(6.))
+            .px(px(6. * k))
             .child(
                 h_flex()
                     .id("face")
                     .w_full()
-                    .min_h(px(ROW))
-                    .when(whole, |d| d.py(px(10.)))
-                    .pl(px(10.))
-                    .pr(px(12.))
-                    .gap(px(12.))
+                    .min_h(px(ROW * k))
+                    .when(whole, |d| d.py(px(10. * k)))
+                    .pl(px(10. * k))
+                    .pr(px(12. * k))
+                    .gap(px(12. * k))
                     .rounded(px(st.row_corner))
                     .when(lit, |d| d.bg(st.hover))
                     .when(row.disabled, |d| d.opacity(0.45))
                     .when(!row.disabled, |d| d.cursor_pointer().group_active(group, |d| d.bg(st.press)))
-                    .child(div().flex_none().size(px(20.)).children(icon))
+                    .child(div().flex_none().size(px(20. * k)).children(icon))
                     .child(
                         div()
                             .flex_1()
@@ -317,10 +318,10 @@ impl Controls {
                             .child(row.name.clone()),
                     )
                     .when(!row.aside.is_empty(), |d| {
-                        d.child(div().flex_none().text_size(px(13.)).text_color(st.dim).child(row.aside.clone()))
+                        d.child(div().flex_none().text_size(px(13. * k)).text_color(st.dim).child(row.aside.clone()))
                     })
-                    .when(row.chosen && !row.icon.is_empty(), |d| d.child(glyph("check", 18., st.accent)))
-                    .when(row.opens, |d| d.child(glyph("chevron_right", 20., st.dim))),
+                    .when(row.chosen && !row.icon.is_empty(), |d| d.child(glyph("check", 18. * k, st.accent)))
+                    .when(row.opens, |d| d.child(glyph("chevron_right", 20. * k, st.dim))),
             )
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| this.menu_pointer(Some(n), e.position, cx)))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {

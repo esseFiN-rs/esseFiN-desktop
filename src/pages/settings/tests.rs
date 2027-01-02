@@ -3,7 +3,7 @@ use essefin_engine::jellyfin::session::Session;
 use essefin_engine::preferences::Kind;
 use essefin_engine::runtime;
 use essefin_engine::settings::ColorStyle;
-use essefin_engine::settings::app::{AppSettings, PlayerControls};
+use essefin_engine::settings::app::{AppSettings, PlayerControls, PlayerControlsSize, PlayerLeaving};
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::updates::State;
 use essefin_engine::video::player::Player;
@@ -616,4 +616,20 @@ fn kept_pictures_have_a_limit_and_can_go(cx: &mut TestAppContext) {
     p.pick("2 GB");
     assert_eq!(p.app.picture_store_mb(), 2048);
     assert!(load(300).is_some());
+}
+
+/// Both hold in the player, and are found by what they are about.
+#[gpui_kit::test]
+fn leaving_and_the_size_of_the_controls_have_rows(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.tab(Tab::Playback);
+    assert!(p.there("playerLeaving") && p.there("playerControlsSize"));
+    p.search("leave the player");
+    p.pill("playerLeaving", 1);
+    assert_eq!(p.app.player_leaving(), PlayerLeaving::Small);
+    p.search("size of the controls");
+    p.pill("playerControlsSize", 2);
+    assert_eq!(p.app.player_controls_size(), PlayerControlsSize::Largest);
+    p.pill("playerControlsSize", 0);
+    assert_eq!(p.app.player_controls_size(), PlayerControlsSize::Normal);
 }
