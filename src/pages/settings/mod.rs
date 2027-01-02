@@ -180,8 +180,8 @@ impl SettingsPage {
             cx.emit(Restart);
         } else if id == version::VERSION && value == version::PAGE {
             cx.open_url(PAGE);
-        } else if version::set(&self.updates, &self.desktop, &TEXTS, id, value) {
-            // (Done.)
+        } else if version::card(&self.updates, &self.desktop, &TEXTS).rows.iter().any(|r| r.id == id) {
+            version::set(&self.updates, &self.desktop, &TEXTS, id, value);
         } else if id.starts_with("main.") {
             preferences::set_window(&self.desktop, &TEXTS, id, value);
         } else if id.starts_with("dictionary:") {
