@@ -59,7 +59,7 @@ use crate::window::Stand;
 use crate::words::{TEXTS, tr, tr_with};
 use crate::NAME;
 
-actions!(essefin, [GoBack, GoForward, Find, ToggleFullscreen, ToggleDebug, CloseWindow, Quit]);
+actions!(essefin, [Escape, GoBack, GoForward, Find, ToggleFullscreen, ToggleDebug, CloseWindow, Quit]);
 
 /// A key for what plays, wherever one is.
 #[derive(Clone, Debug, PartialEq, Action)]
@@ -100,7 +100,7 @@ pub fn room(window: &Window) -> f32 {
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("escape", GoBack, Some("Shell && !Input")),
+        KeyBinding::new("escape", Escape, Some("Shell && !Input")),
         KeyBinding::new("alt-left", GoBack, Some("Shell")),
         KeyBinding::new("alt-right", GoForward, Some("Shell")),
         KeyBinding::new("f11", ToggleFullscreen, Some("Shell")),
@@ -913,6 +913,17 @@ impl Shell {
         }
     }
 
+    /// What was clicked and is not there yet is not wanted after all. Otherwise it leads back.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.player {
+            Some(player) if wait::is_waited(cx) => {
+                wait::stops(cx);
+                player.read(cx).asks_anew();
+            }
+            _ => window.dispatch_action(Box::new(GoBack), cx),
+        }
+    }
+
     fn forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.stage, Stage::SignedIn(..)) && self.configuring(cx).is_none() && self.places.forward() {
             self.shown_afresh(window, cx);
@@ -1369,6 +1380,7 @@ impl Shell {
                 Stage::SignedIn(_, home) if this.welcome.is_none() && *this.places.now() == HOME => home.update(cx, |home, cx| walk::key(home, press, window, cx)),
                 _ => {}
             }))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.back(window, cx)))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| this.forward(window, cx)))
             .on_action(cx.listener(Self::find))
@@ -1918,6 +1930,44 @@ mod tests {
         }
         t.cx.simulate_keystrokes("xf86audiostop");
         t.until("home", |cx| cx.update(|window, _| window.try_find("banner-play").is_some()));
+    }
+
+    /// Escape on a click whose film is not there yet: it does not come, and the page stays. The next
+    /// Escape leads back. The same beside a film in the small window.
+    #[gpui_kit::test]
+    fn escape_takes_back_what_is_not_there_yet(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        let (storage, tokens) = trial::again(&fake);
+        let mut t = trial::open(storage, tokens, cx);
+        let shell = t.page.clone();
+        t.until("the libraries", |cx| shell.read_with(cx, |shell, cx| !shell.libraries(cx).is_empty()));
+        let player = shell.read_with(t.cx, |shell, _| shell.player().unwrap());
+        for small in [false, true] {
+            if small {
+                let film = trial::film(&fake, 1, 60);
+                shell.update_in(t.cx, |shell, window, cx| shell.play(film.into(), window, cx));
+                t.until("the film", |cx| player.read_with(cx, |p, _| p.plays() && p.open()));
+                t.cx.simulate_keystrokes("p");
+                t.until("the page", |cx| player.read_with(cx, |p, _| !p.open()));
+            }
+            let library = shell.read_with(t.cx, |shell, cx| shell.libraries(cx)[0].route.clone());
+            shell.update_in(t.cx, |shell, window, cx| shell.go(library.clone(), window, cx));
+            let card = ("card", 0usize);
+            t.until("the films", |cx| cx.update(|window, _| window.try_find(card).is_some()));
+            let asked = |fake: &Fake| fake.seen().iter().filter(|r| r.query.contains("limit=300")).count();
+            fake.rule(Rule { path: "/Items?limit=300".into(), delay: Duration::from_millis(700), ..Default::default() });
+            let before = asked(&fake);
+            t.cx.update(|window, cx| window.click("play-all", cx));
+            t.until("the question", |_| asked(&fake) > before);
+            t.cx.simulate_keystrokes("escape");
+            std::thread::sleep(Duration::from_millis(1000));
+            t.cx.executor().advance_clock(Duration::from_secs(1));
+            t.cx.run_until_parked();
+            assert!(shell.read_with(t.cx, |shell, _| *shell.places.now() == library), "small: {small}");
+            assert_eq!(player.read_with(t.cx, |p, _| (p.open(), p.plays())), (false, small));
+            t.cx.simulate_keystrokes("escape");
+            t.until("home", |cx| shell.read_with(cx, |shell, _| *shell.places.now() == super::HOME));
+        }
     }
 
     /// One note, however often it fails, and a button that tries once more.

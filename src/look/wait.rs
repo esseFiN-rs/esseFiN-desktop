@@ -50,6 +50,8 @@ struct Waits {
     /// That takes long.
     long: bool,
     clock: Option<Task<()>>,
+    /// Neither an answer came yet, nor did the engine have the time to say that it loads it.
+    fresh: bool,
     /// The engine loads this, and it takes long.
     loads: Option<String>,
 }
@@ -59,7 +61,10 @@ impl Global for Waits {}
 fn after(time: Duration, long: bool, cx: &mut App) -> Option<Task<()>> {
     Some(cx.spawn(async move |cx| {
         cx.background_executor().timer(time).await;
-        cx.update(|cx| set_long(long, cx));
+        cx.update(|cx| {
+            cx.default_global::<Waits>().fresh &= long;
+            set_long(long, cx);
+        });
     }))
 }
 
@@ -78,13 +83,15 @@ pub fn asks(clicked: Clicked, question: Task<()>, cx: &mut App) {
     let end = cx.spawn(async move |cx| {
         poll_fn(|cx| asked.borrow_mut().as_mut().map_or(Poll::Pending, |question| Pin::new(question).poll(cx))).await;
         cx.update(|cx| {
-            cx.default_global::<Waits>().clock = None;
+            let waits = cx.default_global::<Waits>();
+            (waits.clock, waits.fresh) = (None, false);
             set_long(false, cx);
         });
     });
     let clock = after(SIGN_AFTER, true, cx);
     let waits = cx.default_global::<Waits>();
     (waits.last, waits.asking, waits.clock) = (Some((clicked, None)), Some(Asking { question, _end: end }), clock);
+    waits.fresh = true;
 }
 
 /// The engine is about to play this item.
@@ -94,13 +101,15 @@ pub fn plays(clicked: &Clicked, item: Option<&str>, cx: &mut App) {
     if waits.last.replace((clicked.clone(), item.map(str::to_owned))).is_none_or(|(last, _)| last != *clicked) {
         set_long(false, cx);
     }
-    cx.default_global::<Waits>().clock = after(HANDED_OVER, false, cx);
+    let clock = after(HANDED_OVER, false, cx);
+    let waits = cx.default_global::<Waits>();
+    (waits.clock, waits.fresh) = (clock, true);
 }
 
 /// Nothing is to play: an answer that is still on its way does not either.
 pub fn stops(cx: &mut App) {
     let waits = cx.default_global::<Waits>();
-    (waits.last, waits.asking, waits.clock) = (None, None, None);
+    (waits.last, waits.asking, waits.clock, waits.fresh) = (None, None, None, false);
     set_long(false, cx);
 }
 
@@ -110,6 +119,14 @@ pub fn loads(item: Option<&str>, cx: &mut App) {
         cx.default_global::<Waits>().loads = item.map(str::to_owned);
         cx.refresh_windows();
     }
+}
+
+/// Whether something was clicked to play and is not there yet. (What the engine loads by itself was
+/// not clicked.)
+pub fn is_waited(cx: &App) -> bool {
+    let Some(Waits { last, fresh, loads, .. }) = cx.try_global() else { return false };
+    let clicked = last.as_ref().and_then(|(_, item)| item.as_ref());
+    *fresh || loads.is_some() && loads.as_ref() == clicked
 }
 
 /// Whether there is a sign on it now.
@@ -143,7 +160,7 @@ mod tests {
 
     use gpui_kit::{AppContext as _, TestAppContext};
 
-    use super::{Clicked, asks, is_on, loads, plays, stops};
+    use super::{Clicked, asks, is_on, is_waited, loads, plays, stops};
 
     fn card(id: &str) -> Clicked {
         Clicked::Item(id.into())
@@ -241,6 +258,34 @@ mod tests {
         later(1000, cx);
         assert!(!answered.get());
         assert_eq!(signs(cx), [false; 2]);
+    }
+
+    #[gpui_kit::test]
+    fn what_was_clicked_is_waited_for_until_it_is_there(cx: &mut TestAppContext) {
+        let waited = |cx: &mut TestAppContext| cx.update(|cx| is_waited(cx));
+        assert!(!waited(cx));
+        ask(card("a"), 1000, cx);
+        later(900, cx);
+        assert!(waited(cx));
+        cx.update(|cx| plays(&card("a"), Some("a"), cx));
+        later(350, cx);
+        assert!(waited(cx));
+        cx.update(|cx| loads(Some("a"), cx));
+        later(5000, cx);
+        assert!(waited(cx));
+        cx.update(|cx| loads(None, cx));
+        assert!(!waited(cx));
+        // The next one of a queue.
+        cx.update(|cx| loads(Some("b"), cx));
+        assert!(!waited(cx));
+        cx.update(|cx| loads(None, cx));
+        // Nothing came of a question, or it was stopped.
+        ask(card("a"), 200, cx);
+        later(250, cx);
+        assert!(!waited(cx));
+        ask(card("a"), 200, cx);
+        cx.update(stops);
+        assert!(!waited(cx));
     }
 
     /// The page asked, and then the engine has to: it is one sign, on the button that was clicked.
