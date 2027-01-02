@@ -689,6 +689,10 @@ impl PlayerPage {
     /// Back to the pages: it ends, or goes on in the small window if somebody wants that and it can.
     fn go_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let small = self.app.player_leaving() == PlayerLeaving::Small && !self.is_small();
+        // (On its way between two windows it cannot turn round, and that is no reason to end it.)
+        if small && self.small.is_some() && !self.shrinks {
+            return;
+        }
         if small && self.shrink(window, cx) {
             self.leaves = true;
         } else {

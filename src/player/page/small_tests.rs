@@ -363,6 +363,28 @@ fn it_can_be_left_while_it_loads(cx: &mut TestAppContext) {
     }
 }
 
+/// Escape comes while the picture is still on its way back to the large player.
+#[gpui_kit::test]
+fn who_leaves_too_soon_ends_nothing(cx: &mut TestAppContext) {
+    let mut w = watch_small(cx);
+    w.film(1);
+    w.shrinks();
+    let page = w.t.page.clone();
+    w.t.cx.update(|window, cx| page.update(cx, |p, cx| {
+        p.small.as_mut().unwrap().there = false;
+        p.back(false, window, cx);
+    }));
+    std::thread::sleep(Duration::from_millis(150));
+    w.after(0);
+    assert!(w.on_screen() && w.state().open);
+    // It is there: now it can go.
+    w.t.cx.update(|window, cx| page.update(cx, |p, cx| {
+        p.close_small(cx);
+        p.back(false, window, cx);
+    }));
+    goes_small(&mut w);
+}
+
 /// Where it cannot be small, leaving is the end as ever.
 #[gpui_kit::test]
 fn what_cannot_be_small_ends(cx: &mut TestAppContext) {
