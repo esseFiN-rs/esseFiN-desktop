@@ -1890,7 +1890,8 @@ mod tests {
         updates.look();
         t.until("the download", |cx| there(cx, "update-progress"));
         let says = t.cx.update(|window, _| window.find("update-progress").label().map(str::to_owned));
-        assert_eq!(says.as_deref(), Some("Downloading esseFiN 9.0.0: 0 of 5 MB"));
+        // (On a busy machine some of it is there before anybody looks.)
+        assert!(says.as_deref().is_some_and(|says| says.starts_with("Downloading esseFiN 9.0.0: ") && says.ends_with(" of 5 MB")), "{says:?}");
         // A film goes on over it.
         t.cx.update(|window, cx| window.click("banner-play", cx));
         t.until("the film", |_| fake.seen().iter().any(|r| r.path == "/Sessions/Playing"));
