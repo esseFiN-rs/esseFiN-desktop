@@ -300,6 +300,23 @@ fn a_film_goes_into_a_new_playlist_and_into_one_that_is_there(cx: &mut TestAppCo
     t.until("the place", |_| fake.seen().iter().any(|r| r.method == "GET" && r.path == format!("/Items/{:032x}", 8001)));
 }
 
+/// Enter before the places are there does not take "New" for the one that is looked for.
+#[gpui_kit::test]
+fn a_quick_enter_waits_for_the_places(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.more(1);
+    let mut t = home(&fake, cx);
+    fake.rule(Rule { path: "/Items?includeItemTypes=BoxSet".into(), delay: Duration::from_millis(1500), ..Default::default() });
+    add_to(&mut t, "Add to collection");
+    t.cx.simulate_input("colour");
+    t.cx.simulate_keystrokes("enter");
+    assert!(places(t.cx) == ["New Collection"] && !there(t.cx, "add-new"));
+    t.until("the lines", |cx| places(cx) == ["New Collection", "Colour Collection"]);
+    t.cx.simulate_keystrokes("enter");
+    t.until("the note", |cx| cx.update(|window, cx| crate::notes::shown(window, cx)) == ["Added to Colour Collection"]);
+    assert_eq!(sent(&fake, "POST", "/Collections"), 1);
+}
+
 /// What was typed stays, and the same can be tried again.
 #[gpui_kit::test]
 fn a_refusal_is_said_in_the_dialog(cx: &mut TestAppContext) {

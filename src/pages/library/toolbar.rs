@@ -32,7 +32,7 @@ impl LibraryPage {
         let has = s.buttons;
         let items = s.view == View::Items;
         let none = s.total.unwrap_or(0) == 0;
-        // It did not come: there is nothing to put in order, only the button to try again.
+        // It did not come: there is nothing to put in order or to add to, only the button to try again.
         let came = s.problem.is_none() || !self.is_bare();
         let button = |id, icon, tip: &str| icon_button(id, icon, tr(tip));
         let page = cx.entity_id();
@@ -48,7 +48,7 @@ impl LibraryPage {
                 .on_click(cx.listener(|this, _, window, cx| this.play_all(SHUFFLE, window, cx)))
         });
         let new = [(has.new_collection, AddTo::Collection, "NewCollection"), (has.new_playlist, AddTo::Playlist, "NewPlaylist")];
-        let new = new.into_iter().find(|(there, ..)| *there).map(|(_, to, name)| button("new-place", Lucide::Plus, name).on_click(cx.listener(move |this, _, _, cx| this.make(to, cx))));
+        let new = new.into_iter().find(|(there, ..)| *there && came).map(|(_, to, name)| button("new-place", Lucide::Plus, name).on_click(cx.listener(move |this, _, _, cx| this.make(to, cx))));
         let queue = has.queue.then(|| button("queue-all", Lucide::ListPlus, "AddToPlayQueue").disabled(none).on_click(cx.listener(|this, _, window, cx| this.queue_all(window, cx))));
         let reset = has.reset.then(|| {
             Button::new("reset-filters")

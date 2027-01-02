@@ -178,17 +178,23 @@ impl AddDialog {
     }
 
     /// The lines that fit what is typed. The first place among them is marked, as somebody looks for
-    /// it; without a text none is.
+    /// it; without a text none is, nor before it is known which places there are.
     fn look(&mut self, cx: &mut Context<Self>) {
         let text = self.search.read(cx).value();
         let places = self.places.as_deref().unwrap_or_default();
-        let found: Vec<&str> = matching(places, &text).into_iter().map(|p| p.id.as_str()).collect();
+        // (They come in the same order.)
+        let mut found = matching(places, &text).into_iter().peekable();
         let above = [(self.queues && text.trim().is_empty()).then_some(Line::Queue), Some(Line::New)];
-        let fit = places.iter().enumerate().filter(|(_, p)| found.contains(&p.id.as_str())).map(|(n, _)| Line::Place(n));
+        let fit = places.iter().enumerate().filter(|(_, p)| found.next_if(|f| std::ptr::eq(*f, *p)).is_some()).map(|(n, _)| Line::Place(n));
         self.lines = above.into_iter().flatten().chain(fit).collect();
-        self.marked = (!text.trim().is_empty()).then(|| usize::from(self.lines.len() > 1));
+        self.marked = (!text.trim().is_empty() && !self.waits()).then(|| usize::from(self.lines.len() > 1));
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
+    }
+
+    /// The places are still on their way.
+    fn waits(&self) -> bool {
+        self.places.is_none() && self.problem.is_none()
     }
 
     fn mark(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -332,7 +338,6 @@ impl AddDialog {
         let all = 1 + usize::from(self.queues) + self.places.as_ref().map_or(2, Vec::len);
         let high = high(all, f32::from(window.viewport_size().height));
         let draw = cx.processor(move |this: &mut Self, range: Range<usize>, window, cx| range.filter_map(|n| this.line(n, p, window, cx)).collect::<Vec<_>>());
-        let waits = self.places.is_none() && self.problem.is_none();
         let none = self.places.is_some() && !self.search.read(cx).value().trim().is_empty() && !self.lines.iter().any(|line| matches!(line, Line::Place(_)));
         let under = div().absolute().left_0().right_0().bottom_0().top(px(self.lines.len() as f32 * ROW)).flex().items_center().justify_center();
         div()
@@ -340,7 +345,7 @@ impl AddDialog {
             .w_full()
             .h(px(high))
             .child(uniform_list("add-to-places", self.lines.len(), draw).track_scroll(&self.scroll).size_full())
-            .when(waits, |d| d.child(under.child(Spinner::new().with_size(px(24.)).color(p.primary))))
+            .when(self.waits(), |d| d.child(under.child(Spinner::new().with_size(px(24.)).color(p.primary))))
             .when(none, |d| {
                 let text = tr("NoResults");
                 let none = div().id("add-to-none").test_support().role(Role::Status).aria_label(text.clone()).text_sm().text_color(p.on_surface_variant).child(text);

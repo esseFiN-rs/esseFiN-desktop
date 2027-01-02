@@ -934,3 +934,17 @@ fn an_empty_library_of_collections_says_how_to_begin(cx: &mut TestAppContext) {
     assert!(!there(t.cx, "new-place"));
     assert_eq!(text(&t.page.clone(), t.cx), "MessageNoCollectionsYet");
 }
+
+/// Where the library did not come there is only the button to try again.
+#[gpui_kit::test]
+fn nothing_new_is_made_in_a_library_that_did_not_come(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.more(1);
+    fake.rule(Rule { path: "/Items".into(), answer: Answer::Status(500), ..Default::default() });
+    let mut t = open(&fake, library(LibraryKind::Movies, FILMS, 3), cx);
+    t.until("the problem", |cx| there(cx, "again"));
+    assert!(!there(t.cx, "new-place"));
+    fake.clear();
+    t.cx.update(|window, cx| window.click("again", cx));
+    t.until("the button", |cx| !there(cx, "again") && there(cx, "new-place"));
+}
