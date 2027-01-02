@@ -1,0 +1,120 @@
+# Builds esseFiN from the branch bleeding-edge for Linux, macOS and Windows, to try
+# it before it goes to main. Makes no release: the files are at the bottom of the
+# run's page under "Artifacts", for two weeks. The steps are those of release.yml.
+name: Bleeding edge
+
+on:
+  push:
+    branches: [bleeding-edge]
+
+permissions:
+  contents: read
+
+# A newer push stops the build of an older one.
+concurrency:
+  group: bleeding-edge
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # With git itself, which engine-access.sh has told how to reach the engine.
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  # Microsoft's C library goes into the program: not every Windows has it.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+  # Stands in the names of the files.
+  TAG: bleeding-edge
+
+jobs:
+  build:
+    name: Build for ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      # One system failing to build should not hold back the others.
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-22.04
+          - name: macos-arm64
+            os: macos-26
+          - name: windows-x86_64
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Read the version
+        shell: bash
+        run: echo "VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+
+      - name: Let cargo read the engine
+        shell: bash
+        env:
+          ENGINE_KEY: ${{ secrets.ENGINE_KEY }}
+        run: .github/engine-access.sh
+
+      - name: Install what the Linux build needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev \
+            libvulkan-dev libdbus-1-dev libssl-dev
+
+      # It goes into the program: build.rs. On Linux it is the system's.
+      - name: Fetch mpv's library for Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python packaging/windows/fetch-mpv.py target/mpv
+          echo "ESSEFIN_MPV=$(cygpath -m "$PWD/target/mpv")" >> "$GITHUB_ENV"
+
+      - name: Fetch mpv's library for macOS
+        if: runner.os == 'macOS'
+        run: |
+          python3 packaging/macos/fetch-mpv.py target/mpv
+          echo "ESSEFIN_MPV=$PWD/target/mpv" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package for Linux
+        if: runner.os == 'Linux'
+        run: packaging/linux/package.sh "${TAG#v}"
+
+      - name: Package for macOS
+        if: runner.os == 'macOS'
+        run: packaging/macos/package.sh "${TAG#v}"
+
+      # The icon is compiled in together with these.
+      - name: Check what Windows shows for the program
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $info = (Get-Item target\release\essefin.exe).VersionInfo
+          $info | Format-List FileDescription, ProductName, CompanyName, FileVersion, ProductVersion, OriginalFilename, InternalName
+          if ($info.FileDescription -ne 'esseFiN' -or $info.ProductVersion -ne $env:VERSION) {
+            throw "essefin.exe calls itself '$($info.FileDescription)' $($info.ProductVersion), not esseFiN $env:VERSION"
+          }
+
+      - name: Package for Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        # Inno Setup comes with the runner; the script writes into dist/.
+        run: |
+          python packaging/third-party.py > target/release/third-party-licenses.txt
+          iscc "//DAppVersion=$VERSION" "//DFileVersion=${TAG#v}" 'packaging\windows\essefin.iss'
+          cp target/release/essefin.exe dist/essefin-windows-x86_64.exe
+
+      - name: Keep the files
+        uses: actions/upload-artifact@v7
+        with:
+          name: essefin-bleeding-edge-${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
