@@ -662,3 +662,35 @@ fn the_equalizer_has_its_rows_at_every_width(cx: &mut TestAppContext) {
     p.wide(1290., 3600.);
     assert_eq!(levels(&mut p), [Some(0.); 10]);
 }
+
+/// Each switch for a forced conversion and the preferred codec are in the next question to the server.
+#[gpui_kit::test]
+fn a_forced_conversion_is_asked_for(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.tab(Tab::Quality);
+    let mut n = 0;
+    let mut asked = |p: &mut Pages| {
+        n += 1;
+        let film = trial::film(&p.fake, n, 60);
+        let path = format!("/Items/{n:032x}/PlaybackInfo");
+        let page = p._page.clone();
+        p.t.cx.update(|window, cx| page.update(cx, |page, cx| page.play(film.into(), window, cx)));
+        let fake = p.fake.clone();
+        p.t.until("the question", |_| fake.seen().iter().any(|r| r.path == path));
+        let body = p.fake.seen().iter().rfind(|r| r.path == path).unwrap().body.clone();
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["DeviceProfile"].clone()
+    };
+    let plays_videos = |profile: &serde_json::Value| profile["DirectPlayProfiles"].as_array().unwrap().iter().any(|d| d["Type"] == "Video");
+    assert!(plays_videos(&asked(&mut p)));
+    for key in ["force_transcode_hevc", "force_transcode_av1", "force_transcode_hdr", "force_transcode_hi10p", "force_transcode_4k"] {
+        let before = asked(&mut p)["CodecProfiles"].as_array().unwrap().len();
+        p.click(format!("video.{key}"));
+        let after = asked(&mut p)["CodecProfiles"].as_array().unwrap().len();
+        assert!(after > before, "{key}: {before} and {after}");
+    }
+    p.click("video.always_force_transcode");
+    p.pill("preferredTranscodeVideoCodec", 3);
+    let profile = asked(&mut p);
+    assert!(!plays_videos(&profile), "{profile}");
+    assert_eq!((&profile["TranscodingProfiles"][1]["VideoCodec"], &profile["TranscodingProfiles"][1]["Container"]), (&json!("av1,h264,mpeg4,mpeg2video"), &json!("mp4")));
+}
