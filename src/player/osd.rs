@@ -109,8 +109,10 @@ pub struct Tile {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     PlayPause,
-    /// Ends it and goes back.
+    /// Ends it.
     Stop,
+    /// Back to the pages. It ends, or goes on small, as was chosen.
+    Back,
     /// To this part of the whole.
     SeekTo(f32),
     /// By the skip length, back or forward.

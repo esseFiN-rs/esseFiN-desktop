@@ -463,7 +463,7 @@ mod tests {
         let right = |s: &mut Seen, id| f32::from(s.place(id).unwrap().right());
         let (tracks, settings) = (right(&mut s, "tracks"), right(&mut s, "settings"));
         for (id, ask) in [
-            ("go-back", Ask::Stop),
+            ("go-back", Ask::Back),
             ("favourite", Ask::ToggleFavourite),
             ("play", Ask::PlayPause),
             ("back", Ask::Skip(Side::Back)),

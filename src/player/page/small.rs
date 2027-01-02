@@ -148,11 +148,15 @@ impl PlayerPage {
         self.state.playing.is_some() && !self.settings.get_bool("main", "forceAlwaysFS")
     }
 
-    /// Into the small window, where it stood last time.
-    pub(super) fn shrink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.small.is_some() || !self.here.mini || !self.state.open || self.state.question.is_some() {
-            return;
+    /// Into the small window, where it stood last time. False: it cannot go there now.
+    pub(super) fn shrink(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.shrinks {
+            return true;
         }
+        if self.small.is_some() || !self.here.mini || !self.state.open || self.state.question.is_some() {
+            return false;
+        }
+        self.shrinks = true;
         let saved = Saved::read(&self.settings.get(SECTION_STATE, PLACE));
         let own = saved.as_ref().and_then(|s| cx.displays().into_iter().find(|d| name_of(d) == s.display));
         let there = own.is_some();
@@ -165,6 +169,15 @@ impl PlayerPage {
             repeats: self.repeats.clone(),
         };
         self.open_new(new, window, cx);
+        true
+    }
+
+    /// It stays where it is. Who left the large player for it is done with it then.
+    fn stays(&mut self, cx: &mut Context<Self>) {
+        self.shrinks = false;
+        if std::mem::take(&mut self.leaves) {
+            self.leave(cx);
+        }
     }
 
     fn open_new(&mut self, new: New, window: &mut Window, cx: &mut Context<Self>) {
@@ -173,7 +186,10 @@ impl PlayerPage {
             let made = make(new, cx).await;
             _ = this.update_in(cx, |this, window, cx| match made {
                 Ok((into, view)) => this.follow_into(into, view, display, window, cx),
-                Err(e) => log::warn!("no small window: {e:#}"),
+                Err(e) => {
+                    log::warn!("no small window: {e:#}");
+                    this.stays(cx);
+                }
             });
         });
     }
@@ -229,6 +245,7 @@ impl PlayerPage {
     fn arrived(&mut self, before: Option<Small>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(small) = &mut self.small else { return };
         small.there = true;
+        (self.shrinks, self.leaves) = (false, false);
         if let Some(before) = before {
             close(before.window, cx);
         }
@@ -240,11 +257,12 @@ impl PlayerPage {
         cx.notify();
     }
 
-    fn not_arrived(&mut self, before: Option<Small>, why: &anyhow::Error, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn not_arrived(&mut self, before: Option<Small>, why: &anyhow::Error, window: &mut Window, cx: &mut Context<Self>) {
         log::warn!("the video does not come to the small window: {why:#}");
         if let Some(small) = std::mem::replace(&mut self.small, before) {
             close(small.window, cx);
         }
+        self.stays(cx);
         self.tell_around(window, cx);
         cx.notify();
     }

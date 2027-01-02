@@ -3,17 +3,19 @@
 use std::time::Duration;
 
 use essefin_engine::jellyfin::start::Start;
-use essefin_engine::settings::app::{PlayerRightClick, PlayerWheel};
+use essefin_engine::settings::app::{PlayerLeaving, PlayerRightClick, PlayerWheel};
 use essefin_engine::settings::desktop::SECTION_STATE;
 use essefin_engine::video::player::{Asks, Level, PlayerEvent, Question};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, Bounds, Entity, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, Bounds, Entity, MouseButton, NavigationDirection, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size};
 use serde_json::json;
 
 use super::Said;
 use super::tests::{LATE, Watching, late_film, watch, watch_with};
 use crate::player::Ask;
 use crate::player::mini::{Does, Mini, Rect, Stay};
+use crate::system::media::Command;
 use crate::trial;
 
 impl Watching<'_> {
@@ -262,4 +264,131 @@ fn what_is_still_fetched_is_taken_back_beside_it(cx: &mut TestAppContext) {
     w.after(50);
     assert_eq!(w.state().playing.unwrap().item.id, film.id);
     assert_eq!((w.windows(), w.on_screen(), w.state().paused), (2, false, false));
+}
+
+/// Whoever wants the video to go on small when they leave it.
+fn watch_small(cx: &mut TestAppContext) -> Watching<'_> {
+    let app = trial::settings();
+    assert_eq!(app.player_leaving(), PlayerLeaving::Stop);
+    app.set_player_leaving(PlayerLeaving::Small);
+    watch_with(trial::desk(app), cx)
+}
+
+type Way = fn(&mut Watching);
+
+fn goes_small(w: &mut Watching) {
+    let page = w.t.page.clone();
+    w.t.until("the small window", |cx| page.read_with(cx, |p, _| p.is_small()));
+    w.fills_the_display();
+    assert_eq!((w.windows(), w.on_screen(), w.full(), w.state().paused), (2, false, false, false));
+}
+
+#[gpui_kit::test]
+fn who_leaves_the_player_can_keep_it_small(cx: &mut TestAppContext) {
+    let ways: [(&str, Way); 4] = [
+        ("escape", |w| w.t.cx.simulate_keystrokes("escape")),
+        ("backspace", |w| w.t.cx.simulate_keystrokes("backspace")),
+        ("the button", |w| w.t.cx.update(|window, cx| window.click("go-back", cx))),
+        ("the mouse", |w| w.ask(Ask::Mouse { button: MouseButton::Navigate(NavigationDirection::Back), double: false, keys: Default::default() })),
+    ];
+    let stops: [(&str, Way); 2] = [
+        ("stop", |w| w.ask(Ask::Stop)),
+        ("the media key", |w| {
+            let page = w.t.page.clone();
+            w.t.cx.update(|window, cx| page.update(cx, |p, cx| p.commanded(Command::Stop, window, cx)));
+        }),
+    ];
+    let mut w = watch_small(cx);
+    let app = w.t.page.read_with(w.t.cx, |p, _| p.app.clone());
+    for (n, (name, leaves)) in ways.into_iter().enumerate() {
+        w.film(1 + n as u32);
+        leaves(&mut w);
+        goes_small(&mut w);
+        // Its way back is as ever, and its cross ends it.
+        w.does(Does::Full);
+        assert_eq!((w.windows(), w.on_screen()), (1, true), "{name}");
+        w.shrinks();
+        w.does(Does::Stop);
+        w.until("the end", |s| !s.open);
+        assert_eq!(w.windows(), 1, "{name}");
+    }
+    for (name, stop) in stops {
+        w.film(1);
+        stop(&mut w);
+        w.until("the end", |s| !s.open);
+        assert_eq!(w.windows(), 1, "{name}");
+    }
+    app.set_player_leaving(PlayerLeaving::Stop);
+    for (name, leaves) in ways {
+        w.film(1);
+        leaves(&mut w);
+        w.until("the end", |s| !s.open);
+        assert_eq!(w.windows(), 1, "{name}");
+    }
+}
+
+/// What is open closes first, then full screen ends. Twice at once is no more than once.
+#[gpui_kit::test]
+fn it_is_left_one_step_at_a_time(cx: &mut TestAppContext) {
+    let mut w = watch_small(cx);
+    w.film(1);
+    w.ask(Ask::Fullscreen);
+    w.t.cx.update(|window, cx| window.click("tracks", cx));
+    assert!(w.there("tracks-panel"));
+    w.t.cx.simulate_keystrokes("escape");
+    assert!(!w.there("tracks-panel") && w.full());
+    w.t.cx.simulate_keystrokes("escape");
+    w.t.until("the window again", |cx| cx.update(|window, _| !window.is_fullscreen()));
+    assert!(w.on_screen());
+    let page = w.t.page.clone();
+    w.t.cx.update(|window, cx| page.update(cx, |p, cx| (0..2).for_each(|_| p.back(false, window, cx))));
+    goes_small(&mut w);
+}
+
+/// Its first picture is not there yet: it goes on loading there, and nobody looks at an empty page.
+#[gpui_kit::test]
+fn it_can_be_left_while_it_loads(cx: &mut TestAppContext) {
+    let mut w = watch_small(cx);
+    let (film, page) = (trial::film(&w.fake, 1, 60), w.t.page.clone());
+    let start = Start::from(film);
+    w.t.cx.update(|window, cx| page.update(cx, |p, cx| p.play(start, window, cx)));
+    w.until("the cover", |s| s.open);
+    w.t.cx.update(|window, cx| page.update(cx, |p, cx| p.back(false, window, cx)));
+    w.t.until("the pages", |cx| page.read_with(cx, |p, _| !p.open()));
+    if w.state().open {
+        w.until("the film", |s| s.cover.is_none() && s.playing.is_some());
+        assert_eq!((w.windows(), w.on_screen()), (2, false));
+    } else {
+        assert_eq!(w.windows(), 1);
+    }
+}
+
+/// Where it cannot be small, leaving is the end as ever.
+#[gpui_kit::test]
+fn what_cannot_be_small_ends(cx: &mut TestAppContext) {
+    let mut w = watch_small(cx);
+    w.film(1);
+    let page = w.t.page.clone();
+    // No window for it.
+    w.t.cx.update(|window, cx| page.update(cx, |p, cx| {
+        (p.shrinks, p.leaves) = (true, true);
+        p.not_arrived(None, &anyhow::anyhow!("no window"), window, cx);
+    }));
+    w.until("the end", |s| !s.open);
+    // Somebody only wanted it small, and that is no reason to end it.
+    w.film(2);
+    w.t.cx.update(|window, cx| page.update(cx, |p, cx| {
+        p.shrinks = true;
+        p.not_arrived(None, &anyhow::anyhow!("no window"), window, cx);
+    }));
+    std::thread::sleep(Duration::from_millis(150));
+    w.after(0);
+    assert!(w.on_screen());
+    w.settings().set("main", "forceAlwaysFS", json!(true));
+    w.ask(Ask::Stop);
+    w.until("the end", |s| !s.open);
+    w.film(3);
+    w.t.cx.simulate_keystrokes("backspace");
+    w.until("the end", |s| !s.open);
+    assert_eq!(w.windows(), 1);
 }

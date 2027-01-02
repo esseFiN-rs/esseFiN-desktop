@@ -33,7 +33,7 @@ use essefin_engine::dictionaries::Dictionaries;
 use essefin_engine::jellyfin::route::Route;
 use essefin_engine::jellyfin::session::Session;
 use essefin_engine::jellyfin::start::Start;
-use essefin_engine::settings::app::{AppSettings, PlayerControls, PlayerRightClick, PlayerWheel};
+use essefin_engine::settings::app::{AppSettings, PlayerControls, PlayerLeaving, PlayerRightClick, PlayerWheel};
 use essefin_engine::settings::desktop::DesktopSettings;
 use essefin_engine::video::player::info::{Output, OutputMode};
 use essefin_engine::video::player::{Around, Frame, GroupState, Menu, Options, PlayOptions, Player, PlayerEvent, PlayerState, Position, Wants};
@@ -115,6 +115,9 @@ pub struct PlayerPage {
     app: AppSettings,
     settings: DesktopSettings,
     small: Option<Small>,
+    /// It is on its way there, and whether somebody left the large player for it.
+    shrinks: bool,
+    leaves: bool,
     style: Style,
     /// Taken from the picture behind what plays, and the address of that.
     colour: Option<u32>,
@@ -315,6 +318,8 @@ impl PlayerPage {
             app: desk.app,
             settings,
             small: None,
+            shrinks: false,
+            leaves: false,
             style: Style::minimal(),
             _picture: Task::ready(()),
             _moves: Task::ready(()),
@@ -520,6 +525,7 @@ impl PlayerPage {
         }
         self.forget_picture(window, cx);
         self._moves = Task::ready(());
+        (self.shrinks, self.leaves) = (false, false);
         (self.coming, self.failed) = Default::default();
         self.close_small(cx);
         self.put_away(window, cx);
@@ -631,7 +637,7 @@ impl PlayerPage {
             Wants::Folder(folder) => cx.open_with_system(&folder),
             Wants::Shortcuts => cx.emit(Said::Shortcuts),
             Wants::MiniPlayer if self.small.is_some() => self.grow(true, window, cx),
-            Wants::MiniPlayer => self.shrink(window, cx),
+            Wants::MiniPlayer => _ = self.shrink(window, cx),
             Wants::Statistics => self.player.info().toggle(),
             Wants::StatisticsSize => self.player.info().toggle_size(),
             Wants::StatisticsPage(by) => self.player.info().step(by),
@@ -672,6 +678,16 @@ impl PlayerPage {
             return self.player.open_delay_bar(false);
         }
         if !self.close_info(cx) {
+            self.go_away(window, cx);
+        }
+    }
+
+    /// Back to the pages: it ends, or goes on in the small window if somebody wants that and it can.
+    fn go_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let small = self.app.player_leaving() == PlayerLeaving::Small && !self.is_small();
+        if small && self.shrink(window, cx) {
+            self.leaves = true;
+        } else {
             self.leave(cx);
         }
     }
@@ -696,6 +712,7 @@ impl PlayerPage {
         match ask {
             Ask::PlayPause => p.play_pause(false),
             Ask::Stop => self.leave(cx),
+            Ask::Back => self.go_away(window, cx),
             Ask::SeekTo(at) => p.seek_part(f64::from(*at)),
             Ask::Skip(side) => p.skip(if *side == Side::Back { -1 } else { 1 }),
             Ask::Previous => p.previous_track(),

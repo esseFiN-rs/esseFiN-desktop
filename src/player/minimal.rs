@@ -45,7 +45,7 @@ pub(super) fn over_seek_bar(fit: &Fit) -> Tip {
 }
 
 pub(super) fn go_back() -> Button {
-    Button::new("go-back", "arrow_back", named(tr("ButtonBack"), "Esc"), ask(Ask::Stop), Tip::Below)
+    Button::new("go-back", "arrow_back", named(tr("ButtonBack"), "Esc"), ask(Ask::Back), Tip::Below)
 }
 
 /// Its name and its key.

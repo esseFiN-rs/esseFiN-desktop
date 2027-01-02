@@ -52,7 +52,8 @@ impl Watching<'_> {
         let start = Start::from(film.clone());
         let page = self.t.page.clone();
         self.t.cx.update(|window, cx| page.update(cx, |p, cx| p.play(start, window, cx)));
-        self.until("the film", |s| s.cover.is_none() && s.playing.is_some());
+        // (Not the one before, whose end the page may not know of yet.)
+        self.until("the film", |s| s.open && s.cover.is_none() && s.playing.as_ref().is_some_and(|p| p.item.id == film.id));
         film
     }
     pub fn state(&mut self) -> PlayerState {

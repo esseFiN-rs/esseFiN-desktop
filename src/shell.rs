@@ -1425,6 +1425,7 @@ mod tests {
     use essefin_engine::jellyfin::route::{DetailsTarget, LibraryKind, Route};
     use essefin_engine::jellyfin::sign_in::{QuickConnect, SignInState};
     use essefin_engine::jellyfin::tokens::{MemoryTokens, TokenStore as _};
+    use essefin_engine::settings::app::{AppSettings, PlayerLeaving};
     use essefin_engine::settings::storage::Storage;
     use fake_server::{Answer, Fake, Rule, SERVER_ID};
     use gpui_kit::{Focusable as _, Role, TestAppContext};
@@ -1968,6 +1969,30 @@ mod tests {
             t.cx.simulate_keystrokes("escape");
             t.until("home", |cx| shell.read_with(cx, |shell, _| *shell.places.now() == super::HOME));
         }
+    }
+
+    /// The page it was started from is there again as it was, and nothing plays on for nobody.
+    #[gpui_kit::test]
+    fn a_film_that_is_left_small_has_its_page_beside_it(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        fake.many(500);
+        let (storage, tokens) = trial::again(&fake);
+        AppSettings::new(storage.clone()).set_player_leaving(PlayerLeaving::Small);
+        let mut t = trial::open(storage, tokens, cx);
+        let library = at_film(&mut t, 200);
+        let shell = t.page.clone();
+        let film = trial::film(&fake, 1, 60);
+        shell.update_in(t.cx, |shell, window, cx| shell.play(film.into(), window, cx));
+        let player = shell.read_with(t.cx, |shell, _| shell.player().unwrap());
+        t.until("the film", |cx| player.read_with(cx, |p, _| p.plays() && p.open()));
+        t.cx.simulate_keystrokes("escape");
+        t.until("the page", |cx| player.read_with(cx, |p, _| !p.open()) && shown(cx, 200));
+        assert!(player.read_with(t.cx, |p, _| p.plays()));
+        assert_eq!(shell.read_with(t.cx, |shell, _| shell.kept().map(|kept| kept.view.entity_id())), Some(library.entity_id()));
+        let windows = |cx: &mut gpui_kit::VisualTestContext| cx.update(|_, cx| cx.windows().len());
+        assert_eq!(windows(t.cx), 2);
+        shell.read_with(t.cx, |shell, _| shell.sign_in.sign_out());
+        t.until("one window", |cx| windows(cx) == 1);
     }
 
     /// One note, however often it fails, and a button that tries once more.
