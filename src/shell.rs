@@ -1433,7 +1433,7 @@ mod tests {
     use essefin_engine::settings::app::{AppSettings, PlayerLeaving};
     use essefin_engine::settings::storage::Storage;
     use fake_server::{Answer, Fake, Rule, SERVER_ID};
-    use gpui_kit::{Focusable as _, Role, TestAppContext};
+    use gpui_kit::{Focusable as _, Role, TestAppContext, px};
     use gpui_kit::test::TestWindowExt as _;
 
     use super::{Shell, Stage, fitting};
@@ -1511,6 +1511,38 @@ mod tests {
         assert!(t.cx.update(|window, _| window.try_find("settings-search").is_none()));
         t.cx.simulate_keystrokes("f1");
         t.until("the shortcuts", |cx| cx.update(|window, _| window.try_find("shortcuts").is_some()));
+    }
+
+    /// What a slow server says late stands under the fields, which stay with what is typed.
+    #[gpui_kit::test]
+    fn the_fields_stay_when_the_rest_comes_late(cx: &mut TestAppContext) {
+        let fake = trial::server();
+        for path in ["/Users/Public", "/QuickConnect/Enabled", "/Branding/Configuration"] {
+            fake.rule(Rule { path: path.into(), delay: Duration::from_millis(2500), ..Default::default() });
+        }
+        let (storage, tokens) = trial::again(&fake);
+        tokens.remove(SERVER_ID);
+        let mut t = trial::open(storage, tokens, cx);
+        let place = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, _| window.try_find("sign-in-user").map(|field| field.bounds()));
+        for size in [gpui_kit::size(px(1280.), px(720.)), gpui_kit::size(px(960.), px(600.))] {
+            t.cx.simulate_resize(size);
+            t.until("the fields", |cx| place(cx).is_some());
+        }
+        let before = place(t.cx);
+        assert!(t.cx.update(|window, _| window.try_find("typing").is_none()), "the users are late");
+        t.cx.simulate_input("de");
+        t.until("the rest", |cx| cx.update(|window, _| window.try_find("typing").is_some() && window.try_find("quick-connect").is_some()));
+        t.until("the server's text", |cx| cx.update(|window, _| window.try_find("disclaimer").is_some()));
+        assert_eq!(place(t.cx), before);
+        // In another window it is in the middle anew.
+        t.cx.simulate_resize(gpui_kit::size(px(1280.), px(900.)));
+        t.cx.run_until_parked();
+        assert!(place(t.cx) != before);
+        t.cx.simulate_input("mo");
+        t.cx.simulate_keystrokes("enter");
+        let shell = t.page.clone();
+        t.until("home", |cx| shell.read_with(cx, |shell, _| matches!(shell.stage, Stage::SignedIn(..))));
+        assert!(fake.seen().iter().any(|r| r.path == "/Users/AuthenticateByName" && r.body.contains("\"demo\"")));
     }
 
     /// Many servers do not tell who has an account.

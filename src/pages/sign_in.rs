@@ -1,5 +1,8 @@
 //! Who is watching: users with their pictures, a name and a password, or Quick Connect.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use essefin_engine::api::Client;
 use essefin_engine::api::models::UserDto;
 use essefin_engine::jellyfin::connection::{ErrorKind, ServerInfo};
@@ -45,6 +48,9 @@ fn way_in(user: &UserDto) -> WayIn {
     if user.has_password == Some(false) { WayIn::AtOnce } else { WayIn::Password }
 }
 
+/// The size of the window, and whether the fields and whether a code are there.
+type Held = (Size<Pixels>, bool, bool);
+
 pub struct Login {
     sign_in: SignIn,
     desk: Desk,
@@ -57,6 +63,8 @@ pub struct Login {
     user: Entity<InputState>,
     password: Entity<InputState>,
     scroll: ScrollHandle,
+    /// How much is free above it in a window of this size, with the fields or without them.
+    held: Rc<Cell<Option<(Held, Pixels)>>>,
     _typed: [Subscription; 2],
 }
 
@@ -73,7 +81,7 @@ impl Login {
         let _typed = [cx.subscribe(&user, typed), cx.subscribe(&password, typed)];
         let client = sign_in.client(&desk.server);
         let scroll = ScrollHandle::new();
-        let mut this = Self { sign_in, desk, client, typing: false, remember, tried: false, user, password, scroll, _typed };
+        let mut this = Self { sign_in, desk, client, typing: false, remember, tried: false, user, password, scroll, held: Rc::default(), _typed };
         this.begin(window, cx);
         this
     }
@@ -175,7 +183,7 @@ impl Login {
         let empty = self.user.read(cx).value().trim().is_empty();
         v_flex()
             .gap_4()
-            .child(field(tr("LabelUsername"), Input::new(&self.user).disabled(busy), p))
+            .child(field(tr("LabelUsername"), Input::new(&self.user).disabled(busy), p).id("sign-in-user").test_support())
             .child(field(tr("LabelPassword"), Input::new(&self.password).mask_toggle().disabled(busy), p))
             .children(self.desk.problem.map(|problem| problem_line(problem, p)))
             .child(
@@ -257,13 +265,19 @@ impl Render for Login {
         let waiting = self.waits_for_code();
         let name = if self.desk.server.name.is_empty() { self.desk.server.display_address().unwrap_or_default() } else { &self.desk.server.name };
         let disclaimer = self.desk.disclaimer.as_deref().map(plain_text).filter(|text| !text.trim().is_empty());
+        // In the middle at first. What the server says later stands under what is there, and moves
+        // nothing: somebody may be typing.
+        let (now, held) = ((window.viewport_size(), typing, waiting), self.held.clone());
+        let above = held.get().filter(|(of, _)| *of == now).map(|(_, above)| above);
         scroll_page("sign-in", &self.scroll).child(
             v_flex()
                 .flex_1()
                 .w_full()
-                .justify_center()
+                .on_children_prepainted(move |parts, _, _| held.set(Some((now, parts[0].size.height))))
+                .child(div().map(|d| if let Some(above) = above { d.flex_none().h(above) } else { d.flex_1() }))
                 .child(
                     v_flex()
+                        .flex_none()
                         .w_full()
                         .max_w(if typing || waiting { px(400.) } else { px(640.) })
                         .mx_auto()
@@ -278,8 +292,9 @@ impl Render for Login {
                         )
                         .child(main)
                         .when(!waiting, |d| d.child(self.others(typing, cx)))
-                        .children(disclaimer.map(|text| div().text_xs().text_center().text_color(p.on_surface_variant).child(text))),
-                ),
+                        .children(disclaimer.map(|text| div().id("disclaimer").test_support().text_xs().text_center().text_color(p.on_surface_variant).child(text))),
+                )
+                .child(div().flex_1()),
         )
     }
 }
