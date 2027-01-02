@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use super::look::{colour, css, subtitles};
 use super::mpv::REST;
-use super::{SettingsPage, WHOLE};
+use super::{SettingsPage, WHOLE, home_screen};
 use crate::look::material::Palette;
 use crate::look::rows::keys_of;
 use crate::look::widgets::{progress, segmented, setting_row};
@@ -116,6 +116,9 @@ impl SettingsPage {
             let name = place.map(|place| v_flex().child(div().text_xs().text_color(p.primary).child(place.to_owned())).child(row.label.clone()));
             return v_flex().gap_3().children(name).child(self.order(row, all, p, cx)).into_any_element();
         }
+        if home_screen::is_drawn(&row.id) {
+            return self.home_row(row, place, narrow, p, window, cx);
+        }
         // These have room beside the words in the smallest window.
         let small = matches!(row.kind, Kind::Switch(_));
         let dim = self.does_nothing(row);
@@ -157,8 +160,12 @@ impl SettingsPage {
             Kind::Slider { now, min, max, step } => {
                 let state = self.slide(&id, *now, (*min, *max, *step), window, cx);
                 let slider = div().id(SharedString::from(id)).test_support().flex_1().min_w_0().child(Slider::new(&state).accessibility_label(row.label.clone()));
-                let value = div().w(px(40.)).flex_none().text_sm().text_right().text_color(p.on_surface_variant).child(number(*now));
-                wide(h_flex().gap_3()).child(slider).child(value).into_any_element()
+                let value = div().flex_none().text_sm().text_right().text_color(p.on_surface_variant);
+                match home_screen::says(&row.id, *now) {
+                    // (Words need more room than a number.)
+                    Some(says) => wide(h_flex().gap_3()).when(!narrow, |d| d.w(px(400.))).child(slider).child(value.w(px(150.)).child(says)).into_any_element(),
+                    None => wide(h_flex().gap_3()).child(slider).child(value.w(px(40.)).child(number(*now))).into_any_element(),
+                }
             }
             Kind::Text(now) => {
                 let state = self.typed(&id, now, window, cx);
@@ -191,7 +198,7 @@ impl SettingsPage {
                     .on_click(cx.listener(move |_, _, window, cx| Self::ask(&id, &ask, window, cx)))
                     .into_any_element()
             }
-            Kind::Look(_) | Kind::Order(_) => div().into_any_element(),
+            Kind::Look(_) | Kind::Order(_) | Kind::Bars(_) => div().into_any_element(),
         }
     }
 

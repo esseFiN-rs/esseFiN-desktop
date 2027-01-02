@@ -1,6 +1,14 @@
-//! Home: what to go on with, then the rows of the user's home page.
+//! Home: what to go on with, then the sections of the user's home page. How it is laid out and how each
+//! section is shown is chosen in the settings, or here while somebody arranges it.
+
+pub mod arrange;
+mod banner;
+mod sections;
+pub mod sight;
+pub mod stand;
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -8,58 +16,62 @@ use std::sync::Arc;
 use chrono::Utc;
 use essefin_engine::api::models::{BaseItemDto, ImageType};
 use essefin_engine::api::Client;
-use essefin_engine::jellyfin::cards::{self, CardModel, CardOptions};
-use essefin_engine::jellyfin::home::sections::{self, RowClick, RowStyle, SpotlightInfo, cover_spotlight, spotlight_info};
+use essefin_engine::jellyfin::cards::{self, CardOptions};
+use essefin_engine::jellyfin::home::sections::{self as parts, RowClick, RowStyle, SpotlightInfo, cover_spotlight, spotlight_info};
 use essefin_engine::jellyfin::home::{Home, HomeState, Spotlight, Timing};
 use essefin_engine::jellyfin::images::{CardShape, item_blurhash};
 use essefin_engine::jellyfin::item_menu::Options;
 use essefin_engine::jellyfin::mediainfo;
-use essefin_engine::jellyfin::route::{Route, route_for_item};
 use essefin_engine::jellyfin::rows::CardAction;
 use essefin_engine::jellyfin::session::Session;
-use essefin_engine::jellyfin::start::Start;
 use essefin_engine::rules::play::duration;
+use essefin_engine::preferences::home_screen::shape_of;
 use essefin_engine::settings::app::PictureSize;
+use essefin_engine::settings::home_screen::{HomeLayout, PARTS, Shape, part_of};
+use essefin_engine::settings::user::HomeBanner;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::base::A11yDisabledExt as _;
-use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
-use gpui_kit::component::menu::ShowContextMenu;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::look::icons::icon_for;
-use crate::look::cards::{BETWEEN, Cards, RIM, Spot, Touched, progress_bar};
+use self::arrange::Arranging;
+use self::stand::{BESIDE, INSIDE, SIDE, Stand, TILES, hero, stand};
+use crate::look::cards::{BETWEEN, Cards, RIM, Spot, Touched};
+use crate::look::grid::{self, Grid, Grids};
 use crate::look::lists::problem;
-use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
-use crate::look::pictures::{Gallery, Source, picture};
-use crate::look::rows::keys_of;
-use crate::look::shelves::{self, Shelf, Shelves, picture_width, row_title};
-use crate::look::wait::{self, Clicked};
+use crate::look::material::{Material as _, Palette};
+use crate::look::pictures::{Gallery, Source};
+use crate::look::shelves::{Shelf, Shelves, narrow_width, picture_width};
 use crate::look::walk::{Part, Walk};
 use crate::look::widgets::{empty_state, headline, scroll_page};
 use crate::pages::{Around, Said, backdrop, dealt};
 use crate::shell;
 use crate::words::{TEXTS, tr, tr_with};
 
-/// No wider than sympHH's, unless somebody wants the whole width.
-const WIDEST: f32 = 1320.;
 const BANNER: f32 = 252.;
 /// The poster on it, as high as the banner's padding leaves.
 const POSTER: Size<f32> = Size { width: 125., height: 188. };
 /// The libraries, as tiles: how narrow one gets at most, how high it is.
 const TILE: Size<f32> = Size { width: 232., height: 56. };
+/// So many lines of a list are there before somebody asks for the others.
+const LINES: usize = 8;
 
 pub struct HomePage {
     home: Home,
     session: Arc<Session>,
     state: HomeState,
     banner: Option<Banner>,
+    /// In the order they stand in: what is at the right comes after what is at the left, and what is
+    /// beside the tile of the banner comes first.
     rows: Vec<Row>,
-    /// How large the pictures of the rows are.
-    pictures: PictureSize,
-    /// How wide the column of the page is.
-    room: f32,
+    /// What they were drawn for, and where they stand.
+    frame: Frame,
+    stand: Stand,
+    /// The lists of which all lines are shown.
+    unfolded: HashSet<SharedString>,
+    /// Somebody puts the page in order.
+    arranging: Option<Arranging>,
+    focus: FocusHandle,
     scroll: ScrollHandle,
     walk: Walk,
     _following: Task<()>,
@@ -80,15 +92,41 @@ struct Banner {
     poster_blurhash: Option<String>,
 }
 
+/// What the rows are drawn for. With another one they are drawn anew.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Frame {
+    /// How large somebody wants the pictures.
+    pictures: PictureSize,
+    layout: HomeLayout,
+    /// The parts of Home that are shown, in their order.
+    parts: Vec<(String, Shape)>,
+    banner: bool,
+    /// How wide the column of the page is.
+    room: f32,
+    scale: f32,
+}
+
 /// A row as it is drawn.
 struct Row {
     /// Its place among the rows of the service.
     at: usize,
     shelf: Shelf,
-    /// As small tiles in rows, not as cards that scroll sideways.
-    tiles: bool,
-    /// Where the first tile was drawn last.
+    how: How,
+    /// How much room it has from side to side.
+    wide: f32,
+    /// Where the first tile or line was drawn last.
     place: Rc<Cell<Point<Pixels>>>,
+}
+
+/// How a row is shown.
+enum How {
+    /// Cards that scroll sideways.
+    Shelf,
+    /// The libraries, as small tiles in lines.
+    Tiles,
+    Grid(Grid),
+    /// Under each other, or in two columns.
+    List(usize),
 }
 
 impl EventEmitter<Said> for HomePage {}
@@ -122,10 +160,15 @@ fn tiles_in_a_row(room: f32) -> (usize, f32) {
     (many as usize, ((room + BETWEEN) / many - BETWEEN).floor())
 }
 
-/// How wide the column of the page is, with this much room for the page. `wide`: as wide as there is
-/// room, as the pages of libraries are.
-fn column(room: f32, wide: bool) -> f32 {
-    (room - 64.).clamp(0., if wide { f32::INFINITY } else { WIDEST })
+/// How wide the column of the page is, with this much room for the page. `widest`: it gets no wider;
+/// none: as wide as there is room, as the pages of libraries are.
+fn column(room: f32, widest: Option<u32>) -> f32 {
+    (room - 64.).clamp(0., widest.map_or(f32::INFINITY, |widest| widest as f32))
+}
+
+/// A picture is not asked for anew with every dot that the window gets wider.
+fn rounded(width: f32) -> f32 {
+    (width / 40.).ceil() * 40.
 }
 
 impl HomePage {
@@ -146,8 +189,23 @@ impl HomePage {
                 }
             }
         });
-        let (state, scroll) = (HomeState { loading: true, spotlight_pending: true, ..Default::default() }, ScrollHandle::new());
-        Self { home, session, state, banner: None, rows: Vec::new(), pictures: PictureSize::default(), room: 0., scroll, walk: Walk::new(keys), _following, _colour: Task::ready(()) }
+        let state = HomeState { loading: true, spotlight_pending: true, ..Default::default() };
+        Self {
+            home,
+            session,
+            state,
+            banner: None,
+            rows: Vec::new(),
+            frame: Frame::default(),
+            stand: Stand::default(),
+            unfolded: HashSet::new(),
+            arranging: None,
+            focus: keys.clone(),
+            scroll: ScrollHandle::new(),
+            walk: Walk::new(keys),
+            _following,
+            _colour: Task::ready(()),
+        }
     }
 
     /// The user has signed out.
@@ -190,19 +248,61 @@ impl HomePage {
                 _ = this.update(cx, |_, cx| cx.emit(Said::Colour(colour)));
             });
         }
-        let old: Vec<Shelf> = std::mem::take(&mut self.rows).into_iter().map(|row| row.shelf).collect();
-        let scale = window.scale_factor();
-        self.pictures = self.session.settings.app().picture_size();
-        self.rows = state
-            .rows
-            .iter()
-            .enumerate()
-            // The buttons of Live TV come with its pages.
-            .filter(|(_, row)| row.style != RowStyle::LiveTvButtons && !row.items.is_empty())
-            .map(|(at, row)| self.row_of(at, row, scale, &old))
-            .collect();
         self.state = state;
+        self.frame = self.frame_now(window, cx);
+        self.draw_rows();
         cx.notify();
+    }
+
+    /// How wide the column of the page is.
+    pub fn wide(&self, window: &Window, cx: &App) -> f32 {
+        column(shell::room(window, cx), self.session.settings.app().home_width())
+    }
+
+    fn frame_now(&self, window: &Window, cx: &App) -> Frame {
+        let (user, app) = (&self.session.settings, self.session.settings.app());
+        let parts = user.home_parts().into_iter().map(|part| {
+            let shape = shape_of(app, &part);
+            (part, shape)
+        });
+        Frame {
+            pictures: app.picture_size(),
+            layout: app.home_layout(),
+            parts: parts.collect(),
+            banner: user.home_banner() != HomeBanner::Off,
+            room: self.wide(window, cx),
+            scale: window.scale_factor(),
+        }
+    }
+
+    /// The banner is there, or will be.
+    fn has_banner(&self) -> bool {
+        self.frame.banner && (self.banner.is_some() || self.state.spotlight_pending)
+    }
+
+    /// Puts the rows that came where they belong. The settings are followed at once, also before the
+    /// server was asked again.
+    fn draw_rows(&mut self) {
+        let old: Vec<Shelf> = std::mem::take(&mut self.rows).into_iter().map(|row| row.shelf).collect();
+        let state = self.state.clone();
+        let place = |row: &parts::Row| {
+            let part = part_of(&row.id);
+            let place = self.frame.parts.iter().position(|(shown, _)| shown == part);
+            // (A part that is not known here stands at the end.)
+            place.or_else(|| PARTS.iter().all(|(known, ..)| *known != part).then_some(usize::MAX))
+        };
+        // The buttons of Live TV come with its pages.
+        let shown = state.rows.iter().enumerate().filter(|(_, row)| row.style != RowStyle::LiveTvButtons && !row.items.is_empty());
+        let mut rows: Vec<(usize, usize, &parts::Row)> = shown.filter_map(|(at, row)| Some((place(row)?, at, row))).collect();
+        rows.sort_by_key(|(place, ..)| *place);
+        let shapes: Vec<Shape> = rows.iter().map(|(place, ..)| self.frame.parts.get(*place).map_or(Shape::Row, |(_, shape)| *shape)).collect();
+        self.stand = stand(self.frame.layout, self.frame.room, &shapes, self.has_banner());
+        let tiles = self.frame.layout == HomeLayout::Tiles;
+        let (main, side) = (self.stand.main.iter().map(|n| (*n, self.stand.wide)), self.stand.side.iter().map(|n| (*n, self.stand.side_wide)));
+        let order: Vec<(usize, f32)> = if tiles { side.chain(main).collect() } else { main.chain(side).collect() };
+        let beside = if tiles { self.stand.side.len() } else { 0 };
+        let small = |n: usize| self.frame.layout == HomeLayout::Compact || n < beside;
+        self.rows = order.into_iter().enumerate().map(|(n, (of, wide))| self.row_of(rows[of].1, rows[of].2, shapes[of], wide, small(n), &old)).collect();
     }
 
     fn banner_of(&self, top: Arc<Spotlight>, window: &Window) -> Banner {
@@ -250,11 +350,18 @@ impl HomePage {
         }
     }
 
-    fn row_of(&self, at: usize, row: &sections::Row, scale: f32, old: &[Shelf]) -> Row {
-        // The libraries are in the rail already: here they need no more than a line.
-        let tiles = row.style == RowStyle::Buttons || row.id == "smalllibrarytiles";
-        let (shape, _) = cards::resolve_shape(&row.items, &row.card);
-        let width = picture_width(shape.aspect().unwrap_or(1.) as f32, self.pictures);
+    /// `small`: its cards stand close together.
+    fn row_of(&self, at: usize, row: &parts::Row, shape: Shape, wide: f32, small: bool, old: &[Shelf]) -> Row {
+        let (pictures, scale) = (self.frame.pictures, self.frame.scale);
+        // The libraries are among the tabs already: here they need no more than a line.
+        let libraries = row.style == RowStyle::Buttons || row.id == "smalllibrarytiles";
+        let aspect = cards::resolve_shape(&row.items, &row.card).0.aspect().unwrap_or(1.) as f32;
+        let width = match shape {
+            Shape::Grid if !libraries => rounded(if small { grid::narrow_width(wide, aspect, pictures) } else { grid::picture_width(wide, aspect, pictures) }),
+            Shape::Row if small => narrow_width(aspect, pictures),
+            Shape::List => sections::FACE.width,
+            _ => picture_width(aspect, pictures),
+        };
         let options = CardOptions { width: f64::from(width), scale_factor: f64::from(scale), ..row.card.clone() };
         let tr_args = |key: &str, args: &[&str]| TEXTS.tr_args(key, args);
         let now = Utc::now();
@@ -263,176 +370,31 @@ impl HomePage {
         // (With the picture of their series: a row without pictures would be a poor home.)
         let (_, cards) = cards::build_all(&self.session.client, &covered, &options, &locale, now, &tr_args);
         let args: Vec<&str> = row.title_args.iter().map(String::as_str).collect();
-        Row { at, shelf: Shelf::new(row.id.clone(), tr_with(row.title_key, &args), row.title_link.clone(), cards, self.pictures, old), tiles, place: Rc::default() }
+        let how = match shape {
+            Shape::Grid if libraries => How::Tiles,
+            Shape::Grid => How::Grid(Grid::of(format!("grid-{}", row.id), cards.clone(), wide, pictures, small)),
+            Shape::List => How::List(stand::columns(self.frame.layout, wide)),
+            Shape::Row => How::Shelf,
+        };
+        let shelf = Shelf::new(row.id.clone(), tr_with(row.title_key, &args), row.title_link.clone(), cards, pictures, old);
+        Row { at, shelf: if small { shelf.narrow() } else { shelf }, how, wide, place: Rc::default() }
+    }
+
+    #[cfg(test)]
+    pub fn to_the_end(&self, cx: &mut Context<Self>) {
+        self.scroll.set_offset(point(px(0.), -self.scroll.max_offset().y));
+        cx.notify();
+    }
+
+    /// The first card of the last row.
+    #[cfg(test)]
+    pub fn last_row(&self) -> ElementId {
+        (self.rows.last().expect("a row").shelf.id.clone(), 0usize).into()
     }
 
     fn item(&self, at: Spot) -> Option<&BaseItemDto> {
         self.state.rows.get(self.rows.get(at.row)?.at)?.items.get(at.n)
     }
-
-    // ------------------------------------------------------------ drawing
-
-    /// What to go on with: its poster on its own backdrop, as sympHH shows an album.
-    fn banner(&self, b: &Banner, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let pill = |id: &'static str| Button::new(id).rounded(ButtonRounded::Size(px(20.)));
-        let open = route_for_item(&b.top.item, None);
-        // What was not watched yet begins at its beginning.
-        let start = Start::resume(b.top.item.clone());
-        let play = Clicked::Button(cx.entity_id(), "banner-play");
-        let corner = px(24.);
-        div()
-            .id("banner")
-            .test_support()
-            .relative()
-            .flex_none()
-            .w_full()
-            .h(px(BANNER))
-            .rounded(corner)
-            .bg(p.surface_container_low)
-            .child(div().absolute().inset_0().child(picture(b.picture.clone(), b.blurhash.clone()).corners(corner)))
-            // Darker (or lighter) where the words are, so that they stand out.
-            .child(div().absolute().inset_0().rounded(corner).bg(linear_gradient(
-                90.,
-                linear_color_stop(p.surface.opacity(0.86), 0.25),
-                linear_color_stop(p.surface.opacity(0.12), 1.),
-            )))
-            .child(
-                h_flex()
-                    .absolute()
-                    .inset_0()
-                    .p_8()
-                    .gap(px(28.))
-                    .items_center()
-                    .child(
-                        div()
-                            .id("banner-poster")
-                            .relative()
-                            .flex_none()
-                            .w(px(POSTER.width))
-                            .h(px(POSTER.height))
-                            .rounded(px(16.))
-                            .bg(p.surface_container_high)
-                            .shadow_lg()
-                            .cursor_pointer()
-                            .on_click(opens(&open, cx))
-                            .child(picture(b.poster.clone(), b.poster_blurhash.clone()).corners(px(16.))),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(b.eyebrow.to_uppercase()))
-                            .child(
-                                div()
-                                    .id("banner-title")
-                                    .font_family(DISPLAY_FONT)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_size(px(44.))
-                                    .line_height(px(48.))
-                                    .truncate()
-                                    .cursor_pointer()
-                                    .on_click(opens(&open, cx))
-                                    .child(b.title.clone()),
-                            )
-                            .when(!b.line.is_empty(), |d| d.child(div().text_sm().truncate().child(b.line.clone())))
-                            .children(b.progress.map(|done| div().pt_2().w(px(280.)).child(progress_bar(done, p))))
-                            .child(
-                                h_flex()
-                                    .pt_3()
-                                    .gap_2()
-                                    .child(
-                                        pill("banner-play")
-                                            .primary()
-                                            .icon(Icon::new(Lucide::Play))
-                                            .label(b.play.clone())
-                                            .loading(wait::is_on(&play, cx))
-                                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Said::Play(Box::new(start.clone()), play.clone())))),
-                                    )
-                                    .child(pill("banner-details").outline().label(tr("ButtonDetails")).on_click(opens(&open, cx))),
-                            ),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    /// The libraries: a picture and a name each, in rows.
-    fn tiles(&self, n: usize, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Row { shelf, place, .. } = &self.rows[n];
-        let (in_a_row, wide) = tiles_in_a_row(self.room);
-        let first = place.clone();
-        let mut tile = |(at, card): (usize, &CardModel)| {
-            let source = card.image_url.clone().map(|url| Source { client: self.session.client.clone(), url, width: 0 });
-            let name = card.lines.first().filter(|l| !l.is_empty()).unwrap_or(&card.fallback_text).clone();
-            let spot = Spot { row: n, n: at };
-            let (keys, _) = keys_of(&(shelf.id.clone(), at).into(), window, cx);
-            self.walk.arrives(spot, &keys, window, cx);
-            // Where it was drawn, for a menu that is opened by a key.
-            let place = Rc::new(Cell::new(Point::default()));
-            let drawn = place.clone();
-            h_flex()
-                .on_children_prepainted(move |bounds, _, _| {
-                    if let Some(picture) = bounds.first() {
-                        drawn.set(picture.center());
-                    }
-                })
-                .id(("tile", at))
-                .role(Role::ListItem)
-                .aria_label(name.clone())
-                .flex_none()
-                .w(px(wide))
-                .h(px(TILE.height))
-                .pr_3()
-                .gap_3()
-                .items_center()
-                .rounded(px(12.))
-                .bg(p.surface_container_low)
-                .cursor_pointer()
-                .hover(|s| s.bg(p.surface_container_high))
-                // (Around it: the picture fills its height, and a border would push it.)
-                .focus_visible(|s| s.shadow(vec![BoxShadow { color: p.primary, offset: Point::default(), blur_radius: px(0.), spread_radius: px(2.), inset: false }]))
-                .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| this.touched(spot, Touched::Open(click.modifiers()), window, cx)))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, press: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.touched(spot, Touched::Menu(press.position), window, cx);
-                    }),
-                )
-                .on_action(cx.listener(move |this, _: &ShowContextMenu, window, cx| this.touched(spot, Touched::Menu(place.get()), window, cx)))
-                .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .w(px((TILE.height * 16. / 9.).round()))
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(12.))
-                        .bg(p.surface_container_high)
-                        .child(Icon::new(icon_for(&card.icon)).with_size(px(22.)).text_color(p.on_surface_variant))
-                        .child(div().absolute().inset_0().child(picture(source, card.blurhash.clone()).corners(px(12.)))),
-                )
-                .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(name))
-                .test_support()
-                .track_focus(&keys)
-                .a11y_disabled(false)
-        };
-        let tiles: Vec<_> = shelf.cards.iter().enumerate().map(&mut tile).collect();
-        let mut rows = v_flex().on_children_prepainted(move |rows, _, _| first.set(rows[0].origin)).gap(px(BETWEEN));
-        let mut tiles = tiles.into_iter().peekable();
-        while tiles.peek().is_some() {
-            rows = rows.child(h_flex().gap(px(BETWEEN)).children(tiles.by_ref().take(in_a_row)));
-        }
-        v_flex().id(shelf.id.clone()).w_full().min_w_0().gap_3().child(row_title(shelf.title.clone())).child(rows).into_any_element()
-    }
-}
-
-/// A click that opens this.
-fn opens(route: &Route, cx: &mut Context<HomePage>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
-    let (this, route) = (cx.weak_entity(), route.clone());
-    move |_, _, cx| _ = this.update(cx, |_, cx| cx.emit(Said::Open(Box::new(route.clone()))))
 }
 
 /// Where the banner and the first rows will be.
@@ -474,12 +436,7 @@ impl Cards for HomePage {
         (&self.scroll, px(0.))
     }
     fn part(&self, n: usize) -> Option<Part<'_>> {
-        let row = self.rows.get(n)?;
-        if !row.tiles {
-            return Some(row.shelf.part());
-        }
-        let (columns, wide) = tiles_in_a_row(self.room);
-        Some(Part { many: row.shelf.cards.len(), columns, from: row.place.get(), card: size(px(wide), px(TILE.height)), ..Default::default() })
+        self.rows.get(n).map(|row| self.part_of(row))
     }
 }
 
@@ -497,53 +454,98 @@ impl Shelves for HomePage {
     }
 }
 
+impl Grids for HomePage {
+    fn grid(&self, n: usize) -> Option<&Grid> {
+        match &self.rows.get(n)?.how {
+            How::Grid(grid) => Some(grid),
+            _ => None,
+        }
+    }
+}
+
 impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
-        if self.pictures != self.session.settings.app().picture_size() {
+        let frame = self.frame_now(window, cx);
+        if self.frame != frame {
             self.walk.stay(window, cx);
-            self.follow(self.state.clone(), window, cx);
+            self.frame = frame;
+            self.draw_rows();
         }
         let p = cx.m3();
+        if self.arranging.is_some() {
+            return self.arrange(p, window, cx).into_any_element();
+        }
         let bare = self.rows.is_empty() && self.banner.is_none();
         let problem = self.state.problem.filter(|_| !(bare && self.state.loading)).map(|what| {
             problem(what, bare, self.state.loading, p, cx.listener(|this, _, _, _| this.home.refresh()))
         });
         let page = scroll_page("home", &self.scroll);
         if bare && let Some(problem) = problem {
-            return page.child(problem);
+            return page.child(problem).into_any_element();
         }
         if bare && !self.state.loading {
-            return page.child(empty_state(Lucide::House, &tr("MessageNothingHere"), &tr(self.why_empty()), p).id("nothing").test_support());
+            return page.child(empty_state(Lucide::House, &tr("MessageNothingHere"), &tr(self.why_empty()), p).id("nothing").test_support()).into_any_element();
         }
-        let banner = match &self.banner {
-            Some(banner) => Some(self.banner(banner, p, cx)),
-            None if self.state.spotlight_pending => {
-                Some(div().flex_none().w_full().h(px(BANNER)).rounded(px(24.)).bg(p.surface_container_low).into_any_element())
-            }
-            None => None,
-        };
-        self.room = column(shell::room(window), self.session.settings.app().wide_home());
-        let rows: Vec<_> = (0..self.rows.len()).map(|n| if self.rows[n].tiles { Some(self.tiles(n, p, window, cx)) } else { shelves::shelf(self, n, cx) }).collect();
-        let head = v_flex()
-            .gap_1()
-            .child(headline(tr("Home")))
-            .child(div().text_sm().text_color(p.on_surface_variant).truncate().child(self.session.server.name.clone()));
-        page.child(
+        let layout = self.frame.layout;
+        let gap = px(if layout == HomeLayout::Compact { 16. } else if layout == HomeLayout::Tiles { TILES } else { 32. });
+        let all = self.rows.len();
+        let rows: Vec<AnyElement> = (0..all).filter_map(|n| self.section(n, p, window, cx)).collect();
+        let waiting = self.rows_to_come().then(|| waiting(self.stand.wide, self.frame.pictures, p).map(IntoElement::into_any_element));
+        let rows = waiting.into_iter().flatten().chain(rows).collect::<Vec<_>>();
+        let column = v_flex().relative().w_full().max_w(px(self.frame.room)).mx_auto().gap(gap);
+        // (Where the tabs are words over the page, they say where one is.)
+        let named = shell::around(cx).named;
+        let head = || {
             v_flex()
-                .w_full()
-                .max_w(px(self.room))
-                .mx_auto()
-                .gap_8()
-                .child(head)
-                .children(banner)
-                .children(problem)
-                .children(self.rows_to_come().then(|| waiting(self.room, self.pictures, p)).into_iter().flatten())
-                .children(rows.into_iter().flatten()),
-        )
+                .gap_1()
+                .when(!named, |d| d.child(headline(tr("Home"))))
+                .child(div().text_sm().text_color(p.on_surface_variant).truncate().child(self.session.server.name.clone()))
+        };
+        let banner = self.has_banner().then_some(self.banner.as_ref());
+        let side = self.stand.side.len();
+        let filled = match layout {
+            HomeLayout::Banner => column.child(head()).children(banner.map(|b| self.banner(b, p, cx))).children(problem).children(rows),
+            HomeLayout::BigPicture => {
+                let words = banner.map(|b| self.over_the_picture(b, p, cx));
+                let head = words.is_none().then(head);
+                column.children(head).children(words).children(problem).children(rows)
+            }
+            HomeLayout::Compact => column.children(banner.map(|b| self.low_banner(b, p, cx))).children(problem).children(rows),
+            HomeLayout::TwoColumns => {
+                let mut left = rows;
+                let right = left.split_off(left.len() - side.min(left.len()));
+                let banner = banner.map(|b| self.banner(b, p, cx));
+                let left = v_flex().flex_1().min_w_0().gap(gap).children(banner).children(problem).children(left);
+                let right = (!right.is_empty()).then(|| v_flex().flex_none().w(px(SIDE)).gap(px(TILES)).children(right.into_iter().map(|row| tile(p).child(row))));
+                column.child(h_flex().w_full().items_start().gap(px(BESIDE)).child(left).children(right))
+            }
+            HomeLayout::Tiles => {
+                let mut beside = rows;
+                let under = beside.split_off(side.min(beside.len()));
+                let large = banner.map(|b| self.large_tile(b, p, cx));
+                let first = match (large, beside.is_empty()) {
+                    (Some(large), false) => {
+                        let beside = v_flex().flex_1().min_w_0().gap(gap).children(beside.into_iter().map(|row| tile(p).flex_1().child(row)));
+                        Some(div().flex().w_full().gap(gap).child(div().flex().flex_none().w(px(hero(self.frame.room))).child(large)).child(beside).into_any_element())
+                    }
+                    (large, _) => large.map(|large| div().w_full().child(large).into_any_element()),
+                };
+                column.children(first).children(problem).children(under.into_iter().map(|row| tile(p).child(row)))
+            }
+        };
+        let behind = (layout == HomeLayout::BigPicture).then(|| banner.map(|b| self.picture_behind(b, p, window, cx))).flatten();
+        page.children(behind).child(filled).into_any_element()
     }
 }
 
+/// What a section stands on where each has a place of its own.
+fn tile(p: Palette) -> Div {
+    v_flex().w_full().min_w_0().p(px(INSIDE)).rounded(px(28.)).bg(p.surface_container_low)
+}
+
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -553,7 +555,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Bounds, ElementId, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
 
-    use super::{BETWEEN, Cards as _, HomePage, Spot, SpotlightInfo, banner_line, column, tiles_in_a_row};
+    use super::{BETWEEN, Cards as _, HomePage, How, Spot, SpotlightInfo, banner_line, column, tiles_in_a_row};
     use crate::shell::Shell;
     use crate::trial::{self, Trial};
 
@@ -643,7 +645,7 @@ mod tests {
     fn lit(t: &mut Trial<Shell>) -> Option<Spot> {
         let (cards, view) = at_home(t).read_with(t.cx, |home, _| {
             let ids = home.rows.iter().enumerate().flat_map(|(row, r)| {
-                (0..r.shelf.cards.len()).map(move |n| (Spot { row, n }, if r.tiles { ("tile", n).into() } else { ElementId::from((r.shelf.id.clone(), n)) }))
+                (0..r.shelf.cards.len()).map(move |n| (Spot { row, n }, if matches!(r.how, How::Tiles) { ("tile", n).into() } else { ElementId::from((r.shelf.id.clone(), n)) }))
             });
             (ids.collect::<Vec<_>>(), home.scroll.bounds())
         });
@@ -667,7 +669,7 @@ mod tests {
         let home = at_home(&mut t);
         let many = |t: &Trial<Shell>, row: usize| home.read_with(t.cx, |home, _| home.rows[row].shelf.cards.len());
         let rows = home.read_with(t.cx, |home, _| home.rows.len());
-        let long = (0..rows).find(|row| !home.read_with(t.cx, |home, _| home.rows[*row].tiles) && many(&t, *row) > 9).expect("a long row");
+        let long = (0..rows).find(|row| !home.read_with(t.cx, |home, _| matches!(home.rows[*row].how, How::Tiles)) && many(&t, *row) > 9).expect("a long row");
         for width in [960., 2560., 1280.] {
             t.cx.simulate_resize(size(px(width), px(800.)));
             t.cx.run_until_parked();
@@ -768,7 +770,7 @@ mod tests {
         let shown = |t: &mut Trial<Shell>| {
             home.update(t.cx, |_, cx| cx.notify());
             t.cx.run_until_parked();
-            home.read_with(t.cx, |home, _| home.rows.iter().filter(|row| !row.tiles).map(|row| (row.shelf.picture.width, row.shelf.cards[0].image_url.clone())).collect::<Vec<_>>())
+            home.read_with(t.cx, |home, _| home.rows.iter().filter(|row| !matches!(row.how, How::Tiles)).map(|row| (row.shelf.picture.width, row.shelf.cards[0].image_url.clone())).collect::<Vec<_>>())
         };
         let before = shown(&mut t);
         assert!(before.iter().all(|(wide, _)| [240., 168., 152.].contains(wide)) && before.len() > 1);
@@ -799,7 +801,7 @@ mod tests {
         let [left, right] = sides(&mut t, 2560.);
         assert!(left == right && left > 500., "{left} {right}");
         assert_eq!(sides(&mut t, 1280.), [32.; 2]);
-        app.set_wide_home(true);
+        app.set_home_width(None);
         for width in [960., 1280., 2560.] {
             assert_eq!(sides(&mut t, width), [32.; 2], "{width}");
         }
@@ -876,14 +878,14 @@ mod tests {
     #[test]
     fn a_full_row_of_tiles_ends_where_the_column_does() {
         for window in [960., 1200., 1384., 1920., 2560.] {
-            let room = column(window, false);
+            let room = column(window, Some(1320));
             let (many, wide) = tiles_in_a_row(room);
             let row = many as f32 * wide + (many - 1) as f32 * super::BETWEEN;
             assert!(row <= room && room - row < many as f32, "{window}: {many} of {wide} in {room}");
             assert!(wide >= super::TILE.width, "{window}: {wide}");
         }
-        assert_eq!(column(2560., false), super::WIDEST);
-        assert_eq!([column(2560., true), column(960., true), column(960., false)], [2496., 896., 896.]);
+        assert_eq!(column(2560., Some(1320)), 1320.);
+        assert_eq!([column(2560., None), column(960., None), column(960., Some(1320))], [2496., 896., 896.]);
         // Narrower than one tile: one, and it is not wider than the column.
         assert_eq!(tiles_in_a_row(200.), (1, 200.));
     }

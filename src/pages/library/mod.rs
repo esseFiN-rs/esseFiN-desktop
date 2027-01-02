@@ -216,8 +216,8 @@ impl LibraryPage {
     // ------------------------------------------------------------ measures
 
     /// How wide the rows are: the strip of letters stands beside them.
-    fn room(&self, window: &Window) -> f32 {
-        shell::room(window) - 2. * SIDE - if self.has_letters(window) { letters::WIDTH } else { 0. }
+    fn room(&self, window: &Window, cx: &App) -> f32 {
+        shell::room(window, cx) - 2. * SIDE - if self.has_letters(window) { letters::WIDTH } else { 0. }
     }
 
     /// Before they are known, places are kept for cards.
@@ -241,10 +241,10 @@ impl LibraryPage {
     fn measure(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.shelves.resize(&self.session, window.scale_factor());
         let pictures = self.session.settings.app().picture_size();
-        let (room, many) = (self.room(window), if self.state.view == View::Rows { self.shelves.shelves.len() } else { self.many() });
+        let (room, many) = (self.room(window, cx), if self.state.view == View::Rows { self.shelves.shelves.len() } else { self.many() });
         let of = ([room, window.scale_factor()].map(f32::to_bits), self.state.list, self.state.revision, many, pictures);
         // (The bar of a selection lies over the last row, which can be scrolled out from under it.)
-        let foot = px(if self.state.selection.active() { BAR + FOOT } else { FOOT });
+        let foot = px(shell::around(cx).foot + if self.state.selection.active() { BAR + FOOT } else { FOOT });
         if self.frame.of == of && !self.frame.sizes.is_empty() {
             // (The list has them too: they are copied, and not for every picture.)
             if self.frame.foot != foot && let Some(last) = Rc::make_mut(&mut self.frame.sizes).last_mut() {
@@ -296,7 +296,7 @@ impl LibraryPage {
             // known when it was drawn.)
             if before.columns != columns && let Some(at) = self.walk.stay(window, cx).filter(|_| window.last_input_was_keyboard()) {
                 cx.defer_in(window, move |this, _, cx| {
-                    walk::reveal(this, at);
+                    walk::reveal(this, at, cx);
                     cx.notify();
                 });
             }
@@ -448,7 +448,7 @@ impl LibraryPage {
     }
 
     fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let (p, scale, room) = (cx.m3(), window.scale_factor(), self.room(window));
+        let (p, scale, room) = (cx.m3(), window.scale_factor(), self.room(window, cx));
         let line = || div().w_full().pl(px(SIDE));
         if self.state.view == View::Rows {
             if self.state.more_rows && !self.state.loading && range.end + 2 >= self.shelves.shelves.len() {
@@ -572,7 +572,7 @@ impl LibraryPage {
             .children(actions)
             .children(adds)
             .test_support();
-        Some(div().absolute().bottom_4().left_0().right_0().flex().justify_center().child(bar))
+        Some(div().absolute().bottom(px(16. + shell::around(cx).foot)).left_0().right_0().flex().justify_center().child(bar))
     }
 }
 

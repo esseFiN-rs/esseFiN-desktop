@@ -15,7 +15,7 @@ dirs = "6"
 env_logger = "0.11"
 futures-channel = "0.3"
 # Jellyfin and playback, with no window.
-essefin-engine = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "96edd9f96efdf5819a412885bbfc256c162ab831" }
+essefin-engine = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "5625059aa233e0b0205943c36e8399a28efb5d67" }
 # GPUI Kit = GPUI + gpui-base + gpui-component + Lucide icons, re-exported as one
 # crate. Pinned exactly; Cargo.lock pins everything else. `gpui-fast` is the GPUI
 # that can show a video between a page and its controls.
@@ -62,7 +62,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 
 [dev-dependencies]
 # The pretend Jellyfin server of the engine's own tests.
-fake-server = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "96edd9f96efdf5819a412885bbfc256c162ab831" }
+fake-server = { git = "https://github.com/esseFiN-rs/esseFiN-engine", rev = "5625059aa233e0b0205943c36e8399a28efb5d67" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "optimization", "xz"] }
 tokio = { version = "1", features = ["time"] }

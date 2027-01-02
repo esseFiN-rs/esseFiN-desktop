@@ -26,6 +26,7 @@ pub mod tests {
     fn every_text_the_app_asks_for_is_there() {
         let own = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = vec![own.join("src/shell.rs"), own.join("src/shortcuts.rs"), own.join("src/together/mod.rs")];
+        find(&own.join("src/shell"), &mut files);
         find(&own.join("src/pages"), &mut files);
         find(&own.join("src/player"), &mut files);
         find(&own.join("src/look"), &mut files);

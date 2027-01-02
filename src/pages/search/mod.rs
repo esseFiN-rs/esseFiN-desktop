@@ -150,7 +150,7 @@ impl SearchPage {
     }
 
     fn make(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let frame = self.measure(window);
+        let frame = self.measure(window, cx);
         let mut old = std::mem::take(&mut self.grids);
         let rows: Vec<ItemRow> = self.state.groups.iter().map(|group| group.row.clone()).collect();
         let same = self.rows.follow(Arc::new(rows), &self.session, frame.1) && self.frame == frame;
@@ -173,8 +173,8 @@ impl SearchPage {
         cx.notify();
     }
 
-    fn measure(&self, window: &Window) -> (f32, f32, PictureSize) {
-        ((shell::room(window) - 2. * SIDE).max(200.), window.scale_factor(), self.session.settings.app().picture_size())
+    fn measure(&self, window: &Window, cx: &App) -> (f32, f32, PictureSize) {
+        ((shell::room(window, cx) - 2. * SIDE).max(200.), window.scale_factor(), self.session.settings.app().picture_size())
     }
 
     // ------------------------------------------------------------ drawing
@@ -364,7 +364,7 @@ impl Page for SearchPage {
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
-        if self.frame != self.measure(window) {
+        if self.frame != self.measure(window, cx) {
             self.walk.stay(window, cx);
             self.make(window, cx);
         }

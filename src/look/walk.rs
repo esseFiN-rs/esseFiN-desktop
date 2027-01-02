@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use gpui_kit::*;
 
 use super::cards::{BETWEEN, Cards, Spot};
+use crate::shell::around;
 
 /// So much is seen around the card that has the focus. (At its top a list fades out.)
 const ROOM: Pixels = px(32.);
@@ -229,7 +230,7 @@ fn last<T: Cards>(page: &T) -> Option<Spot> {
 fn go<T: Cards>(page: &T, at: Option<Spot>, way: Way, window: &Window, cx: &App) -> bool {
     let parts = |n| page.part(n);
     let (scroll, foot) = page.view();
-    let view = scroll.bounds();
+    let (view, foot) = (scroll.bounds(), foot + px(around(cx).foot));
     let Some(from) = at.or_else(|| last(page)).or_else(|| first_seen(&parts, view)) else { return false };
     let below = || {
         let Some(part) = parts(from.row) else { return false };
@@ -246,7 +247,7 @@ fn go<T: Cards>(page: &T, at: Option<Spot>, way: Way, window: &Window, cx: &App)
         // What stands over the first cards is not for the keys, but to be seen.
         scroll.set_offset(point(scroll.offset().x, px(0.)));
     } else {
-        reveal(page, to.unwrap_or(from));
+        reveal(page, to.unwrap_or(from), cx);
     }
     page.walk().send(to.unwrap_or(from), window, cx);
     true
@@ -280,11 +281,11 @@ fn way_to(part: &Part, n: usize, view: Bounds<Pixels>, foot: Pixels) -> Pixels {
 }
 
 /// Scrolls as far as it must for this card to be seen.
-pub fn reveal<T: Cards>(page: &T, at: Spot) {
+pub fn reveal<T: Cards>(page: &T, at: Spot, cx: &App) {
     let Some(part) = page.part(at.row).filter(|part| at.n < part.many) else { return };
     let place = part.place(at.n);
     let (scroll, foot) = page.view();
-    let (now, by) = (scroll.offset(), way_to(&part, at.n, scroll.bounds(), foot));
+    let (now, by) = (scroll.offset(), way_to(&part, at.n, scroll.bounds(), foot + px(around(cx).foot)));
     scroll.set_offset(point(now.x, (now.y + by).min(px(0.))));
     // (A row that was never drawn stands at its beginning.)
     if let Some(row) = part.row.filter(|row| row.bounds().size.width > px(0.)) {

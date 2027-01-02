@@ -1,4 +1,6 @@
-//! The window: title bar, rail, and the panel the pages are shown in.
+//! The window: title bar, tabs, and the panel the pages are shown in.
+
+mod tabs;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,7 +26,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem, ShowContextMenu};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{FocusableExt as _, Icon, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, TITLE_BAR_HEIGHT, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -35,7 +37,7 @@ use crate::look::pictures::{Gallery, Source, picture};
 use crate::look::scroll::Momentum;
 use crate::look::wait::{self, Clicked};
 use crate::look::walk;
-use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, icon_button, page_header, progress};
+use crate::look::widgets::{PANEL_CORNER, corner_cover, empty_state, headline, page_header, progress};
 use crate::notes::{self, Note};
 use crate::pages::{AnyPage, Page, Said};
 use crate::pages::details::DetailsPage;
@@ -46,7 +48,7 @@ use crate::pages::library::LibraryPage;
 use crate::pages::servers::{List, Servers};
 use crate::pages::mpv::MpvPage;
 use crate::pages::search::{SearchPage, scope_of};
-use crate::pages::settings::{Recolour, Restart, SettingsPage};
+use crate::pages::settings::{Arrange, Recolour, Restart, SettingsPage};
 use crate::pages::sign_in::{Desk, Login, cannot_connect};
 use crate::pages::welcome::{self, Welcome};
 use crate::player::{self, Desk as PlayerDesk, PlayerPage};
@@ -58,6 +60,9 @@ use crate::together::{self, Together};
 use crate::window::Stand;
 use crate::words::{TEXTS, tr, tr_with};
 use crate::NAME;
+
+pub use self::tabs::{around, room};
+use self::tabs::Tab;
 
 actions!(essefin, [Escape, GoBack, GoForward, Find, ToggleFullscreen, ToggleDebug, CloseWindow, Quit]);
 
@@ -80,11 +85,7 @@ const MEDIA_KEYS: [(&str, Command); 7] = [
 
 const MAC: bool = cfg!(target_os = "macos");
 pub const TITLE_BAR: f32 = 52.;
-const RAIL: Pixels = px(88.);
-const RAIL_TOP: f32 = 12.;
-const RAIL_TAB: f32 = 55.;
-const RAIL_GAP: f32 = 16.;
-/// What is free beside the panel, and under it and the rail.
+/// What is free beside the panel, and under it and the tabs.
 pub const SIDE: f32 = 12.;
 const FOOT: f32 = 12.;
 /// After this long at the start there is a button to another server.
@@ -92,11 +93,6 @@ const LONG_START: Duration = Duration::from_secs(3);
 const LAST_WORDS: Duration = Duration::from_secs(3);
 /// So many pages stay as they were left.
 const KEPT: usize = 20;
-
-/// How much of the window a page has from side to side.
-pub fn room(window: &Window) -> f32 {
-    f32::from(window.viewport_size().width - RAIL) - SIDE
-}
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -251,6 +247,7 @@ impl Shell {
                 }
             }),
             cx.subscribe_in(&settings_page, window, |this, _, _: &Restart, window, cx| this.update_now(window, cx)),
+            cx.subscribe_in(&settings_page, window, |this, _, _: &Arrange, window, cx| this.arrange(window, cx)),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.typed(window, cx),
                 InputEvent::PressEnter { .. } => {
@@ -512,6 +509,7 @@ impl Shell {
                 self.home_colour = None;
                 Gallery::of(Some(session.settings.clone()), cx);
                 Self::listen(&home, window, cx);
+                self.settings_page.update(cx, |page, _| page.follow_home(&home));
                 Stage::SignedIn(session, home)
             }
         };
@@ -848,6 +846,7 @@ impl Shell {
     fn libraries(&self, cx: &App) -> Vec<Tab> {
         let Stage::SignedIn(_, home) = &self.stage else { return Vec::new() };
         let library = |item: &BaseItemDto| Tab {
+            id: item.id.clone().unwrap_or_default(),
             name: item.name.clone().unwrap_or_default().into(),
             icon: icon_for(library_icon(item.collection_type.as_ref().map(|c| c.as_str()))),
             route: route_for_item(item, None),
@@ -901,8 +900,16 @@ impl Shell {
         self.mpv.clone().filter(|mpv| mpv.read(cx).is_there())
     }
 
+    /// To Home, to put it in order there.
+    fn arrange(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(HOME, window, cx);
+        if let Stage::SignedIn(_, home) = &self.stage {
+            home.update(cx, |home, cx| home.arrange_it(window, cx));
+        }
+    }
+
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.welcome.is_some() {
+        if self.welcome.is_some() || self.arranged(window, cx) {
             return;
         }
         if let Some(mpv) = self.configuring(cx) {
@@ -915,6 +922,11 @@ impl Shell {
             Stage::Starting { .. } | Stage::Login(_) | Stage::CannotConnect(..) => self.sign_in.show_servers(),
             _ => {}
         }
+    }
+
+    /// Nobody arranges Home any more. False: nobody did.
+    fn arranged(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        matches!(&self.stage, Stage::SignedIn(_, home) if home.clone().update(cx, |home, cx| home.leave_it(window, cx)))
     }
 
     /// What was clicked and is not there yet is not wanted after all. Otherwise it leads back.
@@ -938,6 +950,9 @@ impl Shell {
         // What still coasts belongs to the page before.
         self.momentum.stop();
         let route = self.places.now().clone();
+        if route != HOME {
+            self.arranged(window, cx);
+        }
         if let Some(before) = self.pages.first().filter(|kept| kept.route != route) {
             Gallery::left(before.view.entity_id(), cx);
         }
@@ -948,9 +963,9 @@ impl Shell {
             };
             self.pages.splice(0..0, page);
             self.pages.truncate(KEPT);
-            // What the rail leads to needs no way back.
-            let rail = route == FAVOURITES || self.libraries(cx).iter().any(|library| library.route == route);
-            let from = (!rail).then(|| self.name_of_the_page_before(cx));
+            // What a tab leads to needs no way back.
+            let tab = self.tabs(cx).iter().any(|tab| tab.route == route);
+            let from = (!tab).then(|| self.name_of_the_page_before(cx));
             self.kept().into_iter().for_each(|kept| kept.page.in_front(from.clone(), cx));
         }
         self.fill_the_field(window, cx);
@@ -966,11 +981,14 @@ impl Shell {
     }
 
     /// `inside`: with the ways to everywhere.
-    fn title_bar(&self, inside: bool, p: Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn title_bar(&self, inside: bool, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let account = match &self.stage {
             Stage::SignedIn(session, _) if inside => Some(self.account(session, p)),
             _ => None,
         };
+        // (Beside tabs the search is at the right, and as wide as they leave it.)
+        let (tabs, search_wide) = if inside { self.on_top(p, window, cx) } else { None }.unzip();
+        let beside = tabs.is_some();
         TitleBar::new().h(px(TITLE_BAR)).child(
             h_flex()
                 .w_full()
@@ -979,7 +997,8 @@ impl Shell {
                 .gap_2()
                 .child(
                     h_flex()
-                        .flex_1()
+                        .when(!beside, |d| d.flex_1())
+                        .when(beside, |d| d.flex_none().pr_3())
                         .gap_2()
                         .items_center()
                         .font_family(DISPLAY_FONT)
@@ -987,6 +1006,8 @@ impl Shell {
                         .child(logo(window))
                         .child("esseFiN"),
                 )
+                .children(tabs)
+                .when(beside, |bar| bar.child(div().flex_1()))
                 .when(account.is_some(), |bar| {
                     let search = Input::new(&self.search)
                         .appearance(false)
@@ -995,7 +1016,7 @@ impl Shell {
                     let place = h_flex()
                         .id("search-field")
                         .occlude()
-                        .w(px(440.))
+                        .w(px(search_wide.unwrap_or(440.)))
                         .h(px(36.))
                         .px_3()
                         .rounded_full()
@@ -1031,19 +1052,14 @@ impl Shell {
                 .child(
                     // The padding is on what is inside: on the side itself it would make it wider
                     // than the other, and the search box would no longer be in the middle.
-                    h_flex().flex_1().justify_end().children(account.map(|account| {
+                    h_flex().when(!beside, |d| d.flex_1()).justify_end().children(account.map(|account| {
                         h_flex()
                             .gap_2()
                             .pr_2()
                             .items_center()
                             .children(self.update_sign(p, cx))
                             .children(self.together.as_ref().and_then(|together| together::button(together, p, cx)))
-                            .child(
-                                icon_button("settings", Lucide::Settings, tr("Settings"))
-                                    .occlude()
-                                    .selected(*self.places.now() == SETTINGS)
-                                    .on_click(cx.listener(|this, _, window, cx| this.go(SETTINGS, window, cx))),
-                            )
+                            .children(self.gear(cx))
                             // Around the button, not on it: that would keep the clicks from its menu.
                             .child(div().occlude().child(account))
                     })),
@@ -1081,90 +1097,6 @@ impl Shell {
                     .item(line(Lucide::Server, "ButtonChangeServer").on_click(move |_, _, _| change.show_servers()))
                     .item(line(Lucide::LogOut, "ButtonSignOut").on_click(move |_, _, _| out.sign_out()))
             })
-    }
-
-    /// Tab reaches the rail once, at the place one is at, and the arrows go on from there.
-    fn rail(&self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut libraries = self.libraries(cx);
-        let more = libraries.split_off(fitting(f32::from(window.viewport_size().height), libraries.len()));
-        let home = Tab { name: tr("Home"), icon: Lucide::House, route: HOME };
-        let favourites = Tab { name: tr("Favorites"), icon: Lucide::Heart, route: FAVOURITES };
-        let tabs: Vec<_> = [home].into_iter().chain(libraries).chain([favourites]).collect();
-        let now = self.places.now();
-        let mut keys: Vec<_> = (0..tabs.len() + usize::from(!more.is_empty()))
-            .map(|n| window.use_keyed_state(("tab-keys", n), cx, |_, cx| cx.focus_handle()).read(cx).clone())
-            .collect();
-        let focused = keys.iter().position(|keys| keys.is_focused(window));
-        let here = tabs.iter().position(|tab| tab.route == *now).or_else(|| more.iter().any(|tab| tab.route == *now).then_some(tabs.len()));
-        let stop = focused.or(here).unwrap_or(0);
-        keys = keys.into_iter().enumerate().map(|(n, keys)| keys.tab_stop(n == stop)).collect();
-        let ring = focused.filter(|_| window.last_input_was_keyboard());
-        let more = (!more.is_empty()).then(|| self.more(more, &keys[tabs.len()], ring == Some(tabs.len()), p, cx));
-        let tabs: Vec<_> = tabs
-            .into_iter()
-            .enumerate()
-            .map(|(n, tab)| {
-                let selected = here == Some(n);
-                let route = tab.route;
-                rail_tab(tab.name.clone(), tab.icon, selected, ring == Some(n), p)
-                    .id(("tab", n))
-                    .cursor_pointer()
-                    .role(Role::Tab)
-                    .aria_label(tab.name)
-                    .aria_selected(selected)
-                    .test_support()
-                    .track_focus(&keys[n])
-                    // A click leaves the keys where they are, as a letter typed there goes to a title.
-                    .on_any_mouse_down(|_, window, _| window.prevent_default())
-                    .on_click(cx.listener(move |this, _, window, cx| this.go(route.clone(), window, cx)))
-            })
-            .collect();
-        v_flex()
-            .id("rail")
-            .role(Role::TabList)
-            .aria_label(tr("HeaderNavigation"))
-            .aria_orientation(Orientation::Vertical)
-            .w(RAIL)
-            .h_full()
-            .flex_none()
-            .items_center()
-            .pt(px(RAIL_TOP))
-            .gap(px(RAIL_GAP))
-            .on_key_down(move |press, window, cx| {
-                let Some(at) = keys.iter().position(|keys| keys.is_focused(window)) else { return };
-                let to = match press.keystroke.key.as_str() {
-                    _ if press.keystroke.modifiers.modified() => return,
-                    "up" => (at + keys.len() - 1) % keys.len(),
-                    "down" => (at + 1) % keys.len(),
-                    "home" => 0,
-                    "end" => keys.len() - 1,
-                    _ => return,
-                };
-                cx.stop_propagation();
-                keys[to].focus(window, cx);
-            })
-            .children(tabs)
-            .children(more)
-    }
-
-    /// The libraries the rail has no room for.
-    fn more(&self, libraries: Vec<Tab>, keys: &FocusHandle, ring: bool, p: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = libraries.iter().any(|l| l.route == *self.places.now());
-        let this = cx.weak_entity();
-        let button = Button::new("more").ghost().p_0().h(px(RAIL_TAB)).w(RAIL).track_focus(keys).tab_stop(keys.tab_stop).focus_ring(false);
-        let button = button.accessibility_label(tr("MoreLibraries")).aria_selected(selected);
-        button.child(rail_tab(tr("MoreLibraries"), Lucide::Ellipsis, selected, ring, p)).dropdown_menu_with_anchor(
-            // More is at the foot of the window: its menu goes up from there.
-            Anchor::BottomLeft,
-            move |menu, _, _| {
-                libraries.iter().fold(menu.min_w(px(180.)).scrollable(libraries.len() > 12), |menu, l| {
-                    let (this, route) = (this.clone(), l.route.clone());
-                    menu.item(PopupMenuItem::new(l.name.clone()).icon(Icon::new(l.icon)).on_click(move |_, window, cx| {
-                        _ = this.update(cx, |this, cx| this.go(route.clone(), window, cx));
-                    }))
-                })
-            },
-        )
     }
 
     fn page(&self, p: Palette, cx: &App) -> AnyElement {
@@ -1221,13 +1153,6 @@ impl Shell {
     }
 }
 
-/// A place the rail leads to.
-struct Tab {
-    name: SharedString,
-    icon: Lucide,
-    route: Route,
-}
-
 /// The picture of who is signed in, or a sign for one.
 fn face(size: Pixels, source: Option<Source>, p: Palette) -> Div {
     div()
@@ -1270,47 +1195,6 @@ fn line(icon: Lucide, key: &'static str) -> PopupMenuItem {
         h_flex().w_full().h(px(36.)).gap(px(12.)).child(icon).child(text.clone())
     });
     row.accessibility_label(name)
-}
-
-/// `ring`: the keys are on it.
-fn rail_tab(label: SharedString, icon: Lucide, selected: bool, ring: bool, p: Palette) -> Div {
-    let fg = if selected { p.on_secondary_container } else { p.on_surface_variant };
-    v_flex()
-        .flex_none()
-        .w_full()
-        .h(px(RAIL_TAB))
-        .items_center()
-        .gap_1()
-        .child(
-            div()
-                .w(px(56.))
-                .h(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .when(selected, |d| d.bg(p.secondary_container))
-                .when(!selected, |d| d.hover(|s| s.bg(p.hover())))
-                .when(ring, |d| d.border_2().border_color(p.primary))
-                .child(Icon::new(icon).with_size(px(22.)).text_color(fg)),
-        )
-        .child(
-            div()
-                .max_w(RAIL - px(8.))
-                .truncate()
-                .text_xs()
-                .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                .text_color(if selected { p.on_surface } else { p.on_surface_variant })
-                .child(label),
-        )
-}
-
-/// How many of the libraries the rail has room for in a window this high, beside Home, Favourites
-/// and, when it is not all of them, More.
-fn fitting(window: f32, libraries: usize) -> usize {
-    let room = window - TITLE_BAR - FOOT - RAIL_TOP;
-    let places = ((room + RAIL_GAP) / (RAIL_TAB + RAIL_GAP)).max(0.) as usize;
-    if libraries + 2 <= places { libraries } else { places.saturating_sub(3) }
 }
 
 fn logo(window: &Window) -> impl IntoElement + use<> {
@@ -1361,14 +1245,26 @@ impl Shell {
         if let Some(player) = self.watching(cx) {
             return self.stage_of_the_video(player, p, window, cx).into_any_element();
         }
-        // Changes that are not saved cannot be left by the rail: there is none beside them.
+        // Changes that are not saved cannot be left by a tab: there is none beside them.
         let mpv = self.configuring(cx);
         let alone = mpv.as_ref().is_some_and(|mpv| mpv.read(cx).is_open());
         let inside = matches!(self.stage, Stage::SignedIn(..)) && !alone && self.welcome.is_none();
+        self.make_room(inside, cx);
         // Shortcuts need focus somewhere inside the window.
         if window.focused(cx).is_none() {
             self.keys_to_the_page(window, cx);
         }
+        let (beside, words, dock) = if inside {
+            // (As wide as what stands under them on Home.)
+            let wide = match &self.stage {
+                Stage::SignedIn(_, home) if *self.places.now() == HOME => home.read(cx).wide(window, cx),
+                _ => tabs::room(window, cx) - 64.,
+            };
+            (self.beside(p, window, cx), self.words(wide, p, window, cx), self.dock(p, window, cx))
+        } else {
+            (None, None, None)
+        };
+        let bare = beside.is_none();
         v_flex()
             .relative()
             .key_context("Shell")
@@ -1381,7 +1277,12 @@ impl Shell {
             }))
             // (What has the keys on the home page while no card has them is this.)
             .on_key_down(cx.listener(|this, press: &KeyDownEvent, window, cx| match &this.stage {
-                Stage::SignedIn(_, home) if this.welcome.is_none() && *this.places.now() == HOME => home.update(cx, |home, cx| walk::key(home, press, window, cx)),
+                Stage::SignedIn(_, home) if this.welcome.is_none() && *this.places.now() == HOME => {
+                    // (Nothing on it can be opened while it is arranged.)
+                    if !home.read(cx).is_arranging() {
+                        home.update(cx, |home, cx| walk::key(home, press, window, cx));
+                    }
+                }
                 _ => {}
             }))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
@@ -1398,18 +1299,20 @@ impl Shell {
             .child(self.momentum.catcher())
             .child(self.title_bar(inside, p, window, cx))
             .child(
-                h_flex().flex_1().min_h_0().pb(px(FOOT)).when(inside, |d| d.child(self.rail(p, window, cx))).child(
+                h_flex().flex_1().min_h_0().pb(px(FOOT)).children(beside).child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .h_full()
                         .mr(px(SIDE))
-                        .when(!inside, |d| d.ml(px(SIDE)))
+                        .when(bare, |d| d.ml(px(SIDE)))
                         .relative()
                         .rounded(PANEL_CORNER)
                         .bg(p.surface)
                         .overflow_hidden()
-                        .when(!alone, |d| d.child(self.page(p, cx)))
+                        .children(words)
+                        .when(!alone, |d| d.child(div().flex_1().min_h_0().w_full().flex().flex_col().child(self.page(p, cx))))
+                        .children(dock)
                         .children(mpv.map(|mpv| div().when_else(alone, |d| d.relative().size_full(), |d| d.absolute().inset_0()).child(mpv)))
                         .child(corner_cover(false, PANEL_CORNER, p.surface_container))
                         .child(corner_cover(true, PANEL_CORNER, p.surface_container)),
@@ -1438,7 +1341,7 @@ mod tests {
     use gpui_kit::Decorations;
     use gpui_kit::component::TITLE_BAR_HEIGHT;
 
-    use super::{Shell, Stage, fitting};
+    use super::{Shell, Stage};
     use crate::pages::library::LibraryPage;
     use crate::trial::{self, Asking, Slow, Trial};
 
@@ -1660,18 +1563,6 @@ mod tests {
             let gone = super::Route::NotFound("gone".into());
             assert_eq!(shell.title(&gone, cx).as_ref(), "Page not found");
         });
-    }
-
-    #[test]
-    fn the_rail_shows_the_libraries_it_has_room_for() {
-        // 800 high: 736 under the title bar, ten tabs of 55 with 16 between them.
-        assert_eq!(fitting(800., 3), 3);
-        assert_eq!(fitting(800., 8), 8);
-        // One more, and one of the places is for More.
-        assert_eq!(fitting(800., 9), 7);
-        assert_eq!(fitting(600., 9), 4);
-        assert_eq!(fitting(600., 5), 5);
-        assert_eq!(fitting(100., 5), 0);
     }
 
     /// It stands over everything and keeps the pointer; the keys go where they went.

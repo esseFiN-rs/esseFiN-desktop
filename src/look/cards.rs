@@ -48,9 +48,17 @@ fn narrowest(aspect: f32) -> f32 {
 /// fit; what would be left over at the right is shared among them, so that a row ends where the
 /// list does. `pictures`: how large somebody wants them.
 pub fn grid(room: f32, aspect: f32, pictures: PictureSize) -> (usize, f32) {
+    fill(room, narrowest(aspect), pictures)
+}
+
+/// The same with small cards.
+pub fn narrow_grid(room: f32, aspect: f32, pictures: PictureSize) -> (usize, f32) {
+    fill(room, if aspect > 1.2 { 188. } else { 124. }, pictures)
+}
+
+fn fill(room: f32, usual: f32, pictures: PictureSize) -> (usize, f32) {
     let room = room.max(0.);
     let fit = |narrowest: f32| ((room + BETWEEN) / (narrowest + BETWEEN)).floor().max(1.);
-    let usual = narrowest(aspect);
     // (Large ones never stand alone where two of the usual size fit.)
     let columns = fit(pictures.of(usual)).max(fit(usual).min(2.));
     (columns as usize, (room + BETWEEN) / columns - BETWEEN)

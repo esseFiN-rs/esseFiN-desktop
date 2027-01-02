@@ -54,6 +54,17 @@ pub fn picture_width(aspect: f32, pictures: PictureSize) -> f32 {
     })
 }
 
+/// The same where the cards stand close together. (The buttons on a picture need some room.)
+pub fn narrow_width(aspect: f32, pictures: PictureSize) -> f32 {
+    pictures
+        .of(match aspect {
+            a if a > 1.2 => 172.,
+            a if a > 0.8 => 112.,
+            _ => 108.,
+        })
+        .max(104.)
+}
+
 impl Shelf {
     /// `old`: the rows that were here before. One with the same id is still scrolled as far.
     pub fn new(id: impl Into<SharedString>, title: SharedString, link: Option<Route>, cards: Vec<CardModel>, pictures: PictureSize, old: &[Shelf]) -> Self {
@@ -74,6 +85,16 @@ impl Shelf {
             let card = size_of(self.picture, lines_of(&self.cards));
             self.sizes = Rc::new(vec![size(px(card.width), px(card.height)); self.cards.len()]);
         }
+        self
+    }
+
+    /// With small cards.
+    pub fn narrow(mut self) -> Self {
+        let aspect = self.picture.width / self.picture.height;
+        let width = narrow_width(aspect, self.pictures);
+        self.picture = size(width, (width / aspect).round());
+        let card = size_of(self.picture, lines_of(&self.cards));
+        self.sizes = Rc::new(vec![size(px(card.width), px(card.height)); self.cards.len()]);
         self
     }
 

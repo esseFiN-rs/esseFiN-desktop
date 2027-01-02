@@ -2135,7 +2135,7 @@ dependencies = [
 [[package]]
 name = "essefin-engine"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=96edd9f96efdf5819a412885bbfc256c162ab831#96edd9f96efdf5819a412885bbfc256c162ab831"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=5625059aa233e0b0205943c36e8399a28efb5d67#5625059aa233e0b0205943c36e8399a28efb5d67"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2237,7 +2237,7 @@ checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
 [[package]]
 name = "fake-server"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=96edd9f96efdf5819a412885bbfc256c162ab831#96edd9f96efdf5819a412885bbfc256c162ab831"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=5625059aa233e0b0205943c36e8399a28efb5d67#5625059aa233e0b0205943c36e8399a28efb5d67"
 dependencies = [
  "axum",
  "chrono",
@@ -4376,7 +4376,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "japanese"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=96edd9f96efdf5819a412885bbfc256c162ab831#96edd9f96efdf5819a412885bbfc256c162ab831"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=5625059aa233e0b0205943c36e8399a28efb5d67#5625059aa233e0b0205943c36e8399a28efb5d67"
 dependencies = [
  "lindera",
  "log",
@@ -4388,7 +4388,7 @@ dependencies = [
 [[package]]
 name = "jellyfin-api"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=96edd9f96efdf5819a412885bbfc256c162ab831#96edd9f96efdf5819a412885bbfc256c162ab831"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=5625059aa233e0b0205943c36e8399a28efb5d67#5625059aa233e0b0205943c36e8399a28efb5d67"
 dependencies = [
  "bytes",
  "futures-util",
@@ -5094,7 +5094,7 @@ checksum = "7ebb8d8732c6a6df3d8f032a82911cfc747e00efb95cc46e8d0acd5b5b88570c"
 [[package]]
 name = "media-rules"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=96edd9f96efdf5819a412885bbfc256c162ab831#96edd9f96efdf5819a412885bbfc256c162ab831"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=5625059aa233e0b0205943c36e8399a28efb5d67#5625059aa233e0b0205943c36e8399a28efb5d67"
 dependencies = [
  "jellyfin-api",
  "libc",
@@ -5191,7 +5191,7 @@ dependencies = [
 [[package]]
 name = "mpv"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=96edd9f96efdf5819a412885bbfc256c162ab831#96edd9f96efdf5819a412885bbfc256c162ab831"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=5625059aa233e0b0205943c36e8399a28efb5d67#5625059aa233e0b0205943c36e8399a28efb5d67"
 dependencies = [
  "libloading 0.9.1",
  "serde_json",
@@ -8085,7 +8085,7 @@ dependencies = [
 [[package]]
 name = "subtitle-files"
 version = "0.1.0"
-source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=96edd9f96efdf5819a412885bbfc256c162ab831#96edd9f96efdf5819a412885bbfc256c162ab831"
+source = "git+https://github.com/esseFiN-rs/esseFiN-engine?rev=5625059aa233e0b0205943c36e8399a28efb5d67#5625059aa233e0b0205943c36e8399a28efb5d67"
 dependencies = [
  "chardetng",
  "encoding_rs",

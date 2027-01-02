@@ -5,6 +5,7 @@ use essefin_engine::runtime;
 use essefin_engine::settings::ColorStyle;
 use essefin_engine::settings::app::{AppSettings, PlayerControls, PlayerControlsSize, PlayerLeaving};
 use essefin_engine::settings::desktop::DesktopSettings;
+use essefin_engine::settings::user::HomeBanner;
 use essefin_engine::updates::State;
 use essefin_engine::video::player::Player;
 use essefin_engine::video::player::config::{ConfigAnswer, ConfigTab};
@@ -15,6 +16,8 @@ use gpui_kit::{AppContext as _, Entity, KeyUpEvent, Keystroke, Modifiers, Shared
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+mod home_screen;
 
 use super::{SettingsPage, Tab};
 use crate::look::pictures::Gallery;
@@ -451,9 +454,8 @@ fn libraries_can_be_put_in_another_order(cx: &mut TestAppContext) {
 fn home_and_libraries_have_pages_of_their_own(cx: &mut TestAppContext) {
     let mut p = open(cx, |_| ());
     p.tab(Tab::Home);
-    p.click("homesection1");
-    p.pick("Next up");
-    assert_eq!(p.session.settings.home_section(1), "nextup");
+    p.pill("homeBanner", 1);
+    assert_eq!(p.session.settings.home_banner(), HomeBanner::Newest);
     p.tab(Tab::Library);
     p.click("hideSpoilers");
     assert!(p.session.settings.hide_spoilers());

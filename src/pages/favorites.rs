@@ -5,6 +5,7 @@ use std::sync::Arc;
 use essefin_engine::api::Client;
 use essefin_engine::jellyfin::favorites::{Favorites, FavoritesState};
 use essefin_engine::jellyfin::session::Session;
+use essefin_engine::settings::home_screen::FAVOURITES_TAB;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -18,6 +19,7 @@ use crate::look::pictures::Gallery;
 use crate::look::shelves::{self, Shelf, Shelves};
 use crate::look::walk::{self, Part, Walk};
 use crate::look::widgets::{empty_state, headline, scroll_page};
+use crate::shell;
 use crate::words::tr;
 
 pub struct FavoritesPage {
@@ -112,7 +114,9 @@ impl Render for FavoritesPage {
         });
         let nothing = self.state.nothing.map(|text| empty_state(Lucide::Heart, &tr(text), "", p).id("nothing").test_support());
         let rows: Vec<_> = (0..self.rows.shelves.len()).filter_map(|n| shelves::shelf(self, n, cx)).collect();
-        let page = scroll_page("favorites", &self.scroll).child(headline(tr("Favorites"))).children(problem).children(nothing).children(rows);
+        // (As a tab its name may stand over the page already.)
+        let named = shell::around(cx).named && !self.session.settings.app().tabs_off().iter().any(|tab| tab == FAVOURITES_TAB);
+        let page = scroll_page("favorites", &self.scroll).children((!named).then(|| headline(tr("Favorites")))).children(problem).children(nothing).children(rows);
         div().size_full().min_h_0().flex().flex_col().track_focus(&self.focus).on_key_down(cx.listener(walk::key)).child(page)
     }
 }

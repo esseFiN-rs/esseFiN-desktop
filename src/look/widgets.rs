@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::material::{DISPLAY_FONT, Material as _, Palette};
+use crate::shell::around;
 
 /// How round the corners of the page's panel are.
 pub const PANEL_CORNER: Pixels = px(24.);
@@ -218,7 +219,7 @@ pub fn section(title: impl Into<SharedString>, content: impl IntoElement) -> imp
 
 /// A page that scrolls as a whole, from the position kept in `scroll`.
 pub fn scroll_page(id: &'static str, scroll: &ScrollHandle) -> ScrollPage {
-    ScrollPage { id, scroll: scroll.clone(), content: v_flex().p_8().gap_8() }
+    ScrollPage { id, scroll: scroll.clone(), content: v_flex().p_8().gap_8(), alone: false }
 }
 
 /// Like `overflow_y_scrollbar`, which keeps the position to itself and
@@ -228,11 +229,14 @@ pub struct ScrollPage {
     id: &'static str,
     scroll: ScrollHandle,
     content: Div,
+    /// It stands over the pages: nothing floats over its foot.
+    alone: bool,
 }
 
 impl ScrollPage {
+    /// For what stands over the pages.
     pub fn padding(mut self, sides: Pixels, gap: Pixels) -> Self {
-        self.content = self.content.p(sides).gap(gap);
+        (self.content, self.alone) = (self.content.p(sides).gap(gap), true);
         self
     }
 }
@@ -244,7 +248,10 @@ impl ParentElement for ScrollPage {
 }
 
 impl RenderOnce for ScrollPage {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        // (What floats over the foot of the page covers nothing once it is scrolled to its end.)
+        let foot = if self.alone { 0. } else { around(cx).foot };
+        let content = self.content.when(foot > 0., |d| d.child(div().flex_none().h(px(foot - 32.))));
         let area = div()
             .id(self.id)
             .size_full()
@@ -254,7 +261,7 @@ impl RenderOnce for ScrollPage {
             .overflow_y_scroll()
             // Without it, sideways moves the page down where nothing scrolls sideways.
             .lock_scroll_axis()
-            .child(self.content.flex_none().w_full().min_h_full());
+            .child(content.flex_none().w_full().min_h_full());
         v_flex()
             .relative()
             .flex_1()

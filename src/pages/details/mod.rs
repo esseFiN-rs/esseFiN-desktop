@@ -259,7 +259,7 @@ impl DetailsPage {
 
     /// Everything that is drawn, from what is known and how much room there is.
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.frame = self.measure(window);
+        self.frame = self.measure(window, cx);
         let (_, scale, _) = self.frame;
         let view = f32::from(window.viewport_size().width);
         let (state, session, memories) = (&self.state, &self.session, self.player.memories());
@@ -276,8 +276,8 @@ impl DetailsPage {
         self.ask_pictures(window, cx);
     }
 
-    fn measure(&self, window: &Window) -> (f32, f32, PictureSize) {
-        ((shell::room(window) - 2. * SIDE).max(200.), window.scale_factor(), self.session.settings.app().picture_size())
+    fn measure(&self, window: &Window, cx: &App) -> (f32, f32, PictureSize) {
+        ((shell::room(window, cx) - 2. * SIDE).max(200.), window.scale_factor(), self.session.settings.app().picture_size())
     }
 
     // ------------------------------------------------------------ what comes later
@@ -456,7 +456,7 @@ impl DetailsPage {
 
     /// The picture behind the upper part, or behind all of it. Under what is scrolled over it, it
     /// goes.
-    fn backdrop(&self, p: Palette, window: &Window) -> Option<impl IntoElement + use<>> {
+    fn backdrop(&self, p: Palette, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
         let head = self.head.as_ref()?;
         let gone = (-f32::from(self.scroll.offset().y) / 500.).clamp(0., 1.);
         let whole = !head.pictures.backdrop.opaque;
@@ -467,12 +467,12 @@ impl DetailsPage {
         let side = linear_gradient(90., linear_color_stop(p.surface.opacity(0.5), 0.), linear_color_stop(p.surface.opacity(0.), 0.8));
         let shade = div().absolute().inset_0().rounded(px(20.)).bg(side);
         let area = div().absolute().top_0().left_0().right_0().child(shown).child(shade);
-        Some(if whole { area.bottom_0() } else { area.h(px(Self::banner(window))) })
+        Some(if whole { area.bottom_0() } else { area.h(px(Self::banner(window, cx))) })
     }
 
     /// How high the picture at the top is.
-    fn banner(window: &Window) -> f32 {
-        let (wide, high) = (shell::room(window), f32::from(window.viewport_size().height));
+    fn banner(window: &Window, cx: &App) -> f32 {
+        let (wide, high) = (shell::room(window, cx), f32::from(window.viewport_size().height));
         (wide * 9. / 16.).min(high * 0.66)
     }
 
@@ -539,7 +539,7 @@ impl Page for DetailsPage {
 impl Render for DetailsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Gallery::redrawn(cx);
-        if self.frame != self.measure(window) {
+        if self.frame != self.measure(window, cx) {
             self.walk.stay(window, cx);
             self.make(window, cx);
         }
@@ -566,7 +566,7 @@ impl Render for DetailsPage {
             .on_key_down(cx.listener(walk::key))
             .on_action(cx.listener(|this, _: &SeasonBefore, _, cx| this.show_season(this.state.season_beside(-1), cx)))
             .on_action(cx.listener(|this, _: &SeasonAfter, _, cx| this.show_season(this.state.season_beside(1), cx)))
-            .children(self.backdrop(p, window))
+            .children(self.backdrop(p, window, cx))
             .child(page)
     }
 }

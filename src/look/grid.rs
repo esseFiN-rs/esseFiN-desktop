@@ -26,21 +26,32 @@ pub struct Grid {
 }
 
 /// How many go in a line, and how large the picture of each is.
-fn measure(width: f32, aspect: f32, pictures: PictureSize) -> (usize, Size<f32>) {
-    let (columns, card) = cards::grid(width + 2. * RIM, aspect, pictures);
+fn measure(width: f32, aspect: f32, pictures: PictureSize, narrow: bool) -> (usize, Size<f32>) {
+    let fill = if narrow { cards::narrow_grid } else { cards::grid };
+    let (columns, card) = fill(width + 2. * RIM, aspect, pictures);
     (columns, cards::picture_of(card, aspect))
 }
 
 /// How wide the pictures of a grid will be, to ask the server for them.
 pub fn picture_width(width: f32, aspect: f32, pictures: PictureSize) -> f32 {
-    measure(width, aspect, pictures).1.width
+    measure(width, aspect, pictures, false).1.width
+}
+
+/// The same with small cards.
+pub fn narrow_width(width: f32, aspect: f32, pictures: PictureSize) -> f32 {
+    measure(width, aspect, pictures, true).1.width
 }
 
 impl Grid {
     /// `width`: what there is from the first picture to the last one.
     pub fn new(id: impl Into<SharedString>, cards: Vec<CardModel>, width: f32, pictures: PictureSize) -> Self {
+        Self::of(id, cards, width, pictures, false)
+    }
+
+    /// The same with small cards, if `narrow`.
+    pub fn of(id: impl Into<SharedString>, cards: Vec<CardModel>, width: f32, pictures: PictureSize, narrow: bool) -> Self {
         let aspect = cards.first().map_or(1., |card| card.aspect);
-        let (columns, picture) = measure(width, aspect, pictures);
+        let (columns, picture) = measure(width, aspect, pictures, narrow);
         let high = cards::size_of(picture, cards::lines_of(&cards)).height + BETWEEN;
         let heights = Rc::new(vec![px(high); cards.len().div_ceil(columns)]);
         Self { id: id.into(), cards, columns, picture, heights, place: Rc::default() }

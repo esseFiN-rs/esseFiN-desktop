@@ -16,6 +16,7 @@ use crate::look::material::Palette;
 use crate::look::wait::{self, Clicked};
 use crate::look::walk;
 use crate::look::widgets::{headline_text, icon_button};
+use crate::shell;
 use crate::words::tr;
 
 /// Below this the button of the order has no words.
@@ -92,11 +93,13 @@ impl LibraryPage {
                 .child(turn("page-back", Lucide::ChevronLeft, "Previous", page.has_previous(), false))
                 .child(turn("page-on", Lucide::ChevronRight, "Next", page.has_next(), true))
         });
+        // (Over the page of a tab its name may stand already.)
+        let named = self.from.is_none() && shell::around(cx).named;
         let count = h_flex().h(px(24.)).gap_2().text_sm().text_color(p.on_surface_variant).when(items, |d| d.child(text(&s.count())).children(paging));
         h_flex()
             .flex_none()
             .px_8()
-            .pt(px(if self.from.is_some() { 16. } else { 32. }))
+            .pt(px(if named { 0. } else if self.from.is_some() { 16. } else { 32. }))
             .pb_3()
             .gap_4()
             .items_end()
@@ -106,7 +109,7 @@ impl LibraryPage {
                     .flex_1()
                     .min_w_0()
                     .gap_1()
-                    .child(headline_text(text(&s.title).into()))
+                    .when(!named, |d| d.child(headline_text(text(&s.title).into())))
                     .child(count),
             )
             .child(h_flex().flex_none().gap_1().items_center().children(reset).children(new).children(play).children(shuffle).children(queue).children(sort).children(filter).children(look))

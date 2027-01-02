@@ -1,6 +1,8 @@
 //! Settings: a page for each kind, and a field that looks through all of them.
 
 mod about;
+mod drawings;
+mod home_screen;
 mod look;
 mod mpv;
 mod rows;
@@ -21,11 +23,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
+pub use self::home_screen::Arrange;
 use self::mpv::Mpv;
 use self::rows::Kept;
 use crate::look::material::{DISPLAY_FONT, Material as _, Palette};
 use crate::look::pictures::Gallery;
 use crate::look::widgets::{empty_state, headline, scroll_page, segmented};
+use crate::pages::home::HomePage;
 use crate::player::Player;
 use crate::system::updates::PAGE;
 use crate::words::{TEXTS, tr, tr_with};
@@ -57,6 +61,8 @@ pub struct SettingsPage {
     theirs: Arc<Vec<Page>>,
     shown: Rc<Vec<Page>>,
     mpv: Option<Entity<Mpv>>,
+    /// What there is on Home, for the small window that shows how it will look.
+    home: Option<WeakEntity<HomePage>>,
     kept: Kept,
     /// The preview of subtitles is over the whole window.
     whole: bool,
@@ -68,6 +74,7 @@ pub struct SettingsPage {
 
 impl EventEmitter<Recolour> for SettingsPage {}
 impl EventEmitter<Restart> for SettingsPage {}
+impl EventEmitter<Arrange> for SettingsPage {}
 
 /// The new version is wanted now, and the program has to end for it.
 pub struct Restart;
@@ -115,6 +122,7 @@ impl SettingsPage {
             theirs: Arc::default(),
             shown: Rc::default(),
             mpv: None,
+            home: None,
             kept: Kept::default(),
             whole: false,
             scroll: ScrollHandle::new(),
@@ -130,6 +138,7 @@ impl SettingsPage {
             let (config, settings) = (player.mpv_config(), self.desktop.clone());
             cx.new(|cx| Mpv::new(config, settings, window, cx))
         });
+        self.home = None;
         // (The player here follows all of them.)
         self.preferences = player.map(Player::whole_preferences);
         self.shown = Rc::default();
@@ -141,6 +150,11 @@ impl SettingsPage {
         };
         self.tab = Tab::Appearance;
         cx.notify();
+    }
+
+    /// The home page of who is signed in.
+    pub fn follow_home(&mut self, home: &Entity<HomePage>) {
+        self.home = Some(home.downgrade());
     }
 
     /// To the field that finds a setting.
@@ -187,8 +201,12 @@ impl SettingsPage {
             preferences::set_window(&self.desktop, &TEXTS, id, value);
         } else if id.starts_with("dictionary:") {
             japanese::set(&self.dictionaries, &TEXTS, id, value);
+        } else if Self::is_edit(id, value) {
+            cx.emit(Arrange);
         } else if let Some(preferences) = &self.preferences {
             preferences.set(id, value);
+        } else {
+            preferences::set_home_screen_away(&self.app, &TEXTS, id, value);
         }
         cx.notify();
     }
@@ -196,10 +214,15 @@ impl SettingsPage {
     /// Everything as it is now, also what was changed a moment ago.
     fn now(&mut self, cx: &App) -> Rc<Vec<Page>> {
         let mut looks = preferences::whole_appearance(&self.app, &TEXTS);
+        let theirs = self.preferences.as_ref().map(Preferences::pages).unwrap_or_default();
+        // (Of a page that both have there is one. Somebody who is signed in has more to choose on it.)
+        match theirs.iter().find(|page| page.tab == looks.tab) {
+            Some(page) => looks.cards.extend(page.cards.iter().cloned()),
+            None => looks.cards.push(preferences::home_screen_away(&self.app, &TEXTS)),
+        }
         looks.cards.push(preferences::window(&self.desktop, &TEXTS));
         looks.cards.push(stored::card(&self.app, &self.pictures, &TEXTS));
         looks.cards.push(version::card(&self.updates, &self.desktop, &TEXTS));
-        let theirs = self.preferences.as_ref().map(Preferences::pages).unwrap_or_default();
         let words = japanese::card(&self.dictionaries, &TEXTS);
         let same = |p: &Page| p.tab != Tab::Subtitles || p.cards.last() == Some(&words);
         if self.shown.first() != Some(&looks) || !Arc::ptr_eq(&theirs, &self.theirs) || !self.shown.iter().all(same) {
@@ -212,7 +235,7 @@ impl SettingsPage {
             };
             let own = self.mpv.as_ref().map(|mpv| mpv.read(cx).page());
             let last = Page { tab: Tab::About, title: tr(Tab::About.title_key()).into(), cards: Vec::new() };
-            self.shown = Rc::new(std::iter::once(looks).chain(theirs.iter().map(with)).chain(own).chain([last]).collect());
+            self.shown = Rc::new(std::iter::once(looks).chain(theirs.iter().filter(|page| page.tab != Tab::Appearance).map(with)).chain(own).chain([last]).collect());
             self.theirs = theirs;
         }
         self.shown.clone()
