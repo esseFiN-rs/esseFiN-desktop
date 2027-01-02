@@ -633,3 +633,32 @@ fn leaving_and_the_size_of_the_controls_have_rows(cx: &mut TestAppContext) {
     p.pill("playerControlsSize", 0);
     assert_eq!(p.app.player_controls_size(), PlayerControlsSize::Normal);
 }
+
+/// Ten sliders under a switch, each with its name and value beside it, and curves that move them all.
+#[gpui_kit::test]
+fn the_equalizer_has_its_rows_at_every_width(cx: &mut TestAppContext) {
+    let mut p = open(cx, |_| ());
+    p.tab(Tab::Audio);
+    let bands = ["31", "62", "125", "250", "500", "1000", "2000", "4000", "8000", "16000"].map(|hz| format!("audio.eq.{hz}"));
+    assert!(p.there("audio.mono") && p.there("audio.balance") && p.there("audio.keep_pitch"));
+    assert!(bands.iter().all(|id| !p.there(id.clone())));
+    p.click("audio.eq_on");
+    for wide in [960., 1280., 2560.] {
+        p.wide(wide, 3600.);
+        let mut before = px(0.);
+        for id in &bands {
+            let slider = p.t.cx.update(|window, _| window.find(SharedString::from(id.clone())).bounds());
+            assert!(slider.top() >= before && slider.size.width >= px(100.) && slider.right() <= px(wide), "{id} in {wide}: {slider:?}");
+            before = slider.bottom();
+        }
+    }
+    let levels = |p: &mut Pages| p.t.page.read_with(p.t.cx, |page, cx| bands.each_ref().map(|id| page.slid(id, cx)));
+    assert_eq!(levels(&mut p), [Some(0.); 10]);
+    p.pill("audio.eq_curve", 1);
+    p.wide(1280., 3600.);
+    let bass = levels(&mut p);
+    assert!(bass[0] > Some(0.) && bass[9] <= Some(0.), "{bass:?}");
+    p.pill("audio.eq_curve", 0);
+    p.wide(1290., 3600.);
+    assert_eq!(levels(&mut p), [Some(0.); 10]);
+}
