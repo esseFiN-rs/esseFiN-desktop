@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use essefin_engine::jellyfin::adding::AddTo;
 use essefin_engine::jellyfin::library::service::{Library, View};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -46,6 +47,8 @@ impl LibraryPage {
                 .loading(shuffles)
                 .on_click(cx.listener(|this, _, window, cx| this.play_all(SHUFFLE, window, cx)))
         });
+        let new = [(has.new_collection, AddTo::Collection, "NewCollection"), (has.new_playlist, AddTo::Playlist, "NewPlaylist")];
+        let new = new.into_iter().find(|(there, ..)| *there).map(|(_, to, name)| button("new-place", Lucide::Plus, name).on_click(cx.listener(move |this, _, _, cx| this.make(to, cx))));
         let queue = has.queue.then(|| button("queue-all", Lucide::ListPlus, "AddToPlayQueue").disabled(none).on_click(cx.listener(|this, _, window, cx| this.queue_all(window, cx))));
         let reset = has.reset.then(|| {
             Button::new("reset-filters")
@@ -106,7 +109,7 @@ impl LibraryPage {
                     .child(headline_text(text(&s.title).into()))
                     .child(count),
             )
-            .child(h_flex().flex_none().gap_1().items_center().children(reset).children(play).children(shuffle).children(queue).children(sort).children(filter).children(look))
+            .child(h_flex().flex_none().gap_1().items_center().children(reset).children(new).children(play).children(shuffle).children(queue).children(sort).children(filter).children(look))
     }
 
     /// The kinds of things in the library.

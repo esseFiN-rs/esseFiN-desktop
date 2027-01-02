@@ -32,6 +32,7 @@ use crate::look::material::Palette;
 use crate::look::pictures::Source;
 use crate::look::wait::Clicked;
 use crate::words::{TEXTS, tr};
+use item_menu::adding::ToAdd;
 use item_menu::{Asked, Select};
 
 /// What a page asks of the window around it.
@@ -46,6 +47,8 @@ pub enum Said {
     /// A mix that begins with this item.
     Mix(String),
     Menu(Box<Asked>),
+    /// Into a collection or a playlist, or a new one.
+    Add(Box<ToAdd>),
     /// The colour of what is at the top; none: the usual one.
     Colour(Option<u32>),
     /// The page shows something else now, in the same place: back leads where it led before.

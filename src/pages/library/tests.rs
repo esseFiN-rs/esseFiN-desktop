@@ -70,6 +70,7 @@ fn said(page: &Entity<LibraryPage>, cx: &mut VisualTestContext) -> std::rc::Rc<s
                 Said::Play(start, _) => format!("play {} from {}", start.items.len(), start.index),
                 Said::Queue(items) => format!("queue {}", items.len()),
                 Said::Mix(id) => format!("mix {id}"),
+                Said::Add(what) => format!("add {} to {:?}", what.adding.count(), what.adding.to),
                 Said::Menu(asked) => format!("menu {}", asked.item.name.clone().unwrap_or_default()),
                 Said::Colour(_) => "colour".into(),
                 Said::Became(_) | Said::Instead(_) => "another page".into(),
@@ -891,4 +892,45 @@ fn rows_go_on_when_there_are_more(cx: &mut TestAppContext) {
     t.until("the next row", |cx| on(cx) == Some(10));
     t.cx.simulate_keystrokes("down down down up");
     assert_eq!(on(t.cx), Some(11));
+}
+
+// ---------------------------------------------------------------- collections and playlists
+
+/// The bar of a selection, and all its buttons, in a narrow window too.
+#[gpui_kit::test]
+fn what_is_selected_can_be_added(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    let mut t = films(&fake, 5, cx);
+    let heard = said(&t.page, t.cx);
+    let page = t.page.clone();
+    page.read_with(t.cx, |page, _| [0, 2].map(|n| page.library.select(n)));
+    t.until("the bar", |cx| there(cx, "add-to-collection") && there(cx, "add-to-playlist"));
+    for wide in [960., 1280., 2560.] {
+        t.cx.simulate_resize(size(px(wide), px(800.)));
+        t.cx.run_until_parked();
+        let (bar, last) = t.cx.update(|window, _| (window.find("selection").bounds(), window.find("add-to-playlist").bounds()));
+        // (The rail stands beside the page in the whole window.)
+        assert!(bar.size.width <= px(wide - 100.) && last.right() <= bar.right(), "{wide}: {last:?} in {bar:?}");
+    }
+    t.cx.update(|window, cx| window.click("add-to-playlist", cx));
+    assert_eq!(*heard.borrow(), ["add 2 to Playlist"]);
+    assert!(page.read_with(t.cx, |page, _| page.state.selection.active()), "until it is there");
+}
+
+/// The text of an empty one names the button, which is there only for who may use it.
+#[gpui_kit::test]
+fn an_empty_library_of_collections_says_how_to_begin(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.more(1);
+    fake.rule(Rule { path: "/Items".into(), answer: Answer::Json(serde_json::json!({ "Items": [], "TotalRecordCount": 0 })), ..Default::default() });
+    let mut t = open(&fake, library(LibraryKind::Movies, FILMS, 3), cx);
+    t.until("nothing", |cx| there(cx, "nothing"));
+    let text = |page: &Entity<LibraryPage>, cx: &mut VisualTestContext| page.read_with(cx, |page, _| page.state.nothing_with_new().unwrap().1);
+    assert!(there(t.cx, "new-place"));
+    assert_eq!(text(&t.page.clone(), t.cx), "MessageNoCollectionsAvailable");
+    trial::plain_user(&fake);
+    let mut t = open(&fake, library(LibraryKind::Movies, FILMS, 3), &mut *t.cx);
+    t.until("nothing", |cx| there(cx, "nothing"));
+    assert!(!there(t.cx, "new-place"));
+    assert_eq!(text(&t.page.clone(), t.cx), "MessageNoCollectionsYet");
 }

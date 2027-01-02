@@ -632,6 +632,11 @@ impl Shell {
                     menus.update(cx, |menus, cx| menus.ask(asked.as_ref().clone(), window, cx));
                 }
             }
+            Said::Add(what) => {
+                if let Some(menus) = &self.menus {
+                    menus.update(cx, |menus, cx| menus.add(what.as_ref().clone(), window, cx));
+                }
+            }
             Said::Queue(items) => {
                 if let Some(player) = &self.player {
                     player.read(cx).engine().queue(items.clone(), false);
@@ -834,7 +839,7 @@ impl Shell {
     }
 
     /// What was clicked on a page. Most pages are not built yet, and it says so.
-    fn open(&mut self, to: Route, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open(&mut self, to: Route, window: &mut Window, cx: &mut Context<Self>) {
         let there = [HOME, FAVOURITES, SETTINGS].contains(&to) || matches!(to, Route::Library { .. } | Route::List(_) | Route::Details(_) | Route::Search { .. });
         if there { self.go(to, window, cx) } else { notes::show(Note::info(tr("MessageNotBuiltYet")), window, cx) }
     }

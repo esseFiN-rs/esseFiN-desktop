@@ -26,7 +26,8 @@ their own yet, only on a rented one without a graphics card.
   and the order you have set up. It stands at once at the next start, as it was,
   while the server is asked for what has changed.
 - **Libraries, favourites and search**, with sorting, filters, a grid or a list,
-  and several items at once.
+  and several items at once. What you like goes into collections and playlists, new
+  ones too.
 - **Pages for films, series, seasons, episodes, people, collections and
   playlists**, with versions, tracks, scenes, extras and media information.
 - **A player on top of mpv** that plays the file itself wherever it can: quality,

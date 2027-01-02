@@ -210,6 +210,12 @@ pub fn begun(fake: &Fake, film: BaseItemDto, secs: i64) {
     fake.rule(Rule { path: "/UserItems/Resume".into(), answer, ..Default::default() });
 }
 
+/// The one who is signed in is no administrator.
+pub fn plain_user(fake: &Fake) {
+    let user = serde_json::json!({ "Id": USER_ID, "Name": "demo", "Policy": { "IsAdministrator": false, "EnableMediaPlayback": true }, "Configuration": {} });
+    fake.rule(Rule { path: "/Users/Me".into(), answer: Answer::Json(user), ..Default::default() });
+}
+
 /// The server says that an item is gone.
 pub fn remove(fake: &Fake, n: u32) {
     let gone = format!("{n:032x}");

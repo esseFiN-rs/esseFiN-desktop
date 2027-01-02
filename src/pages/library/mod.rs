@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use essefin_engine::api::Client;
 use essefin_engine::api::models::BaseItemDto;
+use essefin_engine::jellyfin::adding::{AddTo, Adding};
 use essefin_engine::jellyfin::item_menu::Options;
 use essefin_engine::jellyfin::library::jump::{JUMP_DELAY_MS, Jump};
 use essefin_engine::jellyfin::library::multiselect::BulkAction;
@@ -23,6 +24,7 @@ use gpui_kit::component::{Icon, VirtualListScrollHandle, WindowExt as _, h_flex,
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::item_menu::adding::ToAdd;
 use super::item_rows::{ItemRows, drawn, text};
 use super::{Around, Page, Said, clicked, dealt, load_problem_text};
 use crate::look::behind::Behind;
@@ -52,6 +54,8 @@ const WAITING: usize = 60;
 const FOOT: f32 = 24.;
 /// So much of the list the bar of a selection covers.
 const BAR: f32 = 72.;
+/// Under this width of the window some of its buttons have no words.
+const WORDS: f32 = 1200.;
 /// The button that plays all in any order.
 const SHUFFLE: &str = "shuffle-all";
 
@@ -71,6 +75,8 @@ pub struct LibraryPage {
     top: (usize, f32, Pixels),
     /// The parts of the filters that are unfolded.
     open: Vec<&'static str>,
+    /// Whether what is selected can go into a collection, and into a playlist.
+    adds: [bool; 2],
     jump: Jump,
     pub focus: FocusHandle,
     walk: Walk,
@@ -156,6 +162,7 @@ impl LibraryPage {
             frame: Frame::default(),
             top: (0, 0., px(-1.)),
             open: Vec::new(),
+            adds: [false; 2],
             jump: Jump::default(),
             walk: Walk::new(&focus),
             focus,
@@ -179,6 +186,7 @@ impl LibraryPage {
         if self.open.is_empty() && self.state.total.is_none() && let Some(first) = state.filters.groups.first() {
             self.open = vec![first.id];
         }
+        self.adds = [AddTo::Collection, AddTo::Playlist].map(|to| state.selection.active() && self.library.adding(to).is_some());
         self.state = state;
         cx.notify();
     }
@@ -370,6 +378,21 @@ impl LibraryPage {
         });
     }
 
+    /// A new collection or playlist, with nothing in it yet.
+    fn make(&self, to: AddTo, cx: &mut Context<Self>) {
+        let library = self.library.clone();
+        let adding = Adding::nothing(self.session.clone(), to);
+        cx.emit(Said::Add(Box::new(ToAdd { adding, done: Rc::new(move || library.refresh()) })));
+    }
+
+    /// What is selected, into one of them. It stays selected until it is there.
+    fn add_selected(&self, to: AddTo, cx: &mut Context<Self>) {
+        let library = self.library.clone();
+        if let Some(adding) = library.adding(to) {
+            cx.emit(Said::Add(Box::new(ToAdd { adding, done: Rc::new(move || library.stop_selecting()) })));
+        }
+    }
+
     fn play_from(&self, n: usize, item: &BaseItemDto, window: &mut Window, cx: &mut Context<Self>) {
         let library = self.library.clone();
         let asked = runtime::handle().spawn(async move { library.from_here(n).await });
@@ -476,7 +499,7 @@ impl LibraryPage {
         if let Some(what) = self.state.problem.filter(|_| bare) {
             return problem(what, true, busy, p, again).into_any_element();
         }
-        if let Some((title, text)) = self.state.nothing {
+        if let Some((title, text)) = self.state.nothing_with_new() {
             // (Without the filters there may be something.)
             let reset = self.state.buttons.reset.then(|| {
                 let button = Button::new("show-all").primary().rounded(ButtonRounded::Size(px(20.))).label(tr("ResetFilters"));
@@ -511,7 +534,7 @@ impl LibraryPage {
     }
 
     /// Over the foot of the list, so that nothing moves when it comes.
-    fn selection(&self, p: Palette, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn selection(&self, p: Palette, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         if !self.state.selection.active() {
             return None;
         }
@@ -529,6 +552,12 @@ impl LibraryPage {
                 .label(tr(action.label()))
                 .on_click(cx.listener(move |this, _, _, _| this.library.act(action)))
         });
+        // (In a narrow window there is no room for all the words.)
+        let words = window.viewport_size().width >= px(WORDS);
+        let places = [(AddTo::Collection, "add-to-collection", Lucide::LibraryBig, "AddToCollection"), (AddTo::Playlist, "add-to-playlist", Lucide::ListVideo, "AddToPlaylist")];
+        let adds = places.into_iter().zip(self.adds).filter(|(_, may)| *may).map(|((to, id, icon, name), _)| {
+            icon_button(id, icon, tr(name)).when(words, |b| b.label(tr(name))).on_click(cx.listener(move |this, _, _, cx| this.add_selected(to, cx)))
+        });
         let bar = h_flex()
             .id("selection")
             .occlude()
@@ -541,6 +570,7 @@ impl LibraryPage {
             .child(icon_button("stop-selecting", Lucide::X, tr("ButtonClose")).on_click(cx.listener(|this, _, _, _| this.library.stop_selecting())))
             .child(div().px_2().text_sm().font_weight(FontWeight::MEDIUM).child(tr_with("SelectedCount", &[&self.state.selection.count().to_string()])))
             .children(actions)
+            .children(adds)
             .test_support();
         Some(div().absolute().bottom_4().left_0().right_0().flex().justify_center().child(bar))
     }
@@ -660,7 +690,7 @@ impl Render for LibraryPage {
             .child(self.head(p, window, cx))
             .children(self.tabs(p, cx))
             .child(body)
-            .children(self.selection(p, cx))
+            .children(self.selection(p, window, cx))
             .children(self.typed(p))
     }
 }

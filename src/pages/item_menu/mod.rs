@@ -29,10 +29,13 @@ use crate::look::widgets::scroll_page;
 use crate::notes::{self, Note};
 use crate::words::{TEXTS, tr, tr_with};
 
+pub mod adding;
 #[cfg(test)]
 mod tests;
 
-/// So long can something be taken back.
+use adding::{AddDialog, Put, ToAdd};
+
+/// So long can something be taken back, or opened from where it is said.
 const TO_UNDO: Duration = Duration::from_secs(6);
 
 /// Begins to select several items on the page that opened the menu.
@@ -82,7 +85,9 @@ fn icon(action: Action) -> Lucide {
         RemoveFromResume | RemoveFromPlaylist | RemoveFromCollection | CancelTimer | CancelSeriesTimer => Lucide::CircleMinus,
         ForgetShow => Lucide::Undo2,
         ClearQueue => Lucide::ListX,
-        Queue | AddToCollection | AddToPlaylist => Lucide::ListPlus,
+        Queue => Lucide::ListPlus,
+        AddToCollection => Lucide::LibraryBig,
+        AddToPlaylist => Lucide::ListVideo,
         QueueNext => Lucide::ListStart,
         Shuffle => Lucide::Shuffle,
         InstantMix => Lucide::Sparkles,
@@ -142,6 +147,7 @@ impl ItemMenus {
             playing: self.player.watch().borrow().playing.is_some(),
             remembered: self.player.memories().show(&asked.item).is_some(),
             sharing: true,
+            adds: true,
             ..Default::default()
         };
         let Asked { item, options, at, select } = asked;
@@ -202,6 +208,13 @@ impl ItemMenus {
     }
 
     fn choose(&mut self, menu: Rc<item_menu::Menu>, action: Action, select: Option<Select>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(adding) = menu.adding(action) {
+            // (Not in this turn: the menu that goes gives the keys back, and the dialog has them after that.)
+            return cx.spawn_in(window, async move |this, cx| {
+                _ = this.update_in(cx, |this, window, cx| this.add(ToAdd { adding, done: Rc::new(|| ()) }, window, cx));
+            })
+            .detach();
+        }
         let item = menu.item.clone();
         // (On the engine's threads: the choice may ask the server.)
         let asked = menu.as_ref().clone();
@@ -263,6 +276,24 @@ impl ItemMenus {
                     true
                 })
         });
+    }
+
+    /// Asks where to put it. Where it is, the note leads to.
+    pub fn add(&self, what: ToAdd, window: &mut Window, cx: &mut Context<Self>) {
+        let playing = self.player.watch().borrow().playing.is_some();
+        let dialog = AddDialog::open(what, self.session.client.clone(), playing, window, cx);
+        cx.subscribe(&dialog, |_, _, put: &Put, cx| match put {
+            Put::Added(added) => {
+                let (this, route) = (cx.weak_entity(), added.route.clone());
+                let show = move |_: &mut Window, cx: &mut App| {
+                    _ = this.update(cx, |_, cx| cx.emit(Said::Open(Box::new(route.clone()))));
+                };
+                cx.emit(Note::success(tr_with(added.text_key, &[&added.name])).key("added").lasts(TO_UNDO).button("show-added", tr("FirstWordsShow"), show));
+            }
+            Put::Queue(items) => cx.emit(Said::Queue(items.clone())),
+            Put::Failed(why) => cx.emit(Note::error(tr(why))),
+        })
+        .detach();
     }
 
     /// Says `text` when it is done, or why it is not.

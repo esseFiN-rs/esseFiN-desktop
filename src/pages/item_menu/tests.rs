@@ -1,10 +1,12 @@
 use core::prelude::v1::test;
 use std::time::Duration;
 
+use essefin_engine::jellyfin::item_menu;
+use essefin_engine::jellyfin::route::{LibraryKind, Route};
 use fake_server::{Answer, Fake, Rule, TOKEN};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};
+use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px, size};
 
 use crate::shell::Shell;
 use crate::trial::{self, Trial};
@@ -42,7 +44,7 @@ fn open_with(t: &mut Trial<Shell>, what: &str) {
     panic!("never offered: {what}");
 }
 
-fn there(cx: &mut gpui_kit::VisualTestContext, what: &'static str) -> bool {
+fn there(cx: &mut gpui_kit::VisualTestContext, what: impl Into<gpui_kit::ElementId>) -> bool {
     cx.update(|window, _| window.try_find(what).is_some())
 }
 
@@ -61,7 +63,7 @@ fn a_card_has_a_menu_that_marks(cx: &mut TestAppContext) {
     let mut t = home(&fake, cx);
     open(&mut t);
     // What comes with a later stage is not offered.
-    assert!(!offers(t.cx, "Add to playlist") && !offers(t.cx, "Edit metadata"));
+    assert!(offers(t.cx, "Add to playlist") && !offers(t.cx, "Edit metadata"));
     t.cx.update(|window, cx| trial::choose(window, "Mark played", cx));
     t.until("the mark", |_| sent(&fake, "POST", "/UserPlayedItems/") == 1);
     t.until("no menu", |cx| !offers(cx, "Play from beginning"));
@@ -241,4 +243,171 @@ fn the_buttons_take_no_clicks_while_nobody_sees_them(cx: &mut TestAppContext) {
     t.cx.run_until_parked();
     let seen = t.cx.update(|window, _| window.within((RESUME, 0usize)).try_find("play-card").is_some_and(|b| b.visible()));
     assert!(!seen);
+}
+
+// ---------------------------------------------------------------- collections and playlists
+
+/// Something can be typed in the dialog by now.
+fn asks_where(cx: &mut gpui_kit::VisualTestContext) -> bool {
+    there(cx, "add-dialog") && cx.update(|window, cx| window.has_focused_input(cx))
+}
+
+/// What the lines of the dialog say.
+fn places(cx: &mut gpui_kit::VisualTestContext) -> Vec<String> {
+    cx.update(|window, _| (0..40usize).map_while(|n| window.try_find(("add-to", n)).and_then(|line| line.label().map(str::to_owned))).collect())
+}
+
+fn add_to(t: &mut Trial<Shell>, line: &str) {
+    open_with(t, line);
+    t.cx.update(|window, cx| trial::choose(window, line, cx));
+    t.until("the dialog", asks_where);
+}
+
+/// With the keys alone: a new one with the film in it, then the same one found by its name.
+#[gpui_kit::test]
+fn a_film_goes_into_a_new_playlist_and_into_one_that_is_there(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.more(1);
+    let mut t = home(&fake, cx);
+    add_to(&mut t, "Add to playlist");
+    t.until("the lines", |cx| places(cx) == ["New Playlist"]);
+    // A key that is still held from the menu does nothing.
+    t.cx.simulate_keystrokes("enter");
+    assert_eq!(places(t.cx), ["New Playlist"]);
+    t.cx.simulate_input("Winter");
+    t.until("no such one", |cx| there(cx, "add-to-none"));
+    t.cx.simulate_keystrokes("enter");
+    t.until("the name", |cx| there(cx, "add-new"));
+    t.cx.simulate_keystrokes("end");
+    t.cx.simulate_input(" evenings");
+    t.cx.simulate_keystrokes("enter");
+    t.until("the note", |cx| cx.update(|window, cx| crate::notes::shown(window, cx)) == ["Added to Winter evenings"]);
+    assert!(!there(t.cx, "add-dialog"));
+    let made = fake.seen().into_iter().find(|r| r.method == "POST" && r.path == "/Playlists").unwrap();
+    let body: serde_json::Value = serde_json::from_str(&made.body).unwrap();
+    assert_eq!((&body["Name"], &body["Ids"]), (&"Winter evenings".into(), &serde_json::json!([format!("{:032x}", 1)])));
+
+    add_to(&mut t, "Add to playlist");
+    t.until("the new one", |cx| places(cx) == ["New Playlist", "Winter evenings"]);
+    t.cx.simulate_input("EVEN");
+    t.cx.simulate_keystrokes("enter");
+    let to = format!("/Playlists/{:032x}/Items", 8001);
+    t.until("the film in it", |_| sent(&fake, "POST", &to) == 1);
+    t.until("one note", |cx| !there(cx, "add-dialog") && there(cx, "show-added"));
+    // It is a way to the place.
+    t.cx.update(|window, cx| window.click("show-added", cx));
+    t.until("its page", |cx| cx.update(|window, _| window.try_find("banner-play").is_none()));
+    t.until("the place", |_| fake.seen().iter().any(|r| r.method == "GET" && r.path == format!("/Items/{:032x}", 8001)));
+}
+
+/// What was typed stays, and the same can be tried again.
+#[gpui_kit::test]
+fn a_refusal_is_said_in_the_dialog(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.more(1);
+    let mut t = home(&fake, cx);
+    add_to(&mut t, "Add to collection");
+    t.until("the lines", |cx| places(cx) == ["New Collection", "Colour Collection"]);
+    fake.rule(Rule { path: "/Collections".into(), method: "POST", answer: Answer::Status(403), times: Some(1), ..Default::default() });
+    t.cx.simulate_keystrokes("down down enter");
+    t.until("the reason", |cx| there(cx, "add-problem"));
+    t.cx.simulate_keystrokes("up enter");
+    t.until("the name", |cx| there(cx, "add-new") && !there(cx, "add-problem"));
+    t.cx.simulate_input("By the sea");
+    fake.rule(Rule { path: "/Collections".into(), method: "POST", answer: Answer::Status(500), times: Some(1), ..Default::default() });
+    t.cx.simulate_keystrokes("enter");
+    t.until("the reason", |cx| there(cx, "add-problem"));
+    t.cx.simulate_keystrokes("enter");
+    t.until("the note", |cx| cx.update(|window, cx| crate::notes::shown(window, cx)) == ["Added to By the sea"]);
+    assert!(!there(t.cx, "add-dialog"));
+}
+
+/// Without the places there is a button to ask again, and a new one can be made all the same.
+#[gpui_kit::test]
+fn places_that_do_not_come_can_be_asked_for_again(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.more(1);
+    let mut t = home(&fake, cx);
+    fake.rule(Rule { path: "/Items?includeItemTypes=BoxSet".into(), answer: Answer::Status(500), times: Some(1), ..Default::default() });
+    add_to(&mut t, "Add to collection");
+    t.until("the button", |cx| there(cx, "add-again"));
+    assert_eq!(places(t.cx), ["New Collection"]);
+    t.cx.executor().advance_clock(Duration::from_secs(1));
+    t.cx.update(|window, cx| window.click("add-again", cx));
+    t.until("the lines", |cx| places(cx) == ["New Collection", "Colour Collection"] && !there(cx, "add-problem"));
+    // Escape leaves it, and the keys are the page's again.
+    t.cx.simulate_keystrokes("escape");
+    assert!(!t.cx.update(|window, cx| window.has_active_dialog(cx)));
+    t.cx.executor().advance_clock(Duration::from_secs(1));
+    t.until("no dialog", |cx| !there(cx, "add-dialog"));
+    t.cx.simulate_keystrokes("f1");
+    t.until("the sheet of keys", |cx| there(cx, "shortcut-0"));
+    assert_eq!(sent(&fake, "POST", "/Collections"), 0);
+}
+
+/// Who may not change collections is not offered to.
+#[gpui_kit::test]
+fn who_may_not_is_offered_only_playlists(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    trial::plain_user(&fake);
+    let mut t = home(&fake, cx);
+    open_with(&mut t, "Add to playlist");
+    assert!(!offers(t.cx, "Add to collection"));
+}
+
+/// The '+' of a library: its page has the new one at once.
+#[gpui_kit::test]
+fn a_library_of_collections_has_a_button_for_a_new_one(cx: &mut TestAppContext) {
+    let fake = trial::server();
+    fake.more(1);
+    let mut t = home(&fake, cx);
+    let route = Route::Library { kind: LibraryKind::BoxSets, parent_id: Some(format!("{:032x}", 14)), collection_type: None, tab: None };
+    t.page.clone().update_in(t.cx, |shell, window, cx| shell.open(route, window, cx));
+    t.until("the one that is there", |cx| there(cx, ("card", 0usize)) && !there(cx, ("card", 1usize)));
+    t.cx.update(|window, cx| window.click("new-place", cx));
+    t.until("the name", |cx| asks_where(cx) && there(cx, "add-new") && !there(cx, "add-back"));
+    t.cx.simulate_input("Silent films");
+    t.cx.simulate_keystrokes("enter");
+    t.until("the new one", |cx| there(cx, ("card", 1usize)));
+    assert_eq!(t.cx.update(|window, cx| crate::notes::shown(window, cx)), ["Silent films was created"]);
+}
+
+/// However long the names are, and whatever the size. The play queue is the first line of all.
+#[gpui_kit::test]
+fn long_names_stay_in_the_dialog(cx: &mut TestAppContext) {
+    use essefin_engine::jellyfin::adding::{AddTo, Adding};
+    let fake = trial::server();
+    let session = trial::session(&fake);
+    let long = "Everything that somebody wants to see once more before the winter ends ".repeat(4);
+    for n in 0..20 {
+        essefin_engine::runtime::handle().block_on(Adding::nothing(session.clone(), AddTo::Playlist).create(&format!("{n} {long}"))).unwrap();
+    }
+    let env = item_menu::Env { adds: true, ..Default::default() };
+    let menu = item_menu::open(session.clone(), trial::film(&fake, 1, 60), Default::default(), &env);
+    let adding = essefin_engine::runtime::handle().block_on(menu).adding(item_menu::Action::AddToPlaylist).unwrap();
+    let mut t = home(&fake, cx);
+    let put = std::rc::Rc::new(std::cell::Cell::new(0));
+    let heard = put.clone();
+    t.cx.update(|window, cx| {
+        let what = super::ToAdd { adding, done: std::rc::Rc::new(|| ()) };
+        let dialog = super::AddDialog::open(what, session.client.clone(), true, window, cx);
+        cx.subscribe(&dialog, move |_, put: &super::Put, _| if let super::Put::Queue(items) = put { heard.set(items.len()) }).detach();
+    });
+    t.until("the lines", |cx| places(cx).len() > 4);
+    assert_eq!(places(t.cx)[..2], ["Add to play queue", "New Playlist"]);
+    for (wide, high) in [(960., 600.), (1280., 720.), (2560., 1440.), (640., 360.)] {
+        t.cx.simulate_resize(size(px(wide), px(high)));
+        t.cx.run_until_parked();
+        let (dialog, line) = t.cx.update(|window, _| (window.find("add-dialog").bounds(), window.find(("add-to", 1usize)).bounds()));
+        assert!(dialog.left() >= px(0.) && dialog.right() <= px(wide) && dialog.bottom() <= px(high), "{wide}: {dialog:?}");
+        assert!(line.left() >= dialog.left() && line.right() <= dialog.right() && line.size.height == px(56.), "{wide}: {line:?} in {dialog:?}");
+    }
+    // The last one by the keys.
+    t.cx.simulate_resize(size(px(1280.), px(720.)));
+    t.cx.simulate_keystrokes("up");
+    t.cx.run_until_parked();
+    assert!(t.cx.update(|window, _| window.find(("add-to", 21usize)).bounds().bottom() <= window.find("add-dialog").bounds().bottom()));
+    t.cx.simulate_keystrokes("pageup pageup pageup pageup enter");
+    t.until("the queue", |_| put.get() == 1);
+    t.until("no dialog", |cx| !there(cx, "add-dialog"));
 }

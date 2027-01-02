@@ -59,6 +59,7 @@ fn open(fake: Fake, n: u32, cx: &mut TestAppContext) -> Stage<'_> {
                 ),
                 Said::Queue(items) => format!("queue {}", items.len()),
                 Said::Mix(id) => format!("mix {id}"),
+                Said::Add(what) => format!("add {} to {:?}", what.adding.count(), what.adding.to),
                 Said::Menu(asked) => format!("menu {}", asked.item.name.clone().unwrap_or_default()),
                 Said::Colour(_) => return,
             });
