@@ -150,9 +150,9 @@ fn notes_stand_clear_of_the_controls(cx: &mut TestAppContext) {
     let stands = |w: &mut Watching| w.t.cx.update(|window, cx| crate::notes::stands(window, cx));
     let taken = w.controls().read_with(w.t.cx, |c, _| c.clearance().0) as f32;
     assert!(taken > 50.);
-    assert_eq!(stands(&mut w), Stand::Video { side: 24., bottom: taken + 12. });
+    assert_eq!(stands(&mut w), Stand::Video { side: 24., bottom: taken + 12., times: 1. });
     // Lower when the controls are gone.
     w.after(3100);
     w.after(400);
-    assert_eq!(stands(&mut w), Stand::Video { side: 24., bottom: 24. });
+    assert_eq!(stands(&mut w), Stand::Video { side: 24., bottom: 24., times: 1. });
 }

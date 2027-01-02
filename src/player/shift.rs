@@ -43,17 +43,18 @@ impl Controls {
         self.osd.shift.is_some() && self.shown()
     }
 
-    /// Its left edge, the top and how wide it is.
-    fn shift_place(&self, fit: &Fit) -> (f32, f32, f32) {
+    /// Its left edge, the top, how wide it is, and how many times as large as usual.
+    fn shift_place(&self, fit: &Fit) -> (f32, f32, f32, f32) {
         let (edge, end) = (fit.edge(), fit.width - self.free.list);
-        let width = (fit.width - 2. * edge).min(WIDE);
-        ((end - width - edge).max(edge), (76. * fit.s).min(fit.height - HIGH - edge).max(8.), width)
+        let k = fit.grown(WIDE, HIGH).min((end - 2. * edge) / WIDE).max(1.);
+        let width = (fit.width - 2. * edge).min(WIDE * k);
+        ((end - width - edge).max(edge), (76. * fit.s).min(fit.height - HIGH * k - edge).max(8.), width, k)
     }
 
     /// How much of the right it takes from a sign so high in the middle of the window.
     pub(super) fn shift_takes(&self, fit: &Fit) -> f32 {
-        let (left, top, _) = self.shift_place(fit);
-        let covers = top + HIGH + 8. > fit.height / 2. - 80. * fit.s;
+        let (left, top, _, k) = self.shift_place(fit);
+        let covers = top + HIGH * k + 8. > fit.height / 2. - 80. * fit.s;
         if self.shifts() && covers && left >= 320. { fit.width - left } else { 0. }
     }
 
@@ -98,15 +99,15 @@ impl Controls {
 
     pub(super) fn shift_panel(&self, fit: &Fit, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (st, shift, field) = (self.style, self.osd.shift.as_ref()?, self.shift.as_ref()?);
-        let (left, top, width) = self.shift_place(fit);
+        let (left, top, width, k) = self.shift_place(fit);
         let name = tr("SubTiming");
         let close = Button::new("shift-close", "close", tr("ButtonClose"), Press::Ask(Ask::ShiftDone), Tip::Below);
-        let small = Fit { s: 1., panel: true, ..*fit };
+        let small = Fit { s: k, panel: true, ..*fit };
         let head = h_flex()
-            .h(px(FIELD))
-            .gap(px(GAP))
-            .child(div().flex_none().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
-            .child(field.draw("shift-text", name.clone(), (FIELD, 15.), None, st, field.has_keys(window, cx)).test_support().aria_value(field.text(cx)).flex_1().min_w_0())
+            .h(px(FIELD * k))
+            .gap(px(GAP * k))
+            .child(div().flex_none().text_size(px(15. * k)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
+            .child(field.draw("shift-text", name.clone(), (FIELD * k, 15. * k), None, st, field.has_keys(window, cx)).test_support().aria_value(field.text(cx)).flex_1().min_w_0())
             .child(self.button(close, &small, cx));
 
         let part = |secs: f64| ((secs / shift.limit.max(1.) + 1.) / 2.).clamp(0., 1.) as f32;
@@ -115,15 +116,15 @@ impl Controls {
         let rail = canvas(
             |_, _, _| (),
             move |field, _, window, _| {
-                let size = size(field.size.width - px(2. * INSET), px(4.));
-                let bar = Bounds::new(point(field.left() + px(INSET), field.center().y - size.height / 2.), size);
+                let size = size(field.size.width - px(2. * INSET * k), px(4. * k));
+                let bar = Bounds::new(point(field.left() + px(INSET * k), field.center().y - size.height / 2.), size);
                 // From the middle, where nothing is moved.
-                let zero = fill(Bounds::centered_at(bar.center(), gpui_kit::size(px(2.), px(10.))), st.text.opacity(0.45));
+                let zero = fill(Bounds::centered_at(bar.center(), gpui_kit::size(px(2. * k), px(10. * k))), st.text.opacity(0.45));
                 let knob = if st.material {
                     let centre = point(bar.left() + bar.size.width * at, bar.center().y);
-                    fill(Bounds::centered_at(centre, gpui_kit::size(px(4.), px(20.))), st.accent).corner_radii(px(2.))
+                    fill(Bounds::centered_at(centre, gpui_kit::size(px(4. * k), px(20. * k))), st.accent).corner_radii(px(2. * k))
                 } else {
-                    dot(bar, at, 14., st.accent)
+                    dot(bar, at, 14. * k, st.accent)
                 };
                 let quads = [piece(bar, 0., 1., st.track), piece(bar, at.min(0.5), at.max(0.5), st.accent), Some(zero), Some(knob)];
                 for quad in quads.into_iter().flatten() {
@@ -141,15 +142,15 @@ impl Controls {
             .aria_max_numeric_value(shift.limit)
             .relative()
             .w_full()
-            .h(px(SLIDER))
+            .h(px(SLIDER * k))
             .track_focus(&self.handle("shift-slider", cx))
             .focus_visible(|d| d.rounded(px(6.)).border_2().border_color(st.accent))
             .child(rail.absolute().size_full())
-            .child(grip(Rail::Shift, INSET, &cx.entity()))
+            .child(grip(Rail::Shift, INSET * k, &cx.entity()))
             .children(shown.map(|(part, text)| {
                 let bubble = div().id("shift-bubble").test_support().aria_label(text.clone()).child(bubble(text, None, st));
-                let left = INSET + (width - 28. - 2. * INSET) * part;
-                div().absolute().top_0().left(px(left)).w(px(0.)).child(hung(Anchor::TopCenter, SLIDER + 2., bubble))
+                let left = INSET * k + (width - (28. + 2. * INSET) * k) * part;
+                div().absolute().top_0().left(px(left)).w(px(0.)).child(hung(Anchor::TopCenter, SLIDER * k + 2., bubble))
             }));
         let shadow = BoxShadow { color: st.shadow, offset: point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.), inset: false };
         Some(
@@ -162,11 +163,11 @@ impl Controls {
                 .left(px(left))
                 .top(px(top))
                 .w(px(width))
-                .h(px(HIGH))
-                .py(px(PAD - 1.))
-                .pl(px(15.))
-                .pr(px(PAD - 1.))
-                .gap(px(GAP))
+                .h(px(HIGH * k))
+                .py(px(PAD * k - 1.))
+                .pl(px(16. * k - 1.))
+                .pr(px(PAD * k - 1.))
+                .gap(px(GAP * k))
                 .rounded(px(st.corner))
                 .border_1()
                 .border_color(st.line)
@@ -218,6 +219,30 @@ mod tests {
         assert!(at.left() >= px(16.) && at.right() <= px(304.) && at.bottom() <= px(180.), "{at:?}");
         s.press("shift-close");
         assert!(matches!(s.asked()[..], [Ask::ShiftDone]));
+    }
+
+    /// With larger controls it is larger, as far as half of the window is free beside it.
+    #[gpui_kit::test]
+    fn it_grows_with_the_controls(cx: &mut TestAppContext) {
+        let mut s = open(cx, moved(0.5, "+0.5 s", 30.), 1280., 720.);
+        let mut of = |w, h, wish| {
+            s.tell(|c, cx| c.size(wish, cx));
+            s.resize(w, h);
+            let (at, slider, close) = (s.place("shift").unwrap(), s.place("shift-slider").unwrap(), s.place("shift-close").unwrap());
+            assert!(at.left() >= px(0.) && at.right() <= px(w) && at.bottom() <= px(h) && slider.bottom() <= at.bottom() && close.right() <= at.right(), "{w} × {h}: {at:?}");
+            [at.size.width, at.size.height, slider.size.height, close.size.height].map(f32::from)
+        };
+        let usual = of(1280., 720., 1.);
+        assert_eq!(usual, [440., 96., 28., 40.]);
+        for (w, h, wish, times) in [(1280., 720., 1.25, 1.25), (1280., 720., 1.5, 640. / 440.), (2560., 1440., 1.5, 1.5), (640., 360., 1.5, 1.)] {
+            let now = of(w, h, wish);
+            assert!(now.into_iter().zip(usual).all(|(now, usual)| (now - usual * times).abs() < 0.6), "{w} × {h}, {wish}: {now:?}");
+        }
+        // The pointer on the slider means the same place.
+        of(1920., 1080., 1.5);
+        let (from, to) = (s.at("shift-slider", 0.5), s.at("shift-slider", 0.75));
+        s.pull(from, to);
+        assert!((asked(&s)[0] - 15.).abs() < 0.6);
     }
 
     #[gpui_kit::test]

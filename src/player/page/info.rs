@@ -226,7 +226,7 @@ impl PlayerPage {
         let lines = if self.state.tracks.subtitles_on() { (taken + high * 0.2).min(high * 0.6) } else { 0. };
         let need = taken.max(lines) as f32;
         let bottom = if need > 0. { need + 12. } else { side };
-        notes::stand(Stand::Video { side, bottom }, window, cx);
+        notes::stand(Stand::Video { side, bottom, times: c.note_times(side) }, window, cx);
     }
 }
 

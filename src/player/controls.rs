@@ -23,6 +23,7 @@ use super::presence::Presence;
 use super::rail::Rail;
 use super::signs::Signs;
 use super::style::Style;
+use crate::notes::WIDEST;
 
 /// How high a line of text is, beside its size.
 pub(super) const TEXT: f32 = 1.36;
@@ -218,6 +219,12 @@ impl Controls {
     /// As large as they are wanted, if there is room.
     fn grow(&mut self, window: &Window) {
         self.grown = if self.wish > 1. { self.usual().grows(self.wish, &self.time_widths(window), self.osd.has) } else { 1. };
+    }
+
+    /// How many times as large as usual messages are so far from the left edge. (Three lines are 84 high.)
+    pub fn note_times(&self, side: f32) -> f32 {
+        let fit = self.fit();
+        fit.grown(WIDEST, 84.).min((fit.width - side - fit.edge()) / WIDEST).max(1.)
     }
 
     /// How much of the lower edge is taken, of how much there is: the subtitles stay above it.

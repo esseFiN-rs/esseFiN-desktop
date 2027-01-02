@@ -17,8 +17,8 @@ use crate::look::widgets::icon_button;
 use crate::shell::{SIDE, TITLE_BAR};
 use crate::words::tr;
 
-/// No message is wider.
-const WIDEST: f32 = 420.;
+/// No message is wider, at the usual size.
+pub const WIDEST: f32 = 420.;
 /// From the edges of the page, and what is left free at the other side of a narrow window.
 const MARGIN: f32 = 16.;
 const BETWEEN: f32 = 8.;
@@ -106,8 +106,8 @@ pub enum Stand {
     /// At the top right of the page.
     #[default]
     Page,
-    /// At the lower left of a video, so far from the two edges.
-    Video { side: f32, bottom: f32 },
+    /// At the lower left of a video, so far from the two edges, and so many times as large as usual.
+    Video { side: f32, bottom: f32, times: f32 },
 }
 
 impl Stand {
@@ -117,6 +117,10 @@ impl Stand {
             Stand::Page => TITLE_BAR + MARGIN,
             Stand::Video { bottom, .. } => bottom,
         }
+    }
+
+    fn times(self) -> f32 {
+        if let Stand::Video { times, .. } = self { times } else { 1. }
     }
 }
 
@@ -374,14 +378,18 @@ impl Notes {
             Kind::Success => (Lucide::CircleCheck, p.primary),
             Kind::Error => (Lucide::TriangleAlert, p.error),
         };
-        let written = written(p);
+        let (written, k) = (written(p), self.stand.times());
         let button = |(n, (id_, label, _)): (usize, &(SharedString, SharedString, Press))| {
             Button::new(id_.clone())
                 .ghost()
                 .small()
-                .rounded(ButtonRounded::Size(px(16.)))
+                .rounded(ButtonRounded::Size(px(16. * k)))
                 .text_color(written)
-                .label(label.clone())
+                // (A button knows only its own sizes of letters.)
+                .map(|b| match k > 1. {
+                    true => b.h(px(24. * k)).px(px(8. * k)).accessibility_label(label.clone()).child(div().text_size(px(14. * k)).child(label.clone())),
+                    false => b.label(label.clone()),
+                })
                 .on_click(cx.listener(move |this, _, window, cx| this.press(id, n, window, cx)))
         };
         h_flex()
@@ -389,17 +397,17 @@ impl Notes {
             .test_support()
             .role(if s.note.kind == Kind::Error { Role::Alert } else { Role::Status })
             .aria_label(s.note.text.clone())
-            .max_w(px(WIDEST))
-            .min_h(px(48.))
-            .pl(px(16.))
-            .pr(px(8.))
-            .py(px(8.))
-            .gap(px(12.))
-            .rounded(px(16.))
+            .max_w(px(WIDEST * k))
+            .min_h(px(48. * k))
+            .pl(px(16. * k))
+            .pr(px(8. * k))
+            .py(px(8. * k))
+            .gap(px(12. * k))
+            .rounded(px(16. * k))
             .bg(p.surface_container_high)
             .text_color(p.on_surface)
-            .text_size(px(14.))
-            .line_height(px(20.))
+            .text_size(px(14. * k))
+            .line_height(px(20. * k))
             .shadow(vec![BoxShadow { color: black().opacity(0.3), offset: point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false }])
             .opacity(seen)
             .occlude()
@@ -421,14 +429,14 @@ impl Notes {
                 }
             }))
             .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.go(id, cx)))
-            .child(Icon::new(icon).flex_none().size(px(20.)).text_color(colour))
+            .child(Icon::new(icon).flex_none().size(px(20. * k)).text_color(colour))
             .child(div().flex_1().min_w_0().child(s.note.text.clone()))
             .child(
                 h_flex()
                     .flex_none()
-                    .gap(px(4.))
+                    .gap(px(4. * k))
                     .children(s.note.buttons.iter().enumerate().map(button))
-                    .child(icon_button("close-note", Lucide::X, tr("ButtonClose")).small().text_color(p.on_surface_variant).on_click(cx.listener(move |this, _, _, cx| this.go(id, cx)))),
+                    .child(icon_button("close-note", Lucide::X, tr("ButtonClose")).map(|b| if k > 1. { b.with_size(px(24. * k)) } else { b.small() }).text_color(p.on_surface_variant).on_click(cx.listener(move |this, _, _, cx| this.go(id, cx)))),
             )
             .into_any_element()
     }
@@ -472,7 +480,8 @@ impl Element for Pile {
         let now = cx.background_executor().now();
         let still = cx.reduce_motion();
         let whole = f32::from(bounds.size.width);
-        let room = size(AvailableSpace::Definite(px(WIDEST.min(whole - 2. * MARGIN))), AvailableSpace::MinContent);
+        let widest = WIDEST * self.notes.read(cx).stand.times();
+        let room = size(AvailableSpace::Definite(px(widest.min(whole - 2. * MARGIN))), AvailableSpace::MinContent);
         let mut drawn: Vec<(usize, AnyElement, Size<Pixels>)> = std::mem::take(&mut self.drawn)
             .into_iter()
             .map(|(id, mut note)| {
@@ -768,11 +777,27 @@ mod tests {
         assert_eq!((pressed.get(), read(&mut t).len()), (1, 0));
     }
 
+    /// With larger controls they are larger too, and all of their words are there.
+    #[gpui_kit::test]
+    fn they_grow_over_a_video(cx: &mut TestAppContext) {
+        let mut t = empty(cx);
+        let over = |t: &mut Trial<Empty>, times| t.cx.update(|window, cx| stand(Stand::Video { side: 24., bottom: 24., times }, window, cx));
+        over(&mut t, 1.);
+        say(&mut t, Note::info("Blue Horizon.srt was added").button("b", "Undo", |_, _| {}));
+        after(&mut t, 1000);
+        let usual = place(&mut t, 0);
+        over(&mut t, 1.5);
+        after(&mut t, 1000);
+        let large = place(&mut t, 0);
+        assert_eq!((usual.size.height, large.size.height, large.left(), large.bottom()), (px(48.), px(72.), usual.left(), usual.bottom()));
+        assert!((large.size.width / usual.size.width - 1.5).abs() < 0.07, "{usual:?} {large:?}");
+    }
+
     /// Over a video they stand at the lower left, the newest next to the edge, and only move up.
     #[gpui_kit::test]
     fn over_a_video_they_stand_below(cx: &mut TestAppContext) {
         let mut t = empty(cx);
-        let over = |t: &mut Trial<Empty>, bottom| t.cx.update(|window, cx| stand(Stand::Video { side: 24., bottom }, window, cx));
+        let over = |t: &mut Trial<Empty>, bottom| t.cx.update(|window, cx| stand(Stand::Video { side: 24., bottom, times: 1. }, window, cx));
         over(&mut t, 100.);
         say(&mut t, Note::info("One"));
         say(&mut t, Note::info("Two"));

@@ -26,6 +26,8 @@ const BUTTON: f32 = 40.;
 const APART: f32 = 12.;
 /// How high a note with a button is.
 const NOTE: f32 = 52.;
+/// The card with the next title, where it has room: how wide, and how high about.
+const CARD: (f32, f32) = (440., 160.);
 /// The bar in "Play now" follows the countdown in this time.
 const FOLLOWS: Duration = Duration::from_millis(400);
 
@@ -90,6 +92,8 @@ pub(super) struct Offers {
     nexts: Glide,
     /// How high its card was last.
     high: Cell<f32>,
+    /// How high the note was last.
+    note: Cell<f32>,
     dims: Glide,
     /// The countdown: from here to there, since then.
     count: (f32, f32, Option<Instant>),
@@ -109,6 +113,7 @@ impl Default for Offers {
             next: UpNext::default(),
             nexts: glide(200),
             high: Cell::default(),
+            note: Cell::new(NOTE),
             dims: glide(400),
             count: (0., 0., None),
             asks: None,
@@ -173,10 +178,13 @@ fn foot_of(fit: &Fit, sheet: f32, height: f32) -> f32 {
     if top - height < 0. { 8. } else { fit.height - top }
 }
 
-/// `list`: how wide the drawer beside it is.
-fn next_width(fit: &Fit, list: f32) -> f32 {
+/// How wide the card is, and how many times as large as usual everything on it. `list`: how wide the
+/// drawer beside it is.
+fn next_width(fit: &Fit, list: f32) -> (f32, f32) {
     let room = fit.width - 2. * fit.gutter;
-    (room - list).clamp(280., 440.).min(room)
+    // (Larger it stays off the middle: a line of the subtitles may stand there.)
+    let k = fit.grown(CARD.0, CARD.1).min((fit.width * 0.4 - fit.gutter).min(room - list) / CARD.0).max(1.);
+    ((room - list).clamp(280., CARD.0 * k).min(room), k)
 }
 
 /// The button that is meant, whichever it is.
@@ -197,11 +205,12 @@ impl Choice {
         Self { id, icon: "", text, main: None, ask }
     }
 
-    fn width(&self, window: &Window) -> f32 {
-        width_of(&self.text, TEXT, window) + if self.icon.is_empty() { 36. } else { 62. }
+    /// `k`: so many times as large as usual.
+    fn width(&self, k: f32, window: &Window) -> f32 {
+        width_of(&self.text, TEXT * k, window) + if self.icon.is_empty() { 36. } else { 62. } * k
     }
 
-    fn draw(self, focus: FocusHandle, st: Style, cx: &Context<Controls>) -> impl IntoElement + use<> {
+    fn draw(self, k: f32, focus: FocusHandle, st: Style, cx: &Context<Controls>) -> impl IntoElement + use<> {
         let main = self.main.is_some();
         let colour = if main { st.on_accent } else { st.on_plain };
         let ask = self.ask;
@@ -213,20 +222,20 @@ impl Choice {
             .relative()
             .flex_none()
             .max_w_full()
-            .h(px(BUTTON))
-            .pl(px(if self.icon.is_empty() { 18. } else { 14. }))
-            .pr(px(18.))
+            .h(px(BUTTON * k))
+            .pl(px(if self.icon.is_empty() { 18. } else { 14. } * k))
+            .pr(px(18. * k))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .rounded(px(st.button_corner))
+            .gap(px(8. * k))
+            .rounded(px(st.button_corner * if st.material { k } else { 1. }))
             .overflow_hidden()
             .cursor_pointer()
             .bg(if main { st.accent } else { st.plain })
             .map(|d| if main { d.hover(|d| d.bg(st.accent_hover)).active(|d| d.bg(st.accent_press)) } else { d.hover(|d| d.bg(st.plain_hover)) })
             .children(self.main.filter(|part| *part > 0.).map(|part| div().absolute().left_0().top_0().h_full().w(relative(part.min(1.))).bg(black().opacity(0.12))))
-            .children((!self.icon.is_empty()).then(|| glyph(self.icon, 22., colour)))
-            .child(div().min_w_0().truncate().text_size(px(TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(colour).child(self.text))
+            .children((!self.icon.is_empty()).then(|| glyph(self.icon, 22. * k, colour)))
+            .child(div().min_w_0().truncate().text_size(px(TEXT * k)).font_weight(FontWeight::SEMIBOLD).text_color(colour).child(self.text))
             .track_focus(&focus)
             .focus_visible(|d| d.border_2().border_color(if main { st.on_accent } else { st.accent }))
             // The keys stay where they are.
@@ -281,14 +290,17 @@ impl Controls {
         };
         let side = side.map(|height| foot_of(fit, self.free.sheet, height) + height);
         let note = self.osd.note.as_ref().filter(|n| !n.text.is_empty() && self.osd.cover.is_none());
-        let note = note.map(|_| if self.shown() { foot_of(fit, self.free.sheet, NOTE) + NOTE } else { 28. * fit.s + NOTE });
+        let note = note.map(|_| {
+            let high = self.offers.note.get();
+            if self.shown() { foot_of(fit, self.free.sheet, high) + high } else { 28. * fit.s + high }
+        });
         side.into_iter().chain(note).fold(0., f32::max)
     }
 
     /// How wide the offer at the right is. 0: there is none.
     pub(super) fn offer_width(&self, fit: &Fit, window: &Window) -> f32 {
         if self.offers.nexts.on() {
-            next_width(fit, self.free.list)
+            next_width(fit, self.free.list).0
         } else if self.offers.skips.on() {
             width_of(&self.offers.skip.text, TEXT * fit.s, window) + 76. * fit.s
         } else {
@@ -314,12 +326,14 @@ impl Controls {
         let osd = &self.osd;
         let note = osd.note.as_ref().filter(|n| !n.text.is_empty() && osd.cover.is_none() && !self.has_menu());
         let (mut lifted, mut alone) = (None, None);
+        let high = self.offers.note.get();
         if let Some(note) = note {
-            let (line, width) = self.note_line(note, fit, window, cx);
+            let (line, width, high) = self.note_line(note, fit, window, cx);
+            self.offers.note.set(high);
             let touches = side.as_ref().filter(|(side, ..)| (fit.width + width) / 2. + 16. > self.free.right - side);
             match touches {
                 // Where both have no room, the offer is there alone.
-                Some((_, height, _)) => lifted = (foot_of(fit, self.free.sheet, *height) + height + APART + NOTE <= fit.height).then_some(line),
+                Some((_, height, _)) => lifted = (foot_of(fit, self.free.sheet, *height) + height + APART + high <= fit.height).then_some(line),
                 None => alone = Some(line),
             }
         }
@@ -328,7 +342,7 @@ impl Controls {
         let end = fit.width - self.free.right;
         if let Some(line) = alone {
             // Without the controls it stands at the edge.
-            let foot = if self.shown() { foot_of(fit, self.free.sheet, NOTE) } else { 28. * fit.s };
+            let foot = if self.shown() { foot_of(fit, self.free.sheet, high) } else { 28. * fit.s };
             all.push(layer(foot).items_center().child(line).into_any_element());
         }
         if let Some((_, height, side)) = side.take() {
@@ -338,9 +352,9 @@ impl Controls {
         all
     }
 
-    fn choice(&self, choice: Choice, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn choice(&self, choice: Choice, k: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
         let id = if matches!(choice.id, "play-next" | "undo-stop") { OFFER } else { choice.id };
-        choice.draw(self.handle(id, cx), self.style, cx)
+        choice.draw(k, self.handle(id, cx), self.style, cx)
     }
 
     /// What is offered takes the keys from the picture, so that Enter does it, and gives them back.
@@ -418,9 +432,9 @@ impl Controls {
         let st = self.style;
         let next = &self.offers.next;
         let count = self.offers.counted(cx.background_executor().now());
-        let width = next_width(fit, self.free.list);
+        let (width, k) = next_width(fit, self.free.list);
         let (low, tiny) = (fit.height < 480., fit.height < 340.);
-        let (narrow, pad) = (width < 400. || low, if tiny { 8. } else { 12. });
+        let (narrow, pad) = (width < 400. * k || low, if tiny { 8. } else { 12. * k });
         let main = if next.stopping {
             Choice { id: "undo-stop", icon: "undo", text: tr("Undo"), main: Some(0.), ask: Ask::UndoStop }
         } else {
@@ -429,20 +443,20 @@ impl Controls {
         };
         let hide = Choice::plain("hide-next", tr("Hide"), Ask::HideNext);
         let stop = (next.can_stop && !next.stopping).then(|| Choice::plain("stop-after", tr("UpNextStopAfter"), Ask::StopAfter));
-        let room = width - 2. * pad - 2. - if narrow { 0. } else { 168. + 14. };
-        let two = main.width(window) + 8. + hide.width(window);
+        let room = width - 2. * pad - 2. - if narrow { 0. } else { 182. * k };
+        let two = main.width(k, window) + 8. * k + hide.width(k, window);
         // With hardly any room there is one row.
-        let stop = stop.filter(|stop| !tiny || two + 8. + stop.width(window) <= room);
-        let least = 2. * pad + 2. + if two <= room { BUTTON } else { 2. * BUTTON + 8. };
-        let line = |text: &SharedString, size: f32, colour: Hsla| div().w_full().text_size(px(size)).text_color(colour).child(text.clone());
+        let stop = stop.filter(|stop| !tiny || two + 8. * k + stop.width(k, window) <= room);
+        let least = 2. * pad + 2. + if two <= room { BUTTON } else { 2. * BUTTON + 8. } * k;
+        let line = |text: &SharedString, size: f32, colour: Hsla| div().w_full().text_size(px(size * k)).text_color(colour).child(text.clone());
         let title = if next.stopping { tr("UpNextStops") } else { next.title.clone() };
         let words = (!tiny).then(|| {
             div()
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
-                .pb(px(8.))
+                .gap(px(4. * k))
+                .pb(px(8. * k))
                 .child(line(&next.heading, SMALL, st.dim).id("next-heading").test_support().font_weight(FontWeight::SEMIBOLD).truncate())
                 .child(line(&title, TEXT, st.text).font_weight(FontWeight::SEMIBOLD).map(|d| if low { d.truncate() } else { d.line_clamp(2).text_ellipsis() }))
                 .when(!next.info.is_empty() && !next.stopping && !low, |d| d.child(line(&next.info, SMALL, st.dim).truncate()))
@@ -456,8 +470,8 @@ impl Controls {
                 .aria_label(tr("PlayerPlayNow"))
                 .relative()
                 .flex_none()
-                .w(px(168.))
-                .h(px(94.5))
+                .w(px(168. * k))
+                .h(px(94.5 * k))
                 .rounded(px(6.))
                 .overflow_hidden()
                 .bg(st.spot)
@@ -474,7 +488,7 @@ impl Controls {
                         .items_center()
                         .justify_center()
                         .child(div().absolute().size_full().rounded(px(6.)).bg(black().opacity(0.35)).opacity(0.).group_hover("next-picture", |d| d.opacity(1.)))
-                        .child(div().relative().opacity(0.).group_hover("next-picture", |d| d.opacity(1.)).child(glyph("play_arrow", 40., st.text))),
+                        .child(div().relative().opacity(0.).group_hover("next-picture", |d| d.opacity(1.)).child(glyph("play_arrow", 40. * k, st.text))),
                 )
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(cx.listener(|_, _, _, cx| {
@@ -482,7 +496,7 @@ impl Controls {
                     cx.emit(Ask::PlayNext);
                 }))
         });
-        let buttons = [Some(main), Some(hide), stop].into_iter().flatten().map(|b| self.choice(b, cx).into_any_element());
+        let buttons = [Some(main), Some(hide), stop].into_iter().flatten().map(|b| self.choice(b, k, cx).into_any_element());
         let card = div()
             .id("up-next")
             .test_support()
@@ -492,7 +506,7 @@ impl Controls {
             .p(px(pad))
             .flex()
             .items_center()
-            .gap(px(14.))
+            .gap(px(14. * k))
             .rounded(px(st.corner))
             .border_1()
             .border_color(st.line)
@@ -504,28 +518,31 @@ impl Controls {
                 cx.emit(Ask::Active);
             }))
             .children(preview)
-            .child(div().flex_1().min_w_0().flex().flex_col().children(words).child(div().w_full().flex().flex_wrap().gap(px(8.)).children(buttons)));
+            .child(div().flex_1().min_w_0().flex().flex_col().children(words).child(div().w_full().flex().flex_wrap().gap(px(8. * k)).children(buttons)));
         (card.into_any_element(), width, least)
     }
 
-    /// The line, and how wide it is.
-    fn note_line(&self, note: &Note, fit: &Fit, window: &Window, cx: &Context<Self>) -> (AnyElement, f32) {
+    /// The line, how wide it is and how high.
+    fn note_line(&self, note: &Note, fit: &Fit, window: &Window, cx: &Context<Self>) -> (AnyElement, f32, f32) {
         let st = self.style;
         let button = (!note.button.is_empty()).then(|| Choice::plain("note-button", note.button.clone(), Ask::NoteChosen));
         let most = fit.width - 2. * fit.gutter;
-        let width = (width_of(&note.text, TEXT, window) + button.as_ref().map_or(36., |b| b.width(window) + 38.)).min(most);
+        let wide = |k: f32| width_of(&note.text, TEXT * k, window) + button.as_ref().map_or(36. * k, |b| b.width(k, window) + 38. * k);
+        // (Larger only where all of it can still be read.)
+        let k = fit.grown(1., 2. * NOTE).min((most - 4.) / wide(1.)).max(1.);
+        let (width, high) = (wide(k).min(most), if button.is_some() { NOTE } else { 44. } * k);
         let line = div()
             .id("note")
             .test_support()
             .role(Role::Status)
             .aria_label(note.text.clone())
             .max_w(px(most))
-            .h(px(if button.is_some() { NOTE } else { 44. }))
-            .pl(px(18.))
-            .pr(px(if button.is_some() { 6. } else { 18. }))
+            .h(px(high))
+            .pl(px(18. * k))
+            .pr(px(if button.is_some() { 6. } else { 18. } * k))
             .flex()
             .items_center()
-            .gap(px(14.))
+            .gap(px(14. * k))
             .rounded(px(st.corner))
             .bg(st.pill)
             .shadow(vec![BoxShadow { color: st.shadow, offset: point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false }])
@@ -535,9 +552,9 @@ impl Controls {
                 cx.stop_propagation();
                 cx.emit(Ask::Active);
             }))
-            .child(div().min_w_0().truncate().text_size(px(TEXT)).child(note.text.clone()))
-            .children(button.map(|b| self.choice(b, cx)));
-        (line.into_any_element(), width)
+            .child(div().min_w_0().truncate().text_size(px(TEXT * k)).child(note.text.clone()))
+            .children(button.map(|b| self.choice(b, k, cx)));
+        (line.into_any_element(), width, high)
     }
 
     /// The question lies over everything, and nothing gets through to what is under it.
@@ -577,7 +594,7 @@ impl Controls {
                 cx.stop_propagation();
             }))
             .child(words)
-            .child(div().flex_none().flex().flex_wrap().justify_end().gap(px(8.)).children(no.map(|b| self.choice(b, cx))).child(self.choice(yes, cx)));
+            .child(div().flex_none().flex().flex_wrap().justify_end().gap(px(8.)).children(no.map(|b| self.choice(b, 1., cx))).child(self.choice(yes, 1., cx)));
         Some(
             div()
                 .id("under-question")
@@ -759,7 +776,8 @@ mod tests {
         let up = UpNext { heading: long.clone().into(), title: long.clone().into(), info: long.clone().into(), ..next() };
         let note = Note { text: long.into(), button: "Not yet".into() };
         let mut s = open(cx, Osd { up_next: Some(up), note: Some(note), paused: true, ..osd() }, 1280., 720.);
-        for (w, h) in SIZES {
+        for (w, h, wish) in SIZES.into_iter().flat_map(|(w, h)| [1., 1.25, 1.5].map(|wish| (w, h, wish))) {
+            s.tell(|c, cx| c.size(wish, cx));
             s.resize(w, h);
             settled(&mut s);
             let (card, note, bar) = (s.place("up-next").unwrap(), s.place("note"), s.place("seek").unwrap());
@@ -778,6 +796,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// As the controls, and only as far as the video stays to be seen.
+    #[gpui_kit::test]
+    fn offers_grow_with_the_controls(cx: &mut TestAppContext) {
+        let note = Note { text: "Pausing in 0:30".into(), button: "Not yet".into() };
+        let mut s = open(cx, with_next(next()), 1280., 720.);
+        let mut sizes = |w, h, wish| {
+            s.tell(|c, cx| c.size(wish, cx));
+            s.resize(w, h);
+            s.show(with_next(next()));
+            settled(&mut s);
+            let (card, picture, play) = (s.place("up-next").unwrap(), s.place("next-picture"), s.place("play-next").unwrap());
+            assert_eq!(s.row(&["play-next", "hide-next", "stop-after"]).len(), 3, "{w} × {h}");
+            s.show(Osd { note: Some(note.clone()), ..osd() });
+            settled(&mut s);
+            let (line, button) = (s.place("note").unwrap(), s.place("note-button").unwrap());
+            [card.size.width, card.size.height, picture.map_or(px(0.), |p| p.size.width), play.size.height, line.size.height, line.size.width, button.size.height].map(f32::from)
+        };
+        let usual = sizes(1280., 720., 1.);
+        assert_eq!((usual[0], usual[2], usual[3], usual[4], usual[6]), (440., 168., 40., 52., 40.));
+        for (w, h, wish, card, line) in [(1280., 720., 1.25, 1.107, 1.25), (1280., 720., 1.5, 1.107, 1.5), (1920., 1080., 1.5, 1.5, 1.5), (2560., 1440., 1.5, 1.5, 1.5)] {
+            let now = sizes(w, h, wish);
+            for (n, (now, usual)) in now.into_iter().zip(usual).enumerate() {
+                let times = if n < 4 { card } else { line };
+                assert!((now - usual * times).abs() < 4., "{n} at {w} × {h}, {wish}: {now} after {usual}");
+            }
+        }
+        // Where the controls themselves have no room to grow, or the card would cover too much.
+        assert_eq!(sizes(640., 360., 1.5), sizes(640., 360., 1.));
+        assert_eq!(sizes(1280., 720., 1.), usual);
     }
 
     #[gpui_kit::test]

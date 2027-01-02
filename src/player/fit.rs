@@ -116,6 +116,12 @@ impl Fit {
         (1..=STEPS).rev().map(|n| 1. + (wish - 1.) * f32::from(n) / f32::from(STEPS)).find(|k| fits(&self.times(*k))).unwrap_or(1.)
     }
 
+    /// How many times as large as usual something may be that lies on the video itself: as the controls,
+    /// while it takes no more than half of what is above them. `wide`, `high`: its usual size.
+    pub fn grown(&self, wide: f32, high: f32) -> f32 {
+        self.k.min(self.width / 2. / wide).min(self.controls_top() / 2. / high).max(1.)
+    }
+
     /// What stands at the side of the window keeps so far away from it, whatever the controls do.
     pub fn edge(&self) -> f32 {
         edge(self.width)
