@@ -834,7 +834,8 @@ impl Shell {
     /// The colours everything is in, by the page in front; none: those that were chosen.
     fn colour(&mut self, source: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         self.source = source;
-        let source = source.filter(|_| self.settings.picture_colours()).unwrap_or(self.settings.palette().1);
+        let picture = source.filter(|_| self.settings.picture_colours()).map(material::Source::Picture);
+        let source = picture.unwrap_or(material::Source::Palette(self.settings.palette().1));
         material::set_source(source, self.settings.color_style(), self.settings.theme(), Some(window), cx);
     }
 
@@ -2126,8 +2127,9 @@ mod tests {
         let mut t = trial::open(storage, tokens, cx);
         let shell = t.page.clone();
         t.until("the colour of the page", |cx| shell.read_with(cx, |shell, _| shell.home_colour.is_some() && shell.source == shell.home_colour));
-        let source = |t: &mut trial::Trial<super::Shell>| t.cx.update(|_, cx| crate::look::material::source(cx));
-        let page = shell.read_with(t.cx, |shell, _| shell.home_colour).unwrap();
+        use crate::look::material::{Source, source};
+        let source = |t: &mut trial::Trial<super::Shell>| t.cx.update(|_, cx| source(cx));
+        let page = Source::Picture(shell.read_with(t.cx, |shell, _| shell.home_colour).unwrap());
         assert_eq!(source(&mut t), page, "as ever");
         let app = shell.read_with(t.cx, |shell, _| shell.settings.clone());
         app.set_color_style(essefin_engine::settings::ColorStyle::Tonal);
@@ -2138,16 +2140,16 @@ mod tests {
         press(&mut t, "settings".into());
         assert_eq!(source(&mut t), page, "a page without a colour leaves the one that is there");
         press(&mut t, ("palette", 3usize).into());
-        assert_eq!(source(&mut t), 0x386A20, "green at once");
+        assert_eq!(source(&mut t), Source::Palette(0x386A20), "green at once");
         t.cx.simulate_keystrokes("alt-left");
         t.cx.run_until_parked();
         assert_eq!(source(&mut t), page, "and the page has its own");
         press(&mut t, "settings".into());
         press(&mut t, "pictureColours".into());
-        assert_eq!(source(&mut t), 0x386A20);
+        assert_eq!(source(&mut t), Source::Palette(0x386A20));
         t.cx.simulate_keystrokes("alt-left");
         t.cx.run_until_parked();
-        assert_eq!(source(&mut t), 0x386A20);
+        assert_eq!(source(&mut t), Source::Palette(0x386A20));
     }
 
     /// Who it is, and where: one is a face and a large name, the other says that it is a server.

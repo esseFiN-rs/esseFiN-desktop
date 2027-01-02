@@ -236,7 +236,7 @@ fn set_up(settings: &AppSettings, cx: &mut TestAppContext) -> Folder {
         gpui_kit::init(cx);
         shell::bind_keys(cx);
         Gallery::open(&pictures.0, settings.picture_store_mb(), cx);
-        material::set_source(settings.palette().1, settings.color_style(), settings.theme(), None, cx);
+        material::set_source(material::Source::Palette(settings.palette().1), settings.color_style(), settings.theme(), None, cx);
     });
     pictures
 }

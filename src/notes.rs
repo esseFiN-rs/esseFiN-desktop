@@ -583,7 +583,8 @@ mod tests {
     fn the_words_on_a_button_can_be_read_in_every_colour() {
         use ColorStyle::*;
         let mut shaded = Vec::new();
-        for (name, source) in PALETTES {
+        let both = |(name, colour)| [(name, material::Source::Palette(colour)), (name, material::Source::Picture(colour))];
+        for (name, source) in PALETTES.into_iter().flat_map(both) {
             for style in [Mono, Tonal, Faithful, Vibrant, Expressive] {
                 for dark in [false, true] {
                     let p = material::of(source, style, dark);

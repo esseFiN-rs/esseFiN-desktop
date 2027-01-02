@@ -457,8 +457,11 @@ impl PlayerPage {
         let style = match self.app.player_controls() {
             PlayerControls::Minimal => Style::minimal(),
             PlayerControls::Material => {
-                let colour = self.colour.filter(|_| self.app.picture_colours()).unwrap_or_else(|| material::source(cx));
-                Style::material(&on_video(colour, self.app.color_style()))
+                let (colour, style) = (self.colour.filter(|_| self.app.picture_colours()), self.app.color_style());
+                Style::material(&match colour {
+                    Some(colour) => on_video(colour, style),
+                    None => material::of(material::source(cx), style, true),
+                })
             }
         };
         self.style = style;
